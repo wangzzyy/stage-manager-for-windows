@@ -69,11 +69,13 @@ func cornerRectForTaskbar(m, taskbar winapi.Rect, scale, width float64) winapi.R
 	left, top := m.Left, m.Bottom-h
 	if !taskbar.Empty() {
 		switch {
-		case taskbar.Bottom >= m.Bottom && taskbar.Top < m.Bottom:
-			top = taskbar.Top - h
+		// Check the vertical bar first: it also reaches the display's
+		// bottom edge, but must move the button to the right, not above.
 		case taskbar.Left <= m.Left && taskbar.Right > m.Left &&
 			taskbar.Top < m.Bottom && taskbar.Bottom >= m.Bottom-h:
 			left = taskbar.Right
+		case taskbar.Bottom >= m.Bottom && taskbar.Top < m.Bottom:
+			top = taskbar.Top - h
 		}
 	}
 	left = min(max(left, m.Left), max(m.Left, m.Right-w))

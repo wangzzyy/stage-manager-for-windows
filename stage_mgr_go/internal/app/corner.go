@@ -223,14 +223,9 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
 	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
-	// Use the same horizontal placement as the original Windows 11 button.
-	// Windows 10 adds only the taskbar-avoidance adjustment below.
-	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
-		r = r.Offset(s.rect.Right-r.Left, 0)
-		if r.Right > m.Right {
-			r = r.Offset(m.Right-r.Right, 0)
-		}
-	}
+	// Keep the button on the display's left edge, aligned with the
+	// original Windows 11 corner button and the left sidebar. Do not move
+	// it outside the sidebar merely because the two windows overlap.
 	if winapi.WindowsBuild() < 22000 {
 		return avoidTaskbar(m, d.taskbar, r)
 	}

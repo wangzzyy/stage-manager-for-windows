@@ -11,20 +11,55 @@ import (
 // The hot corner is the bottom-left corner of its own display, a taskbar's
 // height tall and as wide as the settings say, at the display's scale.
 func TestHotCorner(t *testing.T) {
-	second := winapi.Rect{Left: 1920, Top: 0, Right: 1920 + 2560, Bottom: 1440}
-	if r := cornerRect(second, 1.5, 96); r != (winapi.Rect{Left: 1920, Top: 1440 - 72, Right: 1920 + 144, Bottom: 1440}) {
+	second := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 1920, Top: 0, Right: 1920 + 2560, Bottom: 1440},
+		Work:    winapi.Rect{Left: 1920, Top: 0, Right: 1920 + 2560, Bottom: 1440 - 72},
+		DPI:     144,
+	}
+	if r := cornerRect(second, 96); r != (winapi.Rect{Left: 1920, Top: 1440 - 72, Right: 1920 + 144, Bottom: 1440}) {
 		t.Fatalf("the corner at 150%% is %+v", r)
 	}
-	if r := cornerRect(second, 1, hotCorner); r.W() != hotCorner || r.H() != hotCorner {
+	if r := cornerRect(winapi.Monitor{
+		Monitor: winapi.Rect{Right: 1920, Bottom: 1080},
+		Work:    winapi.Rect{Right: 1920, Bottom: 1080 - 48},
+		DPI:     96,
+	}, hotCorner); r.W() != hotCorner || r.H() != hotCorner {
 		t.Fatalf("the corner at 100%% is %+v", r)
+	}
+	if r := cornerRect(second, hotCorner); r.W() != hotCorner || r.H() != hotCorner {
+		t.Fatalf("the corner at 100%% is %+v", r)
+	}
+}
+
+// The button and its pointer target follow the bottom taskbar's actual
+// reserved height, including per-monitor DPI scaling.
+func TestCornerTracksTaskbarHeight(t *testing.T) {
+	m := winapi.Monitor{
+		Monitor: winapi.Rect{Right: 1920, Bottom: 1080},
+		Work:    winapi.Rect{Right: 1920, Bottom: 1000},
+		DPI:     120,
+	}
+	if got := taskbarHeightDIP(m); got != 64 {
+		t.Fatalf("taskbar height is %v DIPs, want 64", got)
+	}
+	if r := cornerRect(m, 64); r.H() != 80 || r.Top != 1000 {
+		t.Fatalf("the 125%% corner does not match the taskbar: %+v", r)
+	}
+	m.Work.Bottom = m.Monitor.Bottom
+	if got := taskbarHeightDIP(m); got != hotCorner {
+		t.Fatalf("without a bottom taskbar, fallback height is %v", got)
 	}
 }
 
 // A wider corner button reaches farther to the right, and its mark shows in
 // full along its whole width.
 func TestCornerWidth(t *testing.T) {
-	first := winapi.Rect{Right: 1920, Bottom: 1080}
-	at := func(width float64) float32 { return cornerNearness(first, 1, width, winapi.Point{X: 100, Y: 1079}) }
+	first := winapi.Monitor{
+		Monitor: winapi.Rect{Right: 1920, Bottom: 1080},
+		Work:    winapi.Rect{Right: 1920, Bottom: 1032},
+		DPI:     96,
+	}
+	at := func(width float64) float32 { return cornerNearness(first, width, winapi.Point{X: 100, Y: 1079}) }
 	if k := at(48); k != 0 {
 		t.Fatalf("beyond a narrow corner the mark shows %v", k)
 	}
@@ -37,8 +72,12 @@ func TestCornerWidth(t *testing.T) {
 // on its own display, and shows nothing from afar or from the display
 // beside it.
 func TestCornerComesInAsPointerNears(t *testing.T) {
-	second := winapi.Rect{Left: 1920, Top: 0, Right: 1920 + 2560, Bottom: 1440}
-	near := func(x, y int32) float32 { return cornerNearness(second, 1.5, hotCorner, winapi.Point{X: x, Y: y}) }
+	second := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 1920, Top: 0, Right: 1920 + 2560, Bottom: 1440},
+		Work:    winapi.Rect{Left: 1920, Top: 0, Right: 1920 + 2560, Bottom: 1440 - 72},
+		DPI:     144,
+	}
+	near := func(x, y int32) float32 { return cornerNearness(second, hotCorner, winapi.Point{X: x, Y: y}) }
 	if k := near(1920, 1439); k != 1 {
 		t.Fatalf("in the corner the mark shows %v", k)
 	}
@@ -153,6 +192,8 @@ func TestJointButton(t *testing.T) {
 	m := winapi.Rect{Left: 1920, Right: 1920 + 2560, Bottom: 1440}
 	d := &display{}
 	d.mon.Monitor = m
+	d.mon.Work = winapi.Rect{Left: m.Left, Top: m.Top, Right: m.Right, Bottom: m.Bottom}
+	d.mon.DPI = 144
 	s := &strip{a: a, d: d, joined: true, scale: 1.5, rect: winapi.Rect{Left: 1920, Right: 1920 + 330, Bottom: 1440 - 72}}
 	d.strip = s
 	c := a.cornerBounds(d)
@@ -163,7 +204,7 @@ func TestJointButton(t *testing.T) {
 		t.Fatalf("the joined corner is %v DIPs tall", h)
 	}
 	s.joined = false
-	if c := a.cornerBounds(d); c != cornerRect(m, d.mon.Scale(), a.cornerWidth()) {
+	if c := a.cornerBounds(d); c != cornerRect(d.mon, a.cornerWidth()) {
 		t.Fatalf("parted, the corner is %+v", c)
 	}
 }

@@ -235,7 +235,15 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		}
 		return avoidTaskbar(m, d.taskbar, r)
 	}
-	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	// Preserve the original Windows 11 placement around a left-side strip.
+	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
+		r = r.Offset(s.rect.Right-r.Left, 0)
+		if r.Right > m.Right {
+			r = r.Offset(m.Right-r.Right, 0)
+		}
+	}
+	return r
 }
 
 // avoidTaskbar moves a button only when its footer-aligned rectangle

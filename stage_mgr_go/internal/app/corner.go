@@ -222,19 +222,17 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 && d.viewW > 0 && d.viewH > 0 {
-		// On Windows 10 the corner is a separate window, but it occupies
-		// exactly the strip footer's button rectangle. This keeps its
-		// position and dimensions identical to the Windows 11 panel.
-		r := footerButton(d.viewW, d.viewH, a.panel(), s.right())
-		return winapi.Rect{
-			Left:   s.rect.Left + int32(math.Round(float64(r.X)*s.scale)),
-			Top:    s.rect.Top + int32(math.Round(float64(r.Y)*s.scale)),
-			Right:  s.rect.Left + int32(math.Round(float64(r.X+r.W)*s.scale)),
-			Bottom: s.rect.Top + int32(math.Round(float64(r.Y+r.H)*s.scale)),
+	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	// A left-side strip already occupies the lower-left work area. Keep
+	// the Windows 10 corner button beside it, without overlapping either
+	// the strip or the taskbar.
+	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
+		r = r.Offset(s.rect.Right-r.Left, 0)
+		if r.Right > m.Right {
+			r = r.Offset(m.Right-r.Right, 0)
 		}
 	}
-	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	return r
 }
 
 // flash is how far the overview's button of d still flashes after a

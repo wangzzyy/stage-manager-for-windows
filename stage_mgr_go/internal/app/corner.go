@@ -222,15 +222,45 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
-	// On Windows 10 the button sits above the taskbar. A left-side strip
-	// already occupies that corner of the work area, so put the button
-	// immediately beside the strip rather than covering its overview panel.
-	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
-		r = r.Offset(s.rect.Right-r.Left, 0)
-		if r.Right > m.Right {
-			r = r.Offset(m.Right-r.Right, 0)
+	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 && d.viewW > 0 && d.viewH > 0 {
+		// On Windows 10 the separate window draws the same button in the
+		// same place as the strip footer. Only the taskbar may move it.
+		r := footerButton(d.viewW, d.viewH, a.panel(), s.right())
+		button := winapi.Rect{
+			Left:   s.rect.Left + int32(math.Round(float64(r.X)*s.scale)),
+			Top:    s.rect.Top + int32(math.Round(float64(r.Y)*s.scale)),
+			Right:  s.rect.Left + int32(math.Round(float64(r.X+r.W)*s.scale)),
+			Bottom: s.rect.Top + int32(math.Round(float64(r.Y+r.H)*s.scale)),
 		}
+		return avoidTaskbar(m, d.taskbar, button)
+	}
+	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+}
+
+// avoidTaskbar moves a button only when its footer-aligned rectangle
+// actually intersects the taskbar, then keeps it within its display.
+func avoidTaskbar(m, taskbar, r winapi.Rect) winapi.Rect {
+	if !taskbar.Empty() && r.Intersects(taskbar) {
+		switch {
+		case taskbar.Left <= m.Left && taskbar.Right < m.Right:
+			r = r.Offset(taskbar.Right-r.Left, 0)
+		case taskbar.Right >= m.Right && taskbar.Left > m.Left:
+			r = r.Offset(taskbar.Left-r.Right, 0)
+		case taskbar.Top < m.Bottom:
+			r = r.Offset(0, taskbar.Top-r.Bottom)
+		}
+	}
+	if r.Left < m.Left {
+		r = r.Offset(m.Left-r.Left, 0)
+	}
+	if r.Right > m.Right {
+		r = r.Offset(m.Right-r.Right, 0)
+	}
+	if r.Top < m.Top {
+		r = r.Offset(0, m.Top-r.Top)
+	}
+	if r.Bottom > m.Bottom {
+		r = r.Offset(0, m.Bottom-r.Bottom)
 	}
 	return r
 }
@@ -501,6 +531,30 @@ func (h *cornerHint) view(c *ui.Context) {
 		tileBg, mark = ui.RGBA(0, 0, 0, 0.06), ui.RGB(28, 28, 30)
 	}
 	accent, outlined := h.a.accent()
+	if winapi.WindowsBuild() < 22000 {
+		// Match the Windows 10 strip footer: same panel, edge, glass,
+		// glyph size, corner radius and press/flash animation.
+		op := max(el.AnimateTo("shown", max(cornerFaint*h.near, b2f(hovered || pressed || now.Before(h.peek) || now.Before(h.a.panelUntil))), fadeQuick), flash)
+		scale := (0.9 + 0.1*op) * press * (1 + 0.04*flash)
+		bg := panelFill(float32(h.a.settings.PanelOpacity), hot).Mix(accent, lit)
+		edge := panelEdge(hot, lit, accent, outlined)
+		radius := min(8, ht/4)
+		el.Children(func() {
+			if strip := h.d.strip; strip != nil && strip.glass.bmp != nil {
+				ui.Image(c, strip.glass.bmp).Absolute().Left(0).Top(0).Size(w, ht).Fit(ui.FillBox).
+					Radius(radius).Scale(scale, scale).Opacity(op)
+			}
+			pane := ui.Row(c).Absolute().Left(0).Top(0).Size(w, ht).Center().
+				Radius(radius).Background(bg).Border(1, edge).
+				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.28)).Scale(scale, scale).Opacity(op)
+			pane.Children(func() {
+				if g := min(16, ht*0.42, w*0.6); g >= 8 {
+					overviewGlyph(c, g, white)
+				}
+			})
+		})
+		return
+	}
 	const inset = 4
 	el.Children(func() {
 		tile := ui.Row(c).Absolute().Left(inset).Top(inset).Size(w-2*inset, ht-2*inset).Center().Radius(4).

@@ -54,6 +54,8 @@ type strip struct {
 	zOrderTopmost  bool
 	lastBar      time.Time
 	wasInside    bool
+	coverageKnown bool // whether the previous poll measured full coverage
+	wasFullyCovered bool // the sidebar was fully covered on the previous poll
 	edgeSince    time.Time // when the pointer came to the strip's edge
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
 	// drawOrder caches the stable card order; it changes only when the layout or hover target changes.
@@ -414,6 +416,22 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// covering window. A fully covered one uses the original edge-reveal
 		// animation, without conflating its resting visibility with z-order.
 		fullyCovered := s.d.covered && !s.a.settings.HideWhenCovered && s.fullyCovered()
+		// With covered-sidebar auto-hide disabled, a hidden sidebar should
+		// animate in on startup, and again when a fully covering window
+		// moves away enough to expose part of the sidebar. Start the normal
+		// reveal interval; the existing partial-coverage rule then keeps it
+		// visible while the covering window still overlaps it.
+		if !s.a.settings.HideWhenCovered {
+			if !s.coverageKnown {
+				s.coverageKnown = true
+				if !fullyCovered && !s.shown {
+					s.lastInside = now
+				}
+			} else if s.wasFullyCovered && !fullyCovered && !s.shown {
+				s.lastInside = now
+			}
+		}
+		s.wasFullyCovered = fullyCovered
 		if edgeWake {
 			// Reaching the screen edge is an explicit request to reveal the
 			// sidebar again after an overview has lowered it.

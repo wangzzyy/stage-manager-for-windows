@@ -55,7 +55,7 @@ type pose struct {
 	tilt       float32
 	// originY and perspective carry the card's exact projection into the
 	// flight, so its final frame is geometrically identical to the card.
-	originY, perspective float32
+	originX, originY, perspective float32
 }
 
 func poseOf(r winapi.Rect) pose {
@@ -76,15 +76,20 @@ func cardShade(h float32) shade {
 	return shade{key: 0.34, keyBlur: min(h*0.16, h*0.04+14), keyY: min(h*0.05, h*0.02+4)}
 }
 
-// windowShade is the shadow DWM draws under a Windows 11 window, fitted to
-// captures taken against the bare wallpaper and measured from the frame
-// bounds; it is darker while the frame is drawn active. A flight hands over
-// to the real window, so any difference shows as the shadow jumping.
+// windowShade matches the native DWM shadow under a real window. Windows 11
+// uses the larger, lower shadow; Windows 10 uses its tighter, subtler frame
+// shadow. Active frames are a little darker on both versions.
 func windowShade(active bool) shade {
-	if active {
-		return shade{ambient: 0.176, ambientBlur: 28.4, key: 0.235, keyBlur: 40.2, keyY: 37.9, keyInset: 5.7}
+	if winapi.IsWindows11() {
+		if active {
+			return shade{ambient: 0.176, ambientBlur: 28.4, key: 0.235, keyBlur: 40.2, keyY: 37.9, keyInset: 5.7}
+		}
+		return shade{ambient: 0.119, ambientBlur: 14, key: 0.164, keyBlur: 42, keyY: 38.1, keyInset: 7.6}
 	}
-	return shade{ambient: 0.119, ambientBlur: 14, key: 0.164, keyBlur: 42, keyY: 38.1, keyInset: 7.6}
+	if active {
+		return shade{ambient: 0.08, ambientBlur: 8, key: 0.22, keyBlur: 12, keyY: 4, keyInset: 1.5}
+	}
+	return shade{ambient: 0.05, ambientBlur: 6, key: 0.16, keyBlur: 10, keyY: 3, keyInset: 2}
 }
 
 // castsShadow reports whether DWM draws a shadow around window h on the
@@ -210,6 +215,10 @@ type trip struct {
 	// stats measures the frames drawn while flying, for the debug log.
 	stats frameStats
 
+	// handoff runs only after a frame without flight shadows has been built,
+	// so the real windows can take over without briefly doubling their shadows.
+	handoff func()
+
 	takeOff, land, stop func()
 }
 
@@ -237,17 +246,33 @@ func (f *flight) at(e float64) pose { return lerpPose(f.from, f.to, e) }
 
 // lerpPose is e of the way from a to b.
 func lerpPose(a, b pose, e float64) pose {
-	return pose{
+	// Preserve exact endpoints. Besides avoiding float32 rounding, this is
+	// important for zero-sized placeholder poses whose pivot cannot be
+	// reconstructed from a rectangle during interpolation.
+	if e <= 0 {
+		return a
+	}
+	if e >= 1 {
+		return b
+	}
+	p := pose{
 		x: lerp(a.x, b.x, e), y: lerp(a.y, b.y, e),
 		w: lerp(a.w, b.w, e), h: lerp(a.h, b.h, e),
 		tilt: a.tilt + (b.tilt-a.tilt)*float32(e),
-		originY: a.originY + (b.originY-a.originY)*float32(e),
-		// Perspective is a camera distance: its visible strength is the
-		// reciprocal. Interpolate that strength, not the distance itself,
-		// so the projection changes smoothly throughout the flight instead
-		// of staying nearly flat and then rushing into perspective at the end.
+		// Interpolate the pivot in screen coordinates, not as a fraction
+		// of each independently moving window. This keeps every window in a
+		// merged card on the same rotation axis throughout the flight.
 		perspective: lerpPerspective(a.perspective, b.perspective, e),
 	}
+	pivotX := lerp(a.x+a.w*float64(a.originX), b.x+b.w*float64(b.originX), e)
+	pivotY := lerp(a.y+a.h*float64(a.originY), b.y+b.h*float64(b.originY), e)
+	if p.w != 0 {
+		p.originX = float32((pivotX - p.x) / p.w)
+	}
+	if p.h != 0 {
+		p.originY = float32((pivotY - p.y) / p.h)
+	}
+	return p
 }
 
 func lerpPerspective(a, b float32, e float64) float32 {
@@ -479,6 +504,13 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 		originY, perspective := s.cardViewpoint(card, rest, f.a.settings.Tilt)
 		verticalCompensation := (0.5 - originY) * card.H * (lift - 1)
 		pivotY := card.Y - verticalCompensation + originY*card.H
+		pivotX := card.X
+		if right {
+			pivotX += card.W
+		}
+		if live && st != nil {
+			pivotX += st.ox
+		}
 		for j, r := range f.a.stack(set, card, right) {
 			if h := set.windows[j].HWND; want[h] {
 				shown := lifted(card, r, lift, right)
@@ -490,10 +522,11 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 					shown.Y += st.oy
 				}
 				x, y, w, ht := s.toScreen(shown)
+				windowOriginX := float32((pivotX-shown.X)/max(shown.W, 1))
 				windowOriginY := float32((float64(pivotY)-float64(shown.Y))/float64(max(shown.H, 1)))
 				out[h] = pose{
 					x: x, y: y, w: w, h: ht,
-					tilt: tilt * turnSign(right), originY: windowOriginY, perspective: perspective,
+					tilt: tilt * turnSign(right), originX: windowOriginX, originY: windowOriginY, perspective: perspective,
 				}
 			}
 		}
@@ -723,17 +756,20 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		if t.landed || finished {
 			return
 		}
-		// The real windows and cards cast their own shadows from the frame
-		// they arrive in, so the flights drop theirs in that same frame.
+		// First present a frame without flight shadows. Only then reveal the
+		// real windows, whose DWM shadows take over without being doubled.
 		t.landed = true
 		for _, fl := range list {
 			if fl.own != nil {
 				fl.own.hide()
 			}
 		}
-		land()
+		t.handoff = func() {
+			land()
+			l.win.Invalidate()
+			after(landingDelay, finish)
+		}
 		l.win.Invalidate()
-		after(landingDelay, finish)
 	}
 	l.list, l.trip = list, t
 	l.badges = f.landingIcons(d)
@@ -1018,6 +1054,7 @@ func (l *layer) view(c *ui.Context) {
 			// Match that same contained rectangle, while preserving the
 			// transformed card's pivot and perspective.
 			if iw, ih := landing.still.Size(); iw > 0 && ih > 0 {
+				pivotX := to.x + float64(to.originX)*to.w
 				pivotY := to.y + float64(to.originY)*to.h
 				aspect := float64(iw) / float64(ih)
 				if to.w/to.h > aspect {
@@ -1029,6 +1066,7 @@ func (l *layer) view(c *ui.Context) {
 					to.y += (to.h - fitH) / 2
 					to.h = fitH
 				}
+				to.originX = float32((pivotX - to.x) / to.w)
 				to.originY = float32((pivotY - to.y) / to.h)
 			}
 			at := lerpPose(landing.from, to, e)
@@ -1159,6 +1197,13 @@ func (l *layer) view(c *ui.Context) {
 			ui.Image(c.Key(b.app), b.icon).Absolute().Left(x).Top(y).Size(float32(b.at.w/l.scale), float32(b.at.h/l.scale)).Opacity(iconOp)
 		}
 	}
+	// post runs after this shadowless frame has been built, rather than
+	// when Invalidate merely requests it. The real windows can now appear.
+	if t.landed && t.handoff != nil {
+		handoff := t.handoff
+		t.handoff = nil
+		post(handoff)
+	}
 }
 
 // holeRect is where the hole's window shows on the layer, in its DIPs, and
@@ -1218,10 +1263,10 @@ func (l *layer) draw(c *ui.Context, key int, still *ui.Bitmap, at pose, op float
 	img := sh.cast(ui.Image(c.Key(key), still).Absolute().Left(x).Top(y).Size(w, h).Fit(ui.FillBox).Radius(radius))
 	// Cards turn about their outer edge: a negative tilt is a card of a
 	// strip on the right, turned about its right edge.
-	originX := float32(0)
-	if at.tilt < 0 {
-		originX = 1
-	}
+	// A flight uses the card's shared pivot, expressed in this
+	// window's local coordinates. Using the outer edge of each window
+	// independently would open gaps between side-by-side windows.
+	originX := at.originX
 	originY, perspective := at.originY, at.perspective
 	// Poses that are not card landings (for example, a collapsing flight)
 	// keep the original centered projection.

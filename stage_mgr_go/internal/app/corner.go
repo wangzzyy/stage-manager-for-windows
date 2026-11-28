@@ -279,6 +279,10 @@ func newCornerHint(a *App) *cornerHint {
 // watchCorner shows the corner's mark as the pointer nears a hot corner,
 // and puts it away once the pointer leaves. Main thread, from the poll.
 func (a *App) watchCorner(cur winapi.Point, now time.Time) {
+	// Refresh monitor work areas even when the pointer is nowhere near a
+	// corner: otherwise a taskbar move/resize can leave the hit target stale
+	// until the pointer reaches its old position.
+	a.taskbarCornerFree(now)
 	d, near := a.nearCorner(cur)
 	h := a.hint
 	if h == nil {

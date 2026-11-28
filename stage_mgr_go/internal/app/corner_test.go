@@ -20,6 +20,18 @@ func TestHotCorner(t *testing.T) {
 	}
 }
 
+func TestCornerAvoidsTaskbar(t *testing.T) {
+	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	bottom := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
+	if r := cornerRectForTaskbar(m, bottom, 1, hotCorner); r != (winapi.Rect{Left: 0, Top: 992, Right: 48, Bottom: 1040}) {
+		t.Fatalf("button overlaps bottom taskbar: %+v", r)
+	}
+	left := winapi.Rect{Left: 0, Top: 0, Right: 48, Bottom: 1080}
+	if r := cornerRectForTaskbar(m, left, 1, hotCorner); r != (winapi.Rect{Left: 48, Top: 1032, Right: 96, Bottom: 1080}) {
+		t.Fatalf("button overlaps left taskbar: %+v", r)
+	}
+}
+
 // A wider corner button reaches farther to the right, and its mark shows in
 // full along its whole width.
 func TestCornerWidth(t *testing.T) {

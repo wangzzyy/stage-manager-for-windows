@@ -73,6 +73,22 @@ func IsTaskbar(h HWND) bool {
 	return c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd"
 }
 
+// TaskbarRect returns the taskbar's screen rectangle on monitor m, or an
+// empty rectangle when the shell has no taskbar window for that display.
+func TaskbarRect(m HMONITOR) Rect {
+	var found Rect
+	EnumWindows(func(h HWND) bool {
+		if IsTaskbar(h) && MonitorFromWindow(h) == m {
+			r := WindowRect(h)
+			if !r.Empty() {
+				found = r
+			}
+		}
+		return true
+	})
+	return found
+}
+
 // TaskbarLight reports whether the taskbar is light, as the theme of
 // Windows (not that of apps) makes it.
 func TaskbarLight() bool {

@@ -9,12 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// hotCorner is the height, in DIPs, of the bottom-left corner of a display
-// a click on which opens its overview, as a hot corner of macOS does on
-// arrival: a Windows 11 taskbar's height, which a centered taskbar leaves
-// empty. The pointer runs into a display's corner and stops there, so it
-// takes no aim. A taskbar button's width is the user's (CornerWidth); a
-// square one is the corner as it first was.
+// hotCorner is the unchanged visual and pointer-target height, in DIPs.
+// The button is placed wholly inside the monitor work area, immediately
+// above a bottom taskbar when one is present.
 const hotCorner = 48
 
 // cornerWidth is how wide, in DIPs, a display's corner button is: the
@@ -43,10 +40,12 @@ const (
 
 // cornerRect is where the corner button of a display of the given bounds
 // and scale shows, in pixels: width DIPs wide and a taskbar's height tall.
-func cornerRect(m winapi.Rect, scale, width float64) winapi.Rect {
+func cornerRect(m, work winapi.Rect, scale, width float64) winapi.Rect {
 	w := int32(math.Round(width * scale))
 	h := int32(math.Round(hotCorner * scale))
-	return winapi.Rect{Left: m.Left, Top: m.Bottom - h, Right: m.Left + w, Bottom: m.Bottom}
+	bottom := min(m.Bottom, work.Bottom)
+	top := max(m.Top, bottom-h)
+	return winapi.Rect{Left: m.Left, Top: top, Right: m.Left + w, Bottom: bottom}
 }
 
 // cornerNearness is how far the corner's mark shows, 0 to 1, with the
@@ -98,6 +97,12 @@ func (a *App) joinable(d *display, now time.Time) bool {
 		return false
 	}
 	m := d.mon.Monitor
+	work := winapi.MonitorInfo(d.mon.Handle).Work
+	// A bottom taskbar occupies the space that the joined button used to
+	// cover. Keep the strip and corner separate in that case.
+	if work.Bottom < m.Bottom {
+		return false
+	}
 	below := m.Bottom - s.rect.Bottom
 	if s.rect.Left != m.Left || below <= 0 || float64(below) > 2*hotCorner*s.scale {
 		return false
@@ -188,7 +193,8 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	return cornerRect(m, d.mon.Scale(), a.cornerWidth())
+	work := winapi.MonitorInfo(d.mon.Handle).Work
+	return cornerRect(m, work, d.mon.Scale(), a.cornerWidth())
 }
 
 // flash is how far the overview's button of d still flashes after a
@@ -256,6 +262,11 @@ func newCornerHint(a *App) *cornerHint {
 // watchCorner shows the corner's mark as the pointer nears a hot corner,
 // and puts it away once the pointer leaves. Main thread, from the poll.
 func (a *App) watchCorner(cur winapi.Point, now time.Time) {
+	// Work-area bounds change when Explorer moves, resizes or recreates
+	// the taskbar. Reposition an already visible hint on the next poll.
+	if h := a.hint; h != nil && h.visible && h.d != nil && a.cornerBounds(h.d) != h.rect {
+		h.show(h.d)
+	}
 	d, near := a.nearCorner(cur)
 	h := a.hint
 	if h == nil {
@@ -290,11 +301,6 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 		if near == 0 {
 			continue
 		}
-		under := winapi.Root(winapi.WindowFromPoint(winapi.Point{X: m.Left, Y: m.Bottom - 1}))
-		mine := a.hint != nil && under == a.hint.hwnd
-		if !mine && !winapi.IsTaskbar(under) || !winapi.TaskbarCornerFree() {
-			return nil, 0
-		}
 		return d, near
 	}
 	return nil, 0
@@ -304,7 +310,7 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 // size it, as showPanel does for the strip's panel: it stays hidden till
 // the pointer comes near, so the size would not be seen otherwise.
 func (a *App) showCorner() {
-	if len(a.displays) == 0 || !winapi.TaskbarCornerFree() {
+	if len(a.displays) == 0 {
 		return
 	}
 	d := a.displayByHandle(winapi.MonitorFromPoint(winapi.Cursor()))

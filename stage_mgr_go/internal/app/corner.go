@@ -234,7 +234,16 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 			Bottom: s.rect.Top + int32(math.Round(float64(r.Y+r.H)*s.scale)),
 		}
 	}
-	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	// Before the strip has its measured layout, keep the fallback corner
+	// beside a left strip rather than placing it over the strip window.
+	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
+		r = r.Offset(s.rect.Right-r.Left, 0)
+		if r.Right > m.Right {
+			r = r.Offset(m.Right-r.Right, 0)
+		}
+	}
+	return r
 }
 
 // flash is how far the overview's button of d still flashes after a

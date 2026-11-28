@@ -15,6 +15,11 @@ var (
 	procVerQueryValueW          = version.NewProc("VerQueryValueW")
 )
 
+// IsWindows11 reports whether the OS build is Windows 11 or later.
+// Windows 10 and 11 both report version 10.0; build 22000 is the first
+// Windows 11 build. RtlGetVersion avoids manifest-based version lies.
+func IsWindows11() bool { return WindowsBuild() >= 22000 }
+
 // FileDescription returns the product name an executable gives itself,
 // such as "Google Chrome" for chrome.exe, or "".
 func FileDescription(path string) string {

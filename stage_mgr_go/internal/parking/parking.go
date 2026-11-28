@@ -32,9 +32,11 @@ const (
 	// before the target thread has moved the window, while SWP_NOREDRAW
 	// suppresses the repaint caused by that move. Redraw could therefore run
 	// against the old off-screen surface, leaving a blank/partial window until
-	// the app happens to paint again. Keep the frame recalculation, but make
-	// the normal landing synchronous and allow Windows to issue its paints.
-	homeFlags = moveFlags &^ (winapi.SwpAsyncWindowPos | winapi.SwpNoRedraw) | winapi.SwpFrameChanged
+	// the app happens to paint again. The move changes no styles, so do not
+	// force WM_NCCALCSIZE with SWP_FRAMECHANGED: that needlessly rebuilds the
+	// non-client frame at the same moment DWM is restoring its native shadow.
+	// Keep the landing synchronous and let Windows issue its normal paints.
+	homeFlags = moveFlags &^ (winapi.SwpAsyncWindowPos | winapi.SwpNoRedraw)
 	settle    = time.Second
 	// A window sent home that is not there after chaseAfter is sent again,
 	// up to chaseTries times, and then fitted onto the nearest display.

@@ -32,6 +32,18 @@ func TestCornerAvoidsTaskbar(t *testing.T) {
 	}
 }
 
+func TestCornerAvoidsLeftStrip(t *testing.T) {
+	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	taskbar := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
+	a := &App{settings: settings.Default()}
+	d := &display{mon: winapi.Monitor{Monitor: m, DPI: 96}, taskbar: taskbar}
+	d.strip = &strip{a: a, d: d, rect: winapi.Rect{Left: 0, Top: 0, Right: 240, Bottom: 1040}}
+	r := a.cornerBounds(d)
+	if r.Left != 240 || r.Top != 992 || r.Bottom != 1040 {
+		t.Fatalf("button overlaps the left strip or taskbar: %+v", r)
+	}
+}
+
 // A wider corner button reaches farther to the right, and its mark shows in
 // full along its whole width.
 func TestCornerWidth(t *testing.T) {

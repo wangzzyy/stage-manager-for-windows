@@ -242,7 +242,7 @@ func (s *strip) view(c *ui.Context) {
 				hits = append(hits, b)
 			}
 		}
-		if a.ready && !d.inOverview {
+		if a.ready && !d.inOverview && winapi.WindowsBuild() >= 22000 {
 			footer = s.footer(c, w, h)
 		} else {
 			s.footState(false, false)

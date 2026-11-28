@@ -128,10 +128,7 @@ func (a *App) taskbarCornerFree(now time.Time) bool {
 // taskbar at the bottom that leaves its corner empty.
 func (a *App) joinable(d *display, now time.Time) bool {
 	s := d.strip
-	// Windows 10 has no empty taskbar corner: joining the panel to the
-	// display bottom puts the lower half of the button behind the taskbar.
-	// Its corner button must stay separate and use the measured taskbar bounds.
-	if winapi.WindowsBuild() < 22000 || !a.ready || a.quitting || s == nil || !s.visible || !s.shown || s.right() {
+	if !a.ready || a.quitting || s == nil || !s.visible || !s.shown || s.right() {
 		return false
 	}
 	m := d.mon.Monitor

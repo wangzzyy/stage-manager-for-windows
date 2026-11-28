@@ -222,28 +222,20 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 && d.viewW > 0 && d.viewH > 0 {
-		// On Windows 10 the separate window draws the same button in the
-		// same place as the strip footer. Only the taskbar may move it.
-		r := footerButton(d.viewW, d.viewH, a.panel(), s.right())
-		button := winapi.Rect{
-			Left:   s.rect.Left + int32(math.Round(float64(r.X)*s.scale)),
-			Top:    s.rect.Top + int32(math.Round(float64(r.Y)*s.scale)),
-			Right:  s.rect.Left + int32(math.Round(float64(r.X+r.W)*s.scale)),
-			Bottom: s.rect.Top + int32(math.Round(float64(r.Y+r.H)*s.scale)),
+	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 {
+		// Windows 10 uses the corner-width setting just like the original
+		// corner button. Move it only as needed to clear the taskbar and strip.
+		r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+		if r.Intersects(s.rect) {
+			if s.right() {
+				r = r.Offset(s.rect.Left-r.Right, 0)
+			} else {
+				r = r.Offset(s.rect.Right-r.Left, 0)
+			}
 		}
-		return avoidTaskbar(m, d.taskbar, button)
+		return avoidTaskbar(m, d.taskbar, r)
 	}
-	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
-	// When the strip's footer geometry is unavailable, retain the regular
-	// corner placement: a left-side strip already occupies that corner.
-	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
-		r = r.Offset(s.rect.Right-r.Left, 0)
-		if r.Right > m.Right {
-			r = r.Offset(m.Right-r.Right, 0)
-		}
-	}
-	return r
+	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
 }
 
 // avoidTaskbar moves a button only when its footer-aligned rectangle
@@ -450,7 +442,11 @@ func (h *cornerHint) show(d *display) {
 	r := h.a.cornerBounds(d)
 	h.rect = r
 	place := func() {
-		winapi.SetWindowPos(h.hwnd, winapi.HwndTopmost, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
+		z := winapi.HwndTopmost
+		if winapi.WindowsBuild() < 22000 && d.strip != nil {
+			z = d.strip.zOrder()
+		}
+		winapi.SetWindowPos(h.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 	}
 	// Placed again once shown: moving onto a display of another scale,
 	// the window is resized for it.

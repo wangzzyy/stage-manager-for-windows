@@ -220,7 +220,17 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	// On Windows 10 the button sits above the taskbar. A left-side strip
+	// already occupies that corner of the work area, so put the button
+	// immediately beside the strip rather than covering its overview panel.
+	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
+		r = r.Offset(s.rect.Right-r.Left, 0)
+		if r.Right > m.Right {
+			r = r.Offset(m.Right-r.Right, 0)
+		}
+	}
+	return r
 }
 
 // flash is how far the overview's button of d still flashes after a

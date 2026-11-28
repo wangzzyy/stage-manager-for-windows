@@ -222,11 +222,11 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 && s.viewW > 0 && s.viewH > 0 {
+	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 && d.viewW > 0 && d.viewH > 0 {
 		// On Windows 10 the corner is a separate window, but it occupies
 		// exactly the strip footer's button rectangle. This keeps its
 		// position and dimensions identical to the Windows 11 panel.
-		r := footerButton(s.viewW, s.viewH, a.panel(), s.right())
+		r := footerButton(d.viewW, d.viewH, a.panel(), s.right())
 		return winapi.Rect{
 			Left:   s.rect.Left + int32(math.Round(float64(r.X)*s.scale)),
 			Top:    s.rect.Top + int32(math.Round(float64(r.Y)*s.scale)),

@@ -61,7 +61,7 @@ func TestCornerAvoidsLeftStrip(t *testing.T) {
 	a.settings.CornerWidth = 72
 	d := &display{mon: winapi.Monitor{Monitor: m, DPI: 96}, taskbar: taskbar}
 	d.strip = &strip{a: a, d: d, rect: winapi.Rect{Left: 0, Top: 0, Right: 240, Bottom: 1040}}
-	r := a.cornerBounds(d)
+	r := cornerBoundsForWindows10(m, taskbar, d.strip.rect, d.mon.Scale(), a.cornerWidth())
 	if r.Left != 240 || r.Top != 992 || r.Bottom != 1040 {
 		t.Fatalf("button overlaps the left strip or taskbar: %+v", r)
 	}

@@ -222,26 +222,17 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 {
-		// Windows 10 uses the corner-width setting just like the original
-		// corner button. Move it only as needed to clear the taskbar and strip.
-		r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
-		if r.Intersects(s.rect) {
-			if s.right() {
-				r = r.Offset(s.rect.Left-r.Right, 0)
-			} else {
-				r = r.Offset(s.rect.Right-r.Left, 0)
-			}
-		}
-		return avoidTaskbar(m, d.taskbar, r)
-	}
 	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
-	// Preserve the original Windows 11 placement around a left-side strip.
+	// Use the same horizontal placement as the original Windows 11 button.
+	// Windows 10 adds only the taskbar-avoidance adjustment below.
 	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
 		r = r.Offset(s.rect.Right-r.Left, 0)
 		if r.Right > m.Right {
 			r = r.Offset(m.Right-r.Right, 0)
 		}
+	}
+	if winapi.WindowsBuild() < 22000 {
+		return avoidTaskbar(m, d.taskbar, r)
 	}
 	return r
 }
@@ -450,11 +441,9 @@ func (h *cornerHint) show(d *display) {
 	r := h.a.cornerBounds(d)
 	h.rect = r
 	place := func() {
-		z := winapi.HwndTopmost
-		if winapi.WindowsBuild() < 22000 && d.strip != nil {
-			z = d.strip.zOrder()
-		}
-		winapi.SetWindowPos(h.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
+		// Keep the corner button in the same TOPMOST band on Windows 10
+		// and Windows 11; the strip's transient z-order must not lower it.
+		winapi.SetWindowPos(h.hwnd, winapi.HwndTopmost, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 	}
 	// Placed again once shown: moving onto a display of another scale,
 	// the window is resized for it.

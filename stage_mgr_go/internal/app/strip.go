@@ -171,16 +171,6 @@ func (s *strip) applyBounds() {
 	r := s.rect
 	z := s.zOrder()
 	winapi.SetWindowPos(s.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
-	s.syncCornerZOrder(z)
-}
-
-// syncCornerZOrder keeps the separate Windows 10 overview button in the
-// same native window band as its strip, instead of leaving it topmost.
-func (s *strip) syncCornerZOrder(z winapi.HWND) {
-	if h := s.a.hint; h != nil && h.visible && h.d == s.d {
-		winapi.SetWindowPos(h.hwnd, z, 0, 0, 0, 0,
-			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
-	}
 }
 
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises
@@ -240,7 +230,6 @@ func (s *strip) syncZOrder() {
 	}
 	winapi.SetWindowPos(s.hwnd, z, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
-	s.syncCornerZOrder(z)
 }
 
 // raiseAboveFlight keeps the sidebar above the transparent flight layer.

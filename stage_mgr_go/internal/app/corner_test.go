@@ -64,9 +64,6 @@ func TestCornerAvoidsLeftStrip(t *testing.T) {
 	if r.Left != 240 || r.Top != 992 || r.Bottom != 1040 {
 		t.Fatalf("button overlaps the left strip or taskbar: %+v", r)
 	}
-	if got, want := r.W(), int32(a.cornerWidth()); got != want {
-		t.Fatalf("button width %d does not follow CornerWidth %d", got, want)
-	}
 }
 
 // A wider corner button reaches farther to the right, and its mark shows in

@@ -227,7 +227,7 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		// Keep the corner button clear of a left-side strip. The button
 		// starts at the display edge, so move it just past the strip only
 		// when their hit regions overlap; keep the move within the display.
-		if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
+		if s := d.strip; s != nil && r.Intersects(s.rect) {
 			r = r.Offset(s.rect.Right-r.Left, 0)
 			if r.Right > m.Right {
 				r = r.Offset(m.Right-r.Right, 0)

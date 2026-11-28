@@ -58,11 +58,15 @@ func TestCornerAvoidsLeftStrip(t *testing.T) {
 	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 	taskbar := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
 	a := &App{settings: settings.Default()}
+	a.settings.CornerWidth = 72
 	d := &display{mon: winapi.Monitor{Monitor: m, DPI: 96}, taskbar: taskbar}
 	d.strip = &strip{a: a, d: d, rect: winapi.Rect{Left: 0, Top: 0, Right: 240, Bottom: 1040}}
 	r := a.cornerBounds(d)
 	if r.Left != 240 || r.Top != 992 || r.Bottom != 1040 {
 		t.Fatalf("button overlaps the left strip or taskbar: %+v", r)
+	}
+	if got := r.W(); got != 72 {
+		t.Fatalf("button width %d does not follow the CornerWidth setting 72", got)
 	}
 }
 

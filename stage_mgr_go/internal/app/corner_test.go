@@ -26,8 +26,8 @@ func TestHotCorner(t *testing.T) {
 	}, hotCorner); r.W() != hotCorner || r.H() != hotCorner {
 		t.Fatalf("the corner at 100%% is %+v", r)
 	}
-	if r := cornerRect(second, hotCorner); r.W() != hotCorner || r.H() != hotCorner {
-		t.Fatalf("the corner at 100%% is %+v", r)
+	if r := cornerRect(second, hotCorner); r.W() != 72 || r.H() != 72 {
+		t.Fatalf("the corner at 150%% is %+v, want a 72px square", r)
 	}
 }
 

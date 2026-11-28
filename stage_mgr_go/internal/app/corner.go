@@ -222,17 +222,19 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
-	// On Windows 10 the button sits above the taskbar. A left-side strip
-	// already occupies that corner of the work area, so put the button
-	// immediately beside the strip rather than covering its overview panel.
-	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
-		r = r.Offset(s.rect.Right-r.Left, 0)
-		if r.Right > m.Right {
-			r = r.Offset(m.Right-r.Right, 0)
+	if s := d.strip; s != nil && winapi.WindowsBuild() < 22000 && s.viewW > 0 && s.viewH > 0 {
+		// On Windows 10 the corner is a separate window, but it occupies
+		// exactly the strip footer's button rectangle. This keeps its
+		// position and dimensions identical to the Windows 11 panel.
+		r := footerButton(s.viewW, s.viewH, a.panel(), s.right())
+		return winapi.Rect{
+			Left:   s.rect.Left + int32(math.Round(float64(r.X)*s.scale)),
+			Top:    s.rect.Top + int32(math.Round(float64(r.Y)*s.scale)),
+			Right:  s.rect.Left + int32(math.Round(float64(r.X+r.W)*s.scale)),
+			Bottom: s.rect.Top + int32(math.Round(float64(r.Y+r.H)*s.scale)),
 		}
 	}
-	return r
+	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
 }
 
 // flash is how far the overview's button of d still flashes after a
@@ -495,6 +497,30 @@ func (h *cornerHint) view(c *ui.Context) {
 	down := el.AnimateTo("down", b2f(pressed), panelPress)
 	press := el.AnimateTo("press", 1-0.08*b2f(pressed), ui.Snappy)
 	lit := max(down, flash)
+	if winapi.WindowsBuild() < 22000 {
+		// Windows 10 uses the separate corner window for hit testing and
+		// taskbar avoidance, but draws the same panel button as the strip.
+		op := max(shown, flash)
+		accent, outlined := h.a.accent()
+		bg := panelFill(float32(h.a.settings.PanelOpacity), hot).Mix(accent, lit)
+		edge := panelEdge(hot, lit, accent, outlined)
+		radius := min(8, ht/4)
+		el.Children(func() {
+			if b := h.d.strip.glass.bmp; b != nil {
+				ui.Image(c, b).Absolute().Left(0).Top(0).Size(w, ht).Fit(ui.FillBox).
+					Radius(radius).Opacity(op)
+			}
+			pane := ui.Row(c).Absolute().Left(0).Top(0).Size(w, ht).Center().
+				Radius(radius).Background(bg).Border(1, edge).
+				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.28)).Opacity(op)
+			pane.Children(func() {
+				if g := min(16, ht*0.42, w*0.6); g >= 8 {
+					overviewGlyph(c, g, white)
+				}
+			})
+		})
+		return
+	}
 	scale := press * (1 + 0.04*flash)
 	tileBg, mark := ui.RGBA(255, 255, 255, 0.08), ui.RGB(255, 255, 255)
 	if h.light {

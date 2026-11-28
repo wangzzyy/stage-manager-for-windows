@@ -222,20 +222,31 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
-	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
 	if winapi.WindowsBuild() < 22000 {
-		// Keep the corner button clear of a left-side strip. The button
-		// starts at the display edge, so move it just past the strip only
-		// when their hit regions overlap; keep the move within the display.
-		if s := d.strip; s != nil && r.Intersects(s.rect) {
-			r = r.Offset(s.rect.Right-r.Left, 0)
-			if r.Right > m.Right {
-				r = r.Offset(m.Right-r.Right, 0)
-			}
+		var strip winapi.Rect
+		if s := d.strip; s != nil {
+			strip = s.rect
 		}
-		return avoidTaskbar(m, d.taskbar, r)
+		return cornerBoundsForWindows10(m, d.taskbar, strip, d.mon.Scale(), a.cornerWidth())
 	}
-	return r
+	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+}
+
+// cornerBoundsForWindows10 positions the independent Windows 10 corner
+// button clear of the taskbar and any overlapping strip. It is separate
+// from cornerBounds so its geometry can be tested on Windows 11 CI too.
+func cornerBoundsForWindows10(m, taskbar, strip winapi.Rect, scale, width float64) winapi.Rect {
+	r := cornerRectForTaskbar(m, taskbar, scale, width)
+	// Keep the corner button clear of a left-side strip. The button
+	// starts at the display edge, so move it just past the strip only
+	// when their hit regions overlap; keep the move within the display.
+	if !strip.Empty() && r.Intersects(strip) {
+		r = r.Offset(strip.Right-r.Left, 0)
+		if r.Right > m.Right {
+			r = r.Offset(m.Right-r.Right, 0)
+		}
+	}
+	return avoidTaskbar(m, taskbar, r)
 }
 
 // avoidTaskbar moves a button only when its footer-aligned rectangle

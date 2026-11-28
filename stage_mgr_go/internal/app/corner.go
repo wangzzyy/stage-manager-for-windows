@@ -234,7 +234,16 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		}
 		return avoidTaskbar(m, d.taskbar, button)
 	}
-	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	r := cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	// When the strip's footer geometry is unavailable, retain the regular
+	// corner placement: a left-side strip already occupies that corner.
+	if s := d.strip; s != nil && !s.right() && r.Intersects(s.rect) {
+		r = r.Offset(s.rect.Right-r.Left, 0)
+		if r.Right > m.Right {
+			r = r.Offset(m.Right-r.Right, 0)
+		}
+	}
+	return r
 }
 
 // avoidTaskbar moves a button only when its footer-aligned rectangle

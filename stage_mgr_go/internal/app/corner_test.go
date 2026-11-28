@@ -32,6 +32,28 @@ func TestCornerAvoidsTaskbar(t *testing.T) {
 	}
 }
 
+
+func TestFooterButtonAvoidsTaskbar(t *testing.T) {
+	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	button := winapi.Rect{Left: 80, Top: 1030, Right: 160, Bottom: 1070}
+
+	bottom := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
+	if r := avoidTaskbar(m, bottom, button); r != (winapi.Rect{Left: 80, Top: 1000, Right: 160, Bottom: 1040}) {
+		t.Fatalf("footer button overlaps bottom taskbar: %+v", r)
+	}
+
+	left := winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 1080}
+	if r := avoidTaskbar(m, left, button); r != (winapi.Rect{Left: 100, Top: 1030, Right: 180, Bottom: 1070}) {
+		t.Fatalf("footer button overlaps left taskbar: %+v", r)
+	}
+
+	right := winapi.Rect{Left: 1820, Top: 0, Right: 1920, Bottom: 1080}
+	button = winapi.Rect{Left: 1780, Top: 1030, Right: 1860, Bottom: 1070}
+	if r := avoidTaskbar(m, right, button); r != (winapi.Rect{Left: 1740, Top: 1030, Right: 1820, Bottom: 1070}) {
+		t.Fatalf("footer button overlaps right taskbar: %+v", r)
+	}
+}
+
 func TestCornerAvoidsLeftStrip(t *testing.T) {
 	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 	taskbar := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}

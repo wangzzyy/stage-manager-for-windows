@@ -500,19 +500,20 @@ func (h *cornerHint) view(c *ui.Context) {
 	if winapi.WindowsBuild() < 22000 {
 		// Windows 10 uses the separate corner window for hit testing and
 		// taskbar avoidance, but draws the same panel button as the strip.
-		op := max(shown, flash)
+		op := max(h.near, b2f(hovered || pressed || now.Before(h.peek) || now.Before(h.a.panelUntil)), flash)
+		scale := press * (1 + 0.04*flash)
 		accent, outlined := h.a.accent()
 		bg := panelFill(float32(h.a.settings.PanelOpacity), hot).Mix(accent, lit)
 		edge := panelEdge(hot, lit, accent, outlined)
 		radius := min(8, ht/4)
 		el.Children(func() {
-			if b := h.d.strip.glass.bmp; b != nil {
-				ui.Image(c, b).Absolute().Left(0).Top(0).Size(w, ht).Fit(ui.FillBox).
-					Radius(radius).Opacity(op)
+			if strip := h.d.strip; strip != nil && strip.glass.bmp != nil {
+				ui.Image(c, strip.glass.bmp).Absolute().Left(0).Top(0).Size(w, ht).Fit(ui.FillBox).
+					Radius(radius).Scale(scale, scale).Opacity(op)
 			}
 			pane := ui.Row(c).Absolute().Left(0).Top(0).Size(w, ht).Center().
 				Radius(radius).Background(bg).Border(1, edge).
-				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.28)).Opacity(op)
+				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.28)).Scale(scale, scale).Opacity(op)
 			pane.Children(func() {
 				if g := min(16, ht*0.42, w*0.6); g >= 8 {
 					overviewGlyph(c, g, white)

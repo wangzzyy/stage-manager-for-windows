@@ -23,6 +23,40 @@ func cardThumbnailBounds(card, window ui.Rect, originX, originY, verticalCompens
 	return winapi.Rect{Left: px(x), Top: px(y), Right: px(x+w), Bottom: px(y+h)}
 }
 
+// clipCardThumbnail keeps the native overlay inside the card's own layout slot.
+// DWM composes thumbnails above the entire destination HWND, not just above the
+// card. Clipping both destination and source prevents a lifted window from
+// covering neighboring cards, the stage list, or strip controls. The source
+// crop preserves the original image scale instead of squeezing it into the
+// clipped destination.
+func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect, bool) {
+	original := dest
+	dest.Left = max(dest.Left, clip.Left)
+	dest.Top = max(dest.Top, clip.Top)
+	dest.Right = min(dest.Right, clip.Right)
+	dest.Bottom = min(dest.Bottom, clip.Bottom)
+	if dest.Right <= dest.Left || dest.Bottom <= dest.Top ||
+		original.Right <= original.Left || original.Bottom <= original.Top {
+		return winapi.Rect{}, winapi.Rect{}, false
+	}
+	sourceWidth := source.Right - source.Left
+	sourceHeight := source.Bottom - source.Top
+	destWidth := original.Right - original.Left
+	destHeight := original.Bottom - original.Top
+	leftCrop := int32(math.Round(float64(sourceWidth) * float64(dest.Left-original.Left) / float64(destWidth)))
+	rightCrop := int32(math.Round(float64(sourceWidth) * float64(original.Right-dest.Right) / float64(destWidth)))
+	topCrop := int32(math.Round(float64(sourceHeight) * float64(dest.Top-original.Top) / float64(destHeight)))
+	bottomCrop := int32(math.Round(float64(sourceHeight) * float64(original.Bottom-dest.Bottom) / float64(destHeight)))
+	source.Left += leftCrop
+	source.Right -= rightCrop
+	source.Top += topCrop
+	source.Bottom -= bottomCrop
+	if source.Right <= source.Left || source.Bottom <= source.Top {
+		return winapi.Rect{}, winapi.Rect{}, false
+	}
+	return dest, source, true
+}
+
 // showCardThumbnails overlays each card window's live DWM frame only when its
 // animated tilt is exactly zero. DWM owns the overlay above the strip drawing;
 // the ordinary still-image path remains responsible for every non-flat pose.
@@ -118,6 +152,21 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			Right: frame.Right - window.Left, Bottom: frame.Bottom - window.Top,
 		}
 		bounds := cardThumbnailBounds(card, stack[i], originX, originY, verticalCompensation, lift, dx, dy, outerScale)
+		// Keep DWM's global-above-strip composition confined to this card's
+		// original slot. The card's own controls may be covered as intended,
+		// but the thumbnail cannot spill into another card or strip UI.
+		clip := winapi.Rect{
+			Left: int32(math.Round(float64(card.X+dx))),
+			Top: int32(math.Round(float64(card.Y+dy))),
+			Right: int32(math.Round(float64(card.X+card.W+dx))),
+			Bottom: int32(math.Round(float64(card.Y+card.H+dy))),
+		}
+		bounds, source, ok := clipCardThumbnail(bounds, source, clip)
+		if !ok {
+			th.t.Hide()
+			th.visible = false
+			continue
+		}
 		dest := winapi.Rect{
 			Left: int32(math.Round(float64(bounds.Left) * s.scale)),
 			Top: int32(math.Round(float64(bounds.Top) * s.scale)),

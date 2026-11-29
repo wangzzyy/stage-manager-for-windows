@@ -51,6 +51,9 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// dwmSuppressedUntil keeps live DWM overlays off both cards through the
+	// mouse-release handoff and the merged-card reflow.
+	dwmSuppressedUntil time.Time
 }
 
 type follow int8

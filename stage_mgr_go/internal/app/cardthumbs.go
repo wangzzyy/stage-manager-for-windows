@@ -152,15 +152,13 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			Right: frame.Right - window.Left, Bottom: frame.Bottom - window.Top,
 		}
 		bounds := cardThumbnailBounds(card, stack[i], originX, originY, verticalCompensation, lift, dx, dy, outerScale)
-		// Keep DWM's global-above-strip composition confined to this card's
-		// original slot. The card's own controls may be covered as intended,
-		// but the thumbnail cannot spill into another card or strip UI.
-		clip := winapi.Rect{
-			Left: int32(math.Round(float64(card.X+dx))),
-			Top: int32(math.Round(float64(card.Y+dy))),
-			Right: int32(math.Round(float64(card.X+card.W+dx))),
-			Bottom: int32(math.Round(float64(card.Y+card.H+dy))),
-		}
+		// Clip to the card's actual transformed content bounds, not its
+		// untransformed layout box. The window layer is lifted around the
+		// same origin before the outer card transform; clipping to card.X/Y
+		// alone cuts off the enlarged DWM image and makes it stop matching
+		// the card during hover/lift.
+		clip := cardThumbnailBounds(card, ui.Rect{W: card.W, H: card.H},
+			originX, originY, verticalCompensation, lift, dx, dy, outerScale)
 		bounds, source, ok := clipCardThumbnail(bounds, source, clip)
 		if !ok {
 			th.t.Hide()

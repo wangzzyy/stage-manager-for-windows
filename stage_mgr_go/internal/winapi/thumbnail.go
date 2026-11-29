@@ -24,7 +24,6 @@ const (
 	tnpRectSource      = 0x2
 	tnpOpacity         = 0x4
 	tnpVisible         = 0x8
-	tnpOnlyClientArea  = 0x10
 )
 
 // RegisterThumbnail shows src inside dest, hidden until Show places it.
@@ -47,7 +46,7 @@ func (t Thumbnail) Show(dest, source Rect, opacity float64) {
 		return
 	}
 	t.update(thumbnailProperties{
-		Flags:       tnpRectDestination | tnpRectSource | tnpOpacity | tnpVisible | tnpOnlyClientArea,
+		Flags:       tnpRectDestination | tnpRectSource | tnpOpacity | tnpVisible,
 		Destination: dest, Source: source,
 		Opacity: byte(min(opacity, 1)*255 + 0.5), Visible: 1,
 	})

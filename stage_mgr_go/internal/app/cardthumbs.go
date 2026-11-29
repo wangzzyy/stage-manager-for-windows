@@ -71,7 +71,10 @@ func cardThumbnailPoseReady(tilt, restTilt float32) bool {
 	if restTilt == 0 {
 		return true
 	}
-	return math.Abs(float64(tilt)) <= math.Abs(float64(restTilt))*0.4
+	// Keep the comparison in float32: tilt is animated as a float32, and
+	// promoting its rounded 0.4 value to float64 can put it just above the
+	// mathematically equal float64 threshold.
+	return float32(math.Abs(float64(tilt))) <= float32(math.Abs(float64(restTilt)))*0.4
 }
 
 func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {

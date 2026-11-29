@@ -33,7 +33,7 @@ func (s *strip) beginMergeThumbnailAnimation(source, target *set, now time.Time)
 	to.Y += targetState.oy
 	s.mergeThumb = &mergeThumbnailAnimation{
 		set: source, from: from, to: to,
-		lift: max(sourceState.lift, float32(1)), started: now,
+		lift: max(sourceState.lift, float32(0.01)), started: now,
 	}
 	// At zero tilt the live thumbnails are hosted below the strip UI.
 	// Keep the host above it only for the short merge-out animation.

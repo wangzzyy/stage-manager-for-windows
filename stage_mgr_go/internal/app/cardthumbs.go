@@ -55,7 +55,8 @@ func (s *strip) drawMergeThumbnailAnimation(c *ui.Context) {
 	stack := s.a.stack(anim.set, ui.Rect{W:anim.from.W, H:anim.from.H}, s.right())
 	scale := max(1-eased*0.94, float32(0.06))
 	originY, _ := s.cardViewpoint(card, 0, 0)
-	s.showCardThumbnails(anim.set, stack, card, 0, originY, 0,
+	originX := (1 - turnSign(s.right())) / 2
+	s.showCardThumbnails(anim.set, stack, card, originX, originY, 0,
 		anim.lift, s.viewOffsetX, 0, scale, 1-eased)
 	if p < 1 {
 		c.AnimationFrame()
@@ -141,7 +142,7 @@ func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {
 
 // cardThumbnailMergeTargetAllowed keeps the receiving card's live DWM
 // stack visible while the pointer is still held over it. The release path
-// unregisters both source and target synchronously before committing merge.
+// unregisters the target immediately; the source is retained for its merge-out animation.
 func cardThumbnailMergeTargetAllowed(drag *cardDrag, d *display, key string) bool {
 	return drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == key
 }

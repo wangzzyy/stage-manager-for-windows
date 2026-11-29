@@ -39,7 +39,10 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		s.line.cards[g.key] = thumbs
 	}
 	want := make(map[winapi.HWND]bool, len(g.windows))
-	for i, w := range g.windows {
+	// Register from back to front so the front window remains the topmost
+	// thumbnail, matching the existing still-image stack order.
+	for i := len(g.windows) - 1; i >= 0; i-- {
+		w := g.windows[i]
 		h := w.HWND
 		if h == 0 || !winapi.IsWindow(h) {
 			if th := thumbs[h]; th != nil {

@@ -62,7 +62,6 @@ func cornerRect(m winapi.Rect, scale, width float64) winapi.Rect {
 	return winapi.Rect{Left: m.Left, Top: m.Bottom - h, Right: m.Left + w, Bottom: m.Bottom}
 }
 
-
 // cornerNearness is how far the corner's mark shows, 0 to 1, with the
 // pointer at p: only from the corner's own display.
 func cornerNearness(m winapi.Rect, scale, width float64, p winapi.Point) float32 {
@@ -228,18 +227,6 @@ func avoidTaskbar(m, taskbar, r winapi.Rect) winapi.Rect {
 		case taskbar.Top < m.Bottom:
 			r = r.Offset(0, taskbar.Top-r.Bottom)
 		}
-	}
-	if r.Left < m.Left {
-		r = r.Offset(m.Left-r.Left, 0)
-	}
-	if r.Right > m.Right {
-		r = r.Offset(m.Right-r.Right, 0)
-	}
-	if r.Top < m.Top {
-		r = r.Offset(0, m.Top-r.Top)
-	}
-	if r.Bottom > m.Bottom {
-		r = r.Offset(0, m.Bottom-r.Bottom)
 	}
 	return r
 }

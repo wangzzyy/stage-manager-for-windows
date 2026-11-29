@@ -3,10 +3,69 @@ package app
 import (
 	"math"
 	"slices"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
 )
+
+
+type mergeThumbnailAnimation struct {
+	set *set
+	from, to ui.Rect
+	lift float32
+	started time.Time
+}
+
+func (s *strip) beginMergeThumbnailAnimation(source, target *set, now time.Time) {
+	if source == nil || target == nil || s.a.settings.Tilt != 0 {
+		return
+	}
+	sourceState, targetState := s.d.cards[source.key], s.d.cards[target.key]
+	if sourceState == nil || targetState == nil || sourceState.box.W <= 0 || targetState.box.W <= 0 {
+		return
+	}
+	from := sourceState.box
+	from.X += sourceState.ox
+	from.Y += sourceState.oy
+	to := targetState.box
+	to.X += targetState.ox
+	to.Y += targetState.oy
+	s.mergeThumb = &mergeThumbnailAnimation{
+		set: source, from: from, to: to,
+		lift: max(sourceState.lift, float32(1)), started: now,
+	}
+	// At zero tilt the live thumbnails are hosted below the strip UI.
+	// Keep the host above it only for the short merge-out animation.
+	winapi.SetWindowPos(s.thumbHWND, winapi.HwndTopmost, 0, 0, 0, 0,
+		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+}
+
+func (s *strip) drawMergeThumbnailAnimation(c *ui.Context) {
+	anim := s.mergeThumb
+	if anim == nil {
+		return
+	}
+	p := float32(c.Now().Sub(anim.started)) / float32(mergeReflow)
+	p = min(max(p, 0), 1)
+	eased := 1 - (1-p)*(1-p)*(1-p)
+	centerX := anim.from.X + anim.from.W/2 + (anim.to.X+anim.to.W/2-anim.from.X-anim.from.W/2)*eased
+	centerY := anim.from.Y + anim.from.H/2 + (anim.to.Y+anim.to.H/2-anim.from.Y-anim.from.H/2)*eased
+	card := ui.Rect{X:centerX-anim.from.W/2, Y:centerY-anim.from.H/2, W:anim.from.W, H:anim.from.H}
+	stack := s.a.stack(anim.set, ui.Rect{W:anim.from.W, H:anim.from.H}, s.right())
+	scale := max(1-eased*0.94, float32(0.06))
+	originY, _ := s.cardViewpoint(card, 0, 0)
+	s.showCardThumbnails(anim.set, stack, card, 0, originY, 0,
+		anim.lift, s.viewOffsetX, 0, scale, 1-eased)
+	if p < 1 {
+		c.AnimationFrame()
+		return
+	}
+	s.dropCardThumbnails(anim.set.key)
+	s.mergeThumb = nil
+	winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0,
+		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+}
 
 // cardThumbnailBounds maps a window rectangle in the card's local layout to
 // the strip client area. The card and its window group have independent scale
@@ -249,6 +308,9 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 	alive := make(map[string]bool, len(sets))
 	for _, g := range sets {
 		alive[g.key] = true
+	}
+	if s.mergeThumb != nil && s.mergeThumb.set != nil {
+		alive[s.mergeThumb.set.key] = true
 	}
 	for key, thumbs := range s.line.cards {
 		if alive[key] {

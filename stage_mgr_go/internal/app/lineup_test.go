@@ -189,9 +189,6 @@ func TestCardsSlideForLineup(t *testing.T) {
 	if at := bottom(); at <= from || float32(at-from) >= shift-1 {
 		t.Fatalf("the last card at %d on its way from %d, %v down", at, from, shift)
 	}
-	// Measure the remainder from the intermediate frame, not from the
-	// starting position, so the final assertion covers the whole movement.
-	from = bottom() - int(float32(0))
 	tt.Advance(time.Second)
 	if at := bottom(); float32(at-from) < shift-1 || float32(at-from) > shift+1 {
 		t.Fatalf("the last card at %d once there, from %d, %v down", at, from, shift)

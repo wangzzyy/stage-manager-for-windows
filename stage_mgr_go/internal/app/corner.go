@@ -94,7 +94,7 @@ func (a *App) taskbarCornerFree(now time.Time) bool {
 // taskbar at the bottom that leaves its corner empty.
 func (a *App) joinable(d *display, now time.Time) bool {
 	s := d.strip
-	if !a.ready || a.quitting || s == nil || !s.visible || !s.shown || s.right() {
+	if !a.ready || a.quitting || a.settings.Mode == settings.Floating || s == nil || !s.visible || !s.shown || s.right() {
 		return false
 	}
 	m := d.mon.Monitor
@@ -276,7 +276,10 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 		return nil, 0
 	}
 	for _, d := range a.displays {
-		if d.strip == nil {
+		// In floating mode the strip already ends at the work area's bottom
+		// and its footer is the overview button. A separate corner window
+		// would extend into the taskbar, where the shell can cover it.
+		if d.strip == nil || a.settings.Mode == settings.Floating {
 			continue
 		}
 		m := d.mon.Monitor
@@ -304,7 +307,9 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 // size it, as showPanel does for the strip's panel: it stays hidden till
 // the pointer comes near, so the size would not be seen otherwise.
 func (a *App) showCorner() {
-	if len(a.displays) == 0 || !winapi.TaskbarCornerFree() {
+	// A floating strip's footer already provides the overview button at the
+	// bottom of the work area; do not preview another button over the taskbar.
+	if a.settings.Mode == settings.Floating || len(a.displays) == 0 || !winapi.TaskbarCornerFree() {
 		return
 	}
 	d := a.displayByHandle(winapi.MonitorFromPoint(winapi.Cursor()))

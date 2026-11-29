@@ -96,7 +96,7 @@ func (a *App) taskbarCornerFree(now time.Time) bool {
 // taskbar at the bottom that leaves its corner empty.
 func (a *App) joinable(d *display, now time.Time) bool {
 	s := d.strip
-	if !a.ready || a.quitting || a.settings.Mode == settings.Floating || s == nil || !s.visible || !s.shown || s.right() {
+	if !a.ready || a.quitting || !a.settings.ShowOverviewButton || a.settings.Mode == settings.Floating || s == nil || !s.visible || !s.shown || s.right() {
 		return false
 	}
 	m := d.mon.Monitor

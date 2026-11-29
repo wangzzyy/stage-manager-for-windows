@@ -60,6 +60,14 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 // showCardThumbnails overlays each card window's live DWM frame only when its
 // animated tilt is exactly zero. DWM owns the overlay above the strip drawing;
 // the ordinary still-image path remains responsible for every non-flat pose.
+// cardThumbnailDragAllowed permits the live overlay only for the card
+// currently being sorted within its own strip. Merge and cross-layer handoffs
+// retain their still-image transition to avoid covering the receiving surface.
+func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {
+	return drag != nil && drag.from == d && drag.key == key &&
+		(drag.aim == aimBack || drag.aim == aimSort)
+}
+
 func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 	order := make([]winapi.HWND, 0, len(windows))
 	seen := make(map[winapi.HWND]bool, len(windows))

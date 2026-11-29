@@ -522,7 +522,19 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// The model has merged, but d.sets and d.layout still describe the
 	// previous frame. Capture those old rectangles before arrange rebuilds
 	// the card list; only uninvolved cards join this reflow.
-	a.startMergeReflow(d, source.key, target, time.Now())
+	mergeStarted := time.Now()
+	a.startMergeReflow(d, source.key, target, mergeStarted)
+	// Extend the target's DWM blackout from the actual merge commit, not
+	// merely from mouse release (the queued merge may run a little later).
+	if d.cards == nil {
+		d.cards = make(map[string]*cardState)
+	}
+	targetState := d.cards[target]
+	if targetState == nil {
+		targetState = &cardState{}
+		d.cards[target] = targetState
+	}
+	targetState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,
 	// keeping the current front-to-back order inside both cards.

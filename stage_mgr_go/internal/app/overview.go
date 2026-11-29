@@ -667,6 +667,15 @@ func (o *overview) land() {
 			}
 		})
 		a.overviewDone(d)
+		// The strip may have changed the TOPMOST band's order while the
+		// overview was closing. Restore the Windows 10 corner hint after
+		// the strip has resumed its normal z-order, using the same placement
+		// path as the Windows 11 corner button. Keep Windows 11 untouched.
+		if winapi.WindowsBuild() < 22000 {
+			if h := a.hint; h != nil && h.visible && h.d == d {
+				h.show(d)
+			}
+		}
 	})
 }
 

@@ -42,6 +42,7 @@ type strip struct {
 	lastInside   time.Time
 	holdUntil    time.Time
 	dragging     bool // a card is dragged
+	dragThumbRaised bool // DWM host temporarily raised while dragging a flat card
 	holding      bool // the button went down on a card and is still down
 	fullScreen     bool // a full-screen app is on the display
 	pointerOnStrip bool // the pointer is over the visible strip band
@@ -728,7 +729,24 @@ func (s *strip) setClickThrough(v bool) {
 
 // setDragging keeps the strip out and taking the pointer while a card is
 // dragged.
-func (s *strip) setDragging(v bool) { s.dragging = v }
+func (s *strip) setDragging(v bool) {
+	s.dragging = v
+	// At zero tilt, DWM normally lives in a host immediately below the
+	// strip UI. During a card drag, raise that host so the live image of
+	// the dragged card follows above the card's UI; put it back on release.
+	raise := v && s.a.settings.Tilt == 0
+	if raise == s.dragThumbRaised {
+		return
+	}
+	s.dragThumbRaised = raise
+	if raise {
+		winapi.SetWindowPos(s.thumbHWND, winapi.HwndTopmost, 0, 0, 0, 0,
+			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+	} else {
+		winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0,
+			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+	}
+}
 
 // edgeWakeAllowed excludes the top and bottom dead zones from edge activation.
 // The distance is in physical pixels, converted from DIPs by the caller.

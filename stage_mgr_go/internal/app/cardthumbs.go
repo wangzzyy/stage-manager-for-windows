@@ -58,7 +58,7 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 }
 
 // showCardThumbnails overlays each card window's live DWM frame once the
-// flattening animation has completed 60% of its value transition. The ordinary
+// flattening animation has completed 80% of its value transition. The ordinary
 // still-image path remains responsible for the earlier, more strongly tilted
 // part of the animation.
 // cardThumbnailDragAllowed permits the live overlay only for the card
@@ -74,7 +74,7 @@ func cardThumbnailPoseReady(tilt, restTilt float32) bool {
 	// Keep the comparison in float32: tilt is animated as a float32, and
 	// promoting its rounded 0.4 value to float64 can put it just above the
 	// mathematically equal float64 threshold.
-	return float32(math.Abs(float64(tilt))) <= float32(math.Abs(float64(restTilt)))*0.4
+	return float32(math.Abs(float64(tilt))) <= float32(math.Abs(float64(restTilt)))*0.2
 }
 
 func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {

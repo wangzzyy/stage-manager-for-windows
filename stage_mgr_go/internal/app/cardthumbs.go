@@ -57,24 +57,22 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 	return dest, source, true
 }
 
-// showCardThumbnails overlays each card window's live DWM frame once the
-// flattening animation has completed 99.5% of its value transition. The ordinary
-// still-image path remains responsible for the earlier, more strongly tilted
-// part of the animation.
-// cardThumbnailDragAllowed permits the live overlay only for the card
-// currently being sorted within its own strip. Merge and cross-layer handoffs
-// retain their still-image transition to avoid covering the receiving surface.
-// cardThumbnailPoseReady measures progress from the resting tilt (the hover
-// target is flat). This is based on the animated value, so it follows the
-// existing easing curve without changing the animation's duration or speed.
-func cardThumbnailPoseReady(tilt, restTilt float32) bool {
+// cardThumbnailBlend fades live DWM frames in as a card approaches its
+// flat hover pose. The blend follows the animated tilt value, so it uses the
+// existing spring motion without changing its duration, speed, or easing.
+// Begin in the final fifth of the tilt (or within two degrees for small
+// configured tilts), then use smoothstep so opacity changes gently at both ends.
+func cardThumbnailBlend(tilt, restTilt float32) float32 {
 	if restTilt == 0 {
-		return true
+		return 1
 	}
-	// Keep the comparison in float32: tilt is animated as a float32, and
-	// promoting its rounded 0.4 value to float64 can put it just above the
-	// mathematically equal float64 threshold.
-	return float32(math.Abs(float64(tilt))) <= float32(math.Abs(float64(restTilt)))*0.005
+	threshold := float32(math.Abs(float64(restTilt))) * 0.2
+	if threshold < 2 {
+		threshold = 2
+	}
+	progress := 1 - float32(math.Abs(float64(tilt)))/threshold
+	progress = min(max(progress, 0), 1)
+	return progress * progress * (3 - 2*progress)
 }
 
 func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {

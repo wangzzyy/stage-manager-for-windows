@@ -16,7 +16,7 @@ type thumbnailProperties struct {
 	Flags                   uint32
 	Destination, Source     Rect
 	Opacity                 byte
-	Visible, OnlyClientArea int32
+	Visible                 int32
 }
 
 const (

@@ -327,6 +327,25 @@ func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 	a.aimCard(s.d, g, st)
 }
 
+func (s *strip) suppressMergeCardThumbnails(source, target string) {
+	if s.d.cards == nil {
+		s.d.cards = make(map[string]*cardState)
+	}
+	until := time.Now().Add(mergeReflow + 250*time.Millisecond)
+	for _, key := range []string{source, target} {
+		if key == "" {
+			continue
+		}
+		st := s.d.cards[key]
+		if st == nil {
+			st = &cardState{}
+			s.d.cards[key] = st
+		}
+		st.dwmSuppressedUntil = until
+		s.dropCardThumbnails(key)
+	}
+}
+
 // letGo sends card g of the strip, at box, where it was aimed at as it was
 // let go.
 func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
@@ -341,6 +360,8 @@ func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
 		}
 		switch c.aim {
 		case aimMerge:
+			// Unregister both live stacks synchronously on mouse release.
+			s.suppressMergeCardThumbnails(g.key, c.target)
 			a.requestMerge(d, g, c.target)
 			// The merge request owns the target now. Clear the global drag
 			// gate at release so every card can receive hover input again.
@@ -498,7 +519,19 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// The model has merged, but d.sets and d.layout still describe the
 	// previous frame. Capture those old rectangles before arrange rebuilds
 	// the card list; only uninvolved cards join this reflow.
-	a.startMergeReflow(d, source.key, target, time.Now())
+	mergeStarted := time.Now()
+	a.startMergeReflow(d, source.key, target, mergeStarted)
+	// The queued merge may run after mouse release; extend the target's
+	// thumbnail blackout from the actual model commit through reflow.
+	if d.cards == nil {
+		d.cards = make(map[string]*cardState)
+	}
+	targetState := d.cards[target]
+	if targetState == nil {
+		targetState = &cardState{}
+		d.cards[target] = targetState
+	}
+	targetState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,
 	// keeping the current front-to-back order inside both cards.

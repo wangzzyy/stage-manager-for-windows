@@ -31,11 +31,11 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		return
 	}
 	if s.line.cards == nil {
-		s.line.cards = make(map[string]map[winapi.HWND]winapi.Thumbnail)
+		s.line.cards = make(map[string]map[winapi.HWND]*lineThumb)
 	}
 	thumbs := s.line.cards[g.key]
 	if thumbs == nil {
-		thumbs = make(map[winapi.HWND]winapi.Thumbnail)
+		thumbs = make(map[winapi.HWND]*lineThumb)
 		s.line.cards[g.key] = thumbs
 	}
 	want := make(map[winapi.HWND]bool, len(g.windows))
@@ -45,18 +45,19 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			continue
 		}
 		want[h] = true
-		t := thumbs[h]
-		if t == 0 {
-			var ok bool
-			t, ok = winapi.RegisterThumbnail(s.hwnd, h)
+		th := thumbs[h]
+		if th == nil {
+			t, ok := winapi.RegisterThumbnail(s.hwnd, h)
 			if !ok {
 				continue
 			}
-			thumbs[h] = t
+			th = &lineThumb{t: t}
+			thumbs[h] = th
 		}
 		frame, window := winapi.FrameBounds(h), winapi.WindowRect(h)
 		if frame.Empty() || window.Empty() || stack[i].W <= 0 || stack[i].H <= 0 {
-			t.Hide()
+			th.t.Hide()
+			th.visible = false
 			continue
 		}
 		source := winapi.Rect{
@@ -70,11 +71,17 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			Right: int32(math.Round(float64(bounds.Right) * s.scale)),
 			Bottom: int32(math.Round(float64(bounds.Bottom) * s.scale)),
 		}
-		t.Show(dest, source, float64(min(max(opacity, 0), 1)))
+		op := float64(min(max(opacity, 0), 1))
+		if th.visible && dest == th.dest && source == th.src && math.Abs(op-th.op) < 0.004 {
+			continue
+		}
+		th.t.Show(dest, source, op)
+		th.dest, th.src, th.op, th.visible = dest, source, op, op > 0
 	}
-	for h, t := range thumbs {
-		if !want[h] {
-			t.Hide()
+	for h, th := range thumbs {
+		if !want[h] && th.visible {
+			th.t.Hide()
+			th.visible = false
 		}
 	}
 }
@@ -82,8 +89,11 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 // hideCardThumbnails keeps registrations for reuse but removes their pictures
 // immediately while a card tilts, merges, drags, stages, or leaves the strip.
 func (s *strip) hideCardThumbnails(key string) {
-	for _, t := range s.line.cards[key] {
-		t.Hide()
+	for _, th := range s.line.cards[key] {
+		if th.visible {
+			th.t.Hide()
+			th.visible = false
+		}
 	}
 }
 
@@ -101,8 +111,8 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 		if alive[key] {
 			continue
 		}
-		for _, t := range thumbs {
-			t.Unregister()
+		for _, th := range thumbs {
+			th.t.Unregister()
 		}
 		delete(s.line.cards, key)
 	}

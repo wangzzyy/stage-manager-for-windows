@@ -103,11 +103,13 @@ func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 	return order
 }
 
-func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) {
-	if s.hwnd == 0 || !s.visible || !s.shown || opacity <= 0 || len(stack) != len(g.windows) {
+func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
+	host := cardThumbnailHost(s.a.settings.Tilt, s.hwnd, s.thumbHWND)
+	if host == 0 || !s.visible || !s.shown || opacity <= 0 || len(stack) != len(g.windows) {
 		s.hideCardThumbnails(g.key)
-		return
+		return false
 	}
+	visible := false
 	if s.line.cards == nil {
 		s.line.cards = make(map[string]map[winapi.HWND]*lineThumb)
 	}
@@ -163,7 +165,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		want[h] = true
 		th := thumbs[h]
 		if th == nil {
-			t, ok := winapi.RegisterThumbnail(s.hwnd, h)
+			t, ok := winapi.RegisterThumbnail(host, h)
 			if !ok {
 				continue
 			}
@@ -202,10 +204,12 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		}
 		op := float64(min(max(opacity, 0), 1))
 		if th.visible && dest == th.dest && source == th.src && math.Abs(op-th.op) < 0.004 {
+			visible = true
 			continue
 		}
 		th.t.Show(dest, source, op)
 		th.dest, th.src, th.op, th.visible = dest, source, op, op > 0
+		visible = visible || th.visible
 	}
 	for h, th := range thumbs {
 		if !want[h] && th.visible {
@@ -213,6 +217,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			th.visible = false
 		}
 	}
+	return visible
 }
 
 // dropCardThumbnails unregisters a card's DWM overlays immediately. A merge
@@ -257,4 +262,13 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 		delete(s.line.cards, key)
 		delete(s.line.cardOrder, key)
 	}
+}
+
+// cardThumbnailHost keeps legacy nonzero-tilt behavior on the strip HWND,
+// but uses the dedicated below-UI host when the setting is explicitly zero.
+func cardThumbnailHost(tilt int, strip, host winapi.HWND) winapi.HWND {
+	if tilt == 0 && host != 0 {
+		return host
+	}
+	return strip
 }

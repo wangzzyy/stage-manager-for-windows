@@ -835,9 +835,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil
+	thumbsVisible := false
 	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && cardThumbnailPoseReady(tilt, restTilt) {
-		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
+		thumbsVisible = s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
 			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)
 	} else {
 		s.hideCardThumbnails(g.key)
@@ -857,7 +858,15 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			windows.Children(func() {
 				s.previousMark(c, g, stack)
 				for i := len(stack) - 1; i >= 0; i-- {
-					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == g.windows[i].HWND
+					h := g.windows[i].HWND
+					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == h
+					// With Tilt=0, the DWM host is below this HWND. Skip only
+					// successfully registered stills, leaving the card UI above.
+					if thumbsVisible && s.a.settings.Tilt == 0 {
+						if th := s.line.cards[g.key][h]; th != nil && th.visible {
+							continue
+						}
+					}
 					s.windowStill(c, g, i, stack[i], gray, preserveAspect)
 				}
 				// Put the close button on the window furthest toward the

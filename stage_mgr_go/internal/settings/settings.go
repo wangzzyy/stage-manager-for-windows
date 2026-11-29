@@ -92,9 +92,9 @@ const (
 	// slower drags, and faster is hardly seen to fly.
 	MinFlightSpeed = 0.5
 	MaxFlightSpeed = 3
-	// TiltSpeed is a multiplier: 0.5 is half speed, 2 is twice as fast.
-	MinTiltSpeed = 0.5
-	MaxTiltSpeed = 2
+	// TiltSpeed is a multiplier: 0.1 is one tenth speed, 4 is four times as fast.
+	MinTiltSpeed = 0.1
+	MaxTiltSpeed = 4
 )
 
 // Settings are the user's preferences.

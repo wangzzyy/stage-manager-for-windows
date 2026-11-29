@@ -22,6 +22,9 @@ func TestHotCorner(t *testing.T) {
 
 func TestCornerAvoidsTaskbar(t *testing.T) {
 	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	if got, want := cornerBoundsForWindows10(m, winapi.Rect{}, 1, 72), cornerRect(m, 1, 72); got != want {
+		t.Fatalf("without a taskbar collision Windows 10 changed the Windows 11 geometry: got %+v, want %+v", got, want)
+	}
 	bottom := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
 	if r := cornerBoundsForWindows10(m, bottom, 1, hotCorner); r != (winapi.Rect{Left: 0, Top: 992, Right: 48, Bottom: 1040}) {
 		t.Fatalf("button overlaps bottom taskbar: %+v", r)
@@ -29,6 +32,10 @@ func TestCornerAvoidsTaskbar(t *testing.T) {
 	left := winapi.Rect{Left: 0, Top: 0, Right: 48, Bottom: 1080}
 	if r := cornerBoundsForWindows10(m, left, 1, hotCorner); r != (winapi.Rect{Left: 48, Top: 1032, Right: 96, Bottom: 1080}) {
 		t.Fatalf("button overlaps left taskbar: %+v", r)
+	}
+	right := winapi.Rect{Left: 1872, Top: 0, Right: 1920, Bottom: 1080}
+	if r := cornerBoundsForWindows10(m, right, 1, hotCorner); r != (winapi.Rect{Left: 0, Top: 1032, Right: 48, Bottom: 1080}) {
+		t.Fatalf("button overlaps right taskbar: %+v", r)
 	}
 }
 

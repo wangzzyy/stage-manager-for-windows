@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,5 +23,31 @@ func TestCardThumbnailBoundsRightEdgePivot(t *testing.T) {
 	got := cardThumbnailBounds(card, window, 1, 0.5, 0, 1, 0, 0, 1)
 	if got.Left != 70 || got.Top != 25 || got.Right != 100 || got.Bottom != 45 {
 		t.Fatalf("right-edge pivot moved an unscaled flat window: %+v", got)
+	}
+}
+
+func TestCardThumbnailRegistrationOrderTracksFrontToBackWindows(t *testing.T) {
+	got := cardThumbnailRegistrationOrder([]winapi.HWND{11, 22, 33})
+	want := []winapi.HWND{33, 22, 11}
+	if len(got) != len(want) {
+		t.Fatalf("registration order = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("registration order = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestCardThumbnailRegistrationOrderSkipsZeroAndDuplicates(t *testing.T) {
+	got := cardThumbnailRegistrationOrder([]winapi.HWND{11, 22, 11, 0, 33})
+	want := []winapi.HWND{33, 11, 22}
+	if len(got) != len(want) {
+		t.Fatalf("registration order = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("registration order = %v, want %v", got, want)
+		}
 	}
 }

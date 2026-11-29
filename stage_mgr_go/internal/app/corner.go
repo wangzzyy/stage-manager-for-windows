@@ -96,7 +96,7 @@ func (a *App) taskbarCornerFree(now time.Time) bool {
 // taskbar at the bottom that leaves its corner empty.
 func (a *App) joinable(d *display, now time.Time) bool {
 	s := d.strip
-	if !a.ready || a.quitting || !a.settings.ShowCornerButton || a.settings.Mode == settings.Floating || s == nil || !s.visible || !s.shown || s.right() {
+	if !a.ready || a.quitting || a.settings.Mode == settings.Floating || s == nil || !s.visible || !s.shown || s.right() {
 		return false
 	}
 	m := d.mon.Monitor
@@ -258,12 +258,6 @@ func newCornerHint(a *App) *cornerHint {
 // watchCorner shows the corner's mark as the pointer nears a hot corner,
 // and puts it away once the pointer leaves. Main thread, from the poll.
 func (a *App) watchCorner(cur winapi.Point, now time.Time) {
-	if !a.settings.ShowCornerButton {
-		if a.hint != nil && a.hint.visible {
-			a.hint.hide()
-		}
-		return
-	}
 	d, near := a.nearCorner(cur)
 	h := a.hint
 	if h == nil {

@@ -51,3 +51,28 @@ func TestCardThumbnailRegistrationOrderSkipsZeroAndDuplicates(t *testing.T) {
 		}
 	}
 }
+
+func TestClipCardThumbnailKeepsOverlayInsideCardAndCropsSource(t *testing.T) {
+	dest := winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 100}
+	source := winapi.Rect{Left: 10, Top: 20, Right: 210, Bottom: 220}
+	clip := winapi.Rect{Left: 25, Top: 10, Right: 80, Bottom: 90}
+
+	gotDest, gotSource, ok := clipCardThumbnail(dest, source, clip)
+	if !ok {
+		t.Fatal("clipCardThumbnail unexpectedly rejected an intersecting thumbnail")
+	}
+	wantDest := winapi.Rect{Left: 25, Top: 10, Right: 80, Bottom: 90}
+	wantSource := winapi.Rect{Left: 60, Top: 40, Right: 170, Bottom: 200}
+	if gotDest != wantDest || gotSource != wantSource {
+		t.Fatalf("clipCardThumbnail = (%+v, %+v), want (%+v, %+v)", gotDest, gotSource, wantDest, wantSource)
+	}
+}
+
+func TestClipCardThumbnailRejectsOutsideCard(t *testing.T) {
+	dest := winapi.Rect{Left: 120, Top: 0, Right: 180, Bottom: 60}
+	source := winapi.Rect{Left: 0, Top: 0, Right: 60, Bottom: 60}
+	clip := winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 100}
+	if _, _, ok := clipCardThumbnail(dest, source, clip); ok {
+		t.Fatal("clipCardThumbnail accepted a thumbnail outside the card")
+	}
+}

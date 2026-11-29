@@ -140,6 +140,8 @@ type Settings struct {
 	// corner of a display, which opens the same overview; its height is a
 	// taskbar's, which leaves that corner empty.
 	CornerWidth float64 `json:"cornerWidth"`
+	// ShowCornerButton controls the separate overview button over the bottom-left taskbar corner.
+	ShowCornerButton bool `json:"showCornerButton"`
 	// WinTab takes Win+Tab from Task View for the same overview, of the
 	// display the user is in. It is on unless turned off, settings from
 	// before it included, as Load starts from Default.
@@ -242,6 +244,7 @@ func Default() Settings {
 		PanelOpacity:       0.55,
 		PanelBlur:          16,
 		CornerWidth:        MinCornerWidth,
+		ShowCornerButton:   true,
 		WinTab:             true,
 		Accent:             AccentDefault,
 		Quality:            Low,

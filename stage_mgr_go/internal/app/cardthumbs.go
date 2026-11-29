@@ -139,6 +139,17 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	}
 }
 
+// dropCardThumbnails unregisters a card's DWM overlays immediately. A merge
+// release uses this for both cards so the two independent live stacks cannot
+// remain visible while the merge is being committed and reflowed.
+func (s *strip) dropCardThumbnails(key string) {
+	for _, th := range s.line.cards[key] {
+		th.t.Unregister()
+	}
+	delete(s.line.cards, key)
+	delete(s.line.cardOrder, key)
+}
+
 // hideCardThumbnails keeps registrations for reuse but removes their pictures
 // immediately while a card tilts, merges, drags, stages, or leaves the strip.
 func (s *strip) hideCardThumbnails(key string) {

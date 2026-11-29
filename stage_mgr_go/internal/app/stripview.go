@@ -244,6 +244,9 @@ func (s *strip) view(c *ui.Context) {
 				hits = append(hits, b)
 			}
 		}
+		// A merged source card is no longer in d.sets, but its live DWM
+		// images remain on the host for a short, animated shrink into target.
+		s.drawMergeThumbnailAnimation(c)
 		s.keepCardThumbnails(d.sets)
 		if a.ready && !d.inOverview && a.settings.ShowOverviewButton {
 			footer = s.footer(c, w, h)

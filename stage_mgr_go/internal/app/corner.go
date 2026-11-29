@@ -60,28 +60,6 @@ func cornerRect(m winapi.Rect, scale, width float64) winapi.Rect {
 	return cornerRectForTaskbar(m, winapi.Rect{}, scale, width)
 }
 
-// cornerRectForTaskbar keeps the button's entire window and hit region out
-// of the taskbar. A bottom taskbar moves it above the bar; a vertical bar
-// touching the bottom-left corner moves it to the bar's right.
-func cornerRectForTaskbar(m, taskbar winapi.Rect, scale, width float64) winapi.Rect {
-	w := int32(math.Round(width * scale))
-	h := int32(math.Round(hotCorner * scale))
-	left, top := m.Left, m.Bottom-h
-	if !taskbar.Empty() {
-		switch {
-		// Check the vertical bar first: it also reaches the display's
-		// bottom edge, but must move the button to the right, not above.
-		case taskbar.Left <= m.Left && taskbar.Right > m.Left && taskbar.Right < m.Right &&
-			taskbar.Top < m.Bottom && taskbar.Bottom >= m.Bottom-h:
-			left = taskbar.Right
-		case taskbar.Bottom >= m.Bottom && taskbar.Top < m.Bottom:
-			top = taskbar.Top - h
-		}
-	}
-	left = min(max(left, m.Left), max(m.Left, m.Right-w))
-	top = min(max(top, m.Top), max(m.Top, m.Bottom-h))
-	return winapi.Rect{Left: left, Top: top, Right: left + w, Bottom: top + h}
-}
 
 // cornerNearness is how far the corner's mark shows, 0 to 1, with the
 // pointer at p: only from the corner's own display.
@@ -225,16 +203,15 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 	if winapi.WindowsBuild() < 22000 {
 		return cornerBoundsForWindows10(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
 	}
-	return cornerRectForTaskbar(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	// Windows 11 keeps its original corner geometry; only Windows 10
+	// moves the button when its rectangle intersects the taskbar.
+	return cornerRect(m, d.mon.Scale(), a.cornerWidth())
 }
 
-// cornerBoundsForWindows10 keeps the button at the display's bottom-left
-// corner, moving it only as needed to avoid the taskbar. The side strip
-// does not affect its position. It is separate from cornerBounds so its
-// geometry can be tested on Windows 11 CI too.
+// cornerBoundsForWindows10 uses the same size and bottom-left anchor as
+// Windows 11, changing only the final position when the taskbar intersects it.
 func cornerBoundsForWindows10(m, taskbar winapi.Rect, scale, width float64) winapi.Rect {
-	r := cornerRectForTaskbar(m, taskbar, scale, width)
-	return avoidTaskbar(m, taskbar, r)
+	return avoidTaskbar(m, taskbar, cornerRect(m, scale, width))
 }
 
 // avoidTaskbar moves a button only when its footer-aligned rectangle
@@ -441,8 +418,6 @@ func (h *cornerHint) show(d *display) {
 	r := h.a.cornerBounds(d)
 	h.rect = r
 	place := func() {
-		// Keep the corner button in the same TOPMOST band on Windows 10
-		// and Windows 11; the strip's transient z-order must not lower it.
 		winapi.SetWindowPos(h.hwnd, winapi.HwndTopmost, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 	}
 	// Placed again once shown: moving onto a display of another scale,
@@ -533,30 +508,6 @@ func (h *cornerHint) view(c *ui.Context) {
 		tileBg, mark = ui.RGBA(0, 0, 0, 0.06), ui.RGB(28, 28, 30)
 	}
 	accent, outlined := h.a.accent()
-	if winapi.WindowsBuild() < 22000 {
-		// Match the Windows 10 strip footer: same panel, edge, glass,
-		// glyph size, corner radius and press/flash animation.
-		op := max(el.AnimateTo("shown", max(cornerFaint*h.near, b2f(hovered || pressed || now.Before(h.peek) || now.Before(h.a.panelUntil))), fadeQuick), flash)
-		scale := (0.9 + 0.1*op) * press * (1 + 0.04*flash)
-		bg := panelFill(float32(h.a.settings.PanelOpacity), hot).Mix(accent, lit)
-		edge := panelEdge(hot, lit, accent, outlined)
-		radius := min(8, ht/4)
-		el.Children(func() {
-			if strip := h.d.strip; strip != nil && strip.glass.bmp != nil {
-				ui.Image(c, strip.glass.bmp).Absolute().Left(0).Top(0).Size(w, ht).Fit(ui.FillBox).
-					Radius(radius).Scale(scale, scale).Opacity(op)
-			}
-			pane := ui.Row(c).Absolute().Left(0).Top(0).Size(w, ht).Center().
-				Radius(radius).Background(bg).Border(1, edge).
-				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.28)).Scale(scale, scale).Opacity(op)
-			pane.Children(func() {
-				if g := min(16, ht*0.42, w*0.6); g >= 8 {
-					overviewGlyph(c, g, white)
-				}
-			})
-		})
-		return
-	}
 	const inset = 4
 	el.Children(func() {
 		tile := ui.Row(c).Absolute().Left(inset).Top(inset).Size(w-2*inset, ht-2*inset).Center().Radius(4).

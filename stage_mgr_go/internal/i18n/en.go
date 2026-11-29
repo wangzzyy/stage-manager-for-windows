@@ -47,6 +47,8 @@ var en = Strings{
 	Tilt:         "Inward rotation",
 	TiltDesc:     "Controls how far the strip turns inward: 0 is flat, and higher values turn the cards farther into the screen.",
 	TiltOff:      "None",
+	TiltAnimationSpeed: "Tilt animation speed",
+	TiltAnimationSpeedDesc: "How quickly cards turn between their resting inward tilt and the flat pose when hovered. Higher is faster.",
 	DefaultValue: "Default: %s. Click to restore.",
 
 	CardsAtTip:       "Where the middle of the column of cards sits in the sidebar, from top to bottom.",

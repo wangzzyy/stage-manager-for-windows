@@ -248,22 +248,22 @@ func newCornerHint(a *App) *cornerHint {
 // and puts it away once the pointer leaves. Main thread, from the poll.
 func (a *App) watchCorner(cur winapi.Point, now time.Time) {
 	d, near := a.nearCorner(cur)
-	// Keep the separate corner button visible at rest on the display
-	// the pointer is on. The joined design could hide it because the
-	// strip footer itself was the visible entry point; once separated,
-	// both entry points need to remain discoverable.
+	// The corner is a permanent, separate overview button, not merely a
+	// hover hint. Keep it on the display under the pointer even when the
+	// pointer is nowhere near the corner.
 	if d == nil && a.ready && !a.quitting {
-		for _, candidate := range a.displays {
-			m := candidate.mon.Monitor
-			if candidate.strip == nil || !m.Contains(cur) {
-				continue
+		d = a.displayByHandle(winapi.MonitorFromPoint(cur))
+		if d == nil || d.strip == nil {
+			d = nil
+			for _, candidate := range a.displays {
+				if candidate.strip != nil {
+					d = candidate
+					break
+				}
 			}
-			under := winapi.Root(winapi.WindowFromPoint(winapi.Point{X: m.Left, Y: m.Bottom - 1}))
-			mine := a.hint != nil && under == a.hint.hwnd
-			if (mine || winapi.IsTaskbar(under)) && winapi.TaskbarCornerFree() {
-				d, near = candidate, 0.5
-			}
-			break
+		}
+		if d != nil {
+			near = 1
 		}
 	}
 	h := a.hint

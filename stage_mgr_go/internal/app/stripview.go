@@ -833,7 +833,12 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if !dwmSuppressed {
 		st.dwmSuppressedUntil = time.Time{}
 	}
-	if !dwmSuppressed && !g.staged && !landing && !st.dragging && a.cardDrag == nil && !mergeFrame &&
+	// During an in-strip drag, keep the live DWM frame attached to the
+	// dragged card. Other cards remain suppressed, and drags that leave the
+	// strip or enter a merge keep using the existing still/flight handoff.
+	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
+	idleCard := !st.dragging && a.cardDrag == nil
+	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && tilt == 0 {
 		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
 			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)

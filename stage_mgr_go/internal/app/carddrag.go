@@ -335,6 +335,10 @@ func (s *strip) suppressMergeCardThumbnails(source, target string) {
 		s.d.cards = make(map[string]*cardState)
 	}
 	until := time.Now().Add(mergeReflow + 250*time.Millisecond)
+	// The target's old live stack must disappear before the merged stack is
+	// rebuilt. At zero tilt, keep the source registrations alive: mergeSet
+	// takes them over for the animated shrink-out. Other modes retain the
+	// immediate-unregister behavior.
 	for _, key := range []string{source, target} {
 		if key == "" {
 			continue
@@ -345,7 +349,12 @@ func (s *strip) suppressMergeCardThumbnails(source, target string) {
 			s.d.cards[key] = st
 		}
 		st.dwmSuppressedUntil = until
-		s.dropCardThumbnails(key)
+		if key == target || s.a.settings.Tilt != 0 {
+			s.dropCardThumbnails(key)
+		}
+	}
+	if targetSet := findSet(s.d.sets, target); targetSet == nil || targetSet.staged {
+		s.dropCardThumbnails(source)
 	}
 }
 
@@ -512,17 +521,20 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	if targetSet.staged {
 		// The ghost card is the live stage: bring the dragged apps onto
 		// it through the ordinary window handover, without changing focus.
+		d.strip.dropCardThumbnails(source.key)
 		next := append(d.model.Stage(), source.names()...)
 		a.switchStage(d, next, targetSet.front().HWND, false, false)
 		return
 	}
 	if !d.model.Merge(source.key, target) {
+		d.strip.dropCardThumbnails(source.key)
 		return
 	}
 	// The model has merged, but d.sets and d.layout still describe the
-	// previous frame. Capture those old rectangles before arrange rebuilds
-	// the card list; only uninvolved cards join this reflow.
+	// previous frame. Capture the source thumbnail pose before arrange
+	// removes its card; at zero tilt it will animate into the target.
 	mergeStarted := time.Now()
+	d.strip.beginMergeThumbnailAnimation(source, targetSet, mergeStarted)
 	a.startMergeReflow(d, source.key, target, mergeStarted)
 	// The queued merge may run after mouse release; extend the target's
 	// thumbnail blackout from the actual model commit through reflow.

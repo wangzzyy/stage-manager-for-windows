@@ -70,6 +70,8 @@ var zhHans = Strings{
 
 	OverviewCorner:     "左下角按钮",
 	OverviewCornerDesc: "显示器左下角、任务栏上的按钮，指针靠近时出现，点击同样铺开所有窗口。只在 Windows 11 任务栏居中、左下角空着时出现。",
+	ShowCornerButton: "显示左下角概览按钮",
+	ShowCornerButtonDesc: "开启或隐藏任务栏左下角空白区域中的独立概览按钮。",
 
 	WinTab:     "用 Win+Tab 铺开所有窗口",
 	WinTabDesc: "按 Win+Tab 时铺开所有显示器的窗口，每台显示器各铺自己的，与 Windows 的任务视图相同；再按一次收起。关闭后 Win+Tab 仍打开任务视图。",

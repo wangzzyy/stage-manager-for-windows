@@ -101,6 +101,7 @@ type ovTile struct {
 	// closing is set once its close button asked the window to close: the
 	// tile fades out and takes the pointer no more.
 	closing bool
+	hovered bool // hover scale currently applied to this tile
 }
 
 // at is where t shows e of the way, eased, how opaque and with what shadow.
@@ -868,7 +869,17 @@ func (o *overview) syncThumbnails() {
 		if frame.Empty() || window.Empty() { th.Hide(); continue }
 		source := winapi.Rect{Left: frame.Left-window.Left, Top: frame.Top-window.Top, Right: frame.Right-window.Left, Bottom: frame.Bottom-window.Top}
 		p := t.slot
-		dest := winapi.Rect{Left: int32(p.x)-o.rect.Left, Top: int32(p.y)-o.rect.Top, Right: int32(p.x+p.w)-o.rect.Left, Bottom: int32(p.y+p.h)-o.rect.Top}
+		scale := float32(1)
+		if t.hovered {
+			scale = 1.025
+		}
+		sw, sh := p.w*scale, p.h*scale
+		dest := winapi.Rect{
+			Left: int32(p.x+(p.w-sw)/2)-o.rect.Left,
+			Top: int32(p.y+(p.h-sh)/2)-o.rect.Top,
+			Right: int32(p.x+(p.w+sw)/2)-o.rect.Left,
+			Bottom: int32(p.y+(p.h+sh)/2)-o.rect.Top,
+		}
 		if dest.Empty() || source.Empty() { th.Hide(); continue }
 		th.Show(dest, source, 1)
 		o.thumbVisible[h] = true
@@ -901,6 +912,7 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 			post(func() { o.a.closeOverviews(t) })
 		}
 	}
+	t.hovered = hovered
 	ring, lift := float32(0), float32(1)
 	if hovered {
 		ring, lift = 1, 1.025

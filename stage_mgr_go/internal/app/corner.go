@@ -89,20 +89,11 @@ func (a *App) taskbarCornerFree(now time.Time) bool {
 	return a.cornerFree
 }
 
-// joinable reports whether the corner button of d joins its strip's
-// panel: the strip shows on the display's left, ending at the top of a
-// taskbar at the bottom that leaves its corner empty.
-func (a *App) joinable(d *display, now time.Time) bool {
-	s := d.strip
-	if !a.ready || a.quitting || s == nil || !s.visible || !s.shown || s.right() {
-		return false
-	}
-	m := d.mon.Monitor
-	below := m.Bottom - s.rect.Bottom
-	if s.rect.Left != m.Left || below <= 0 || float64(below) > 2*hotCorner*s.scale {
-		return false
-	}
-	return a.taskbarCornerFree(now)
+// joinable reports whether the corner button joins the strip's panel.
+// Keep the two overview entry points separate: the strip footer and the
+// taskbar hot corner are independently visible and independently clickable.
+func (a *App) joinable(_ *display, _ time.Time) bool {
+	return false
 }
 
 // setJoined joins the strip's panel to the corner button below it, or
@@ -257,6 +248,24 @@ func newCornerHint(a *App) *cornerHint {
 // and puts it away once the pointer leaves. Main thread, from the poll.
 func (a *App) watchCorner(cur winapi.Point, now time.Time) {
 	d, near := a.nearCorner(cur)
+	// The corner is a permanent, separate overview button, not merely a
+	// hover hint. Keep it on the display under the pointer even when the
+	// pointer is nowhere near the corner.
+	if d == nil && a.ready && !a.quitting {
+		d = a.displayByHandle(winapi.MonitorFromPoint(cur))
+		if d == nil || d.strip == nil {
+			d = nil
+			for _, candidate := range a.displays {
+				if candidate.strip != nil {
+					d = candidate
+					break
+				}
+			}
+		}
+		if d != nil {
+			near = 1
+		}
+	}
 	h := a.hint
 	if h == nil {
 		if d == nil {

@@ -182,7 +182,10 @@ func TestCardsSlideForLineup(t *testing.T) {
 	// Measure the subsequent slide from that frame, not from the old
 	// perspective's rasterized edge.
 	from = bottom()
-	tt.Advance(30 * time.Millisecond)
+	// Give the spring enough time to move by a visible pixel. At 30 ms the
+	// interpolated position can still rasterize to the same row, depending
+	// on the renderer's frame cadence and rounding.
+	tt.Advance(100 * time.Millisecond)
 	if at := bottom(); at <= from || float32(at-from) >= shift-1 {
 		t.Fatalf("the last card at %d on its way from %d, %v down", at, from, shift)
 	}

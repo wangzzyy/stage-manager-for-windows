@@ -294,10 +294,9 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 	if flash > 0 {
 		c.AnimationFrame()
 	}
-	near := s.near
-	if hovered || pressed || peek {
-		near = 1
-	}
+	// The strip footer is the other permanent overview button; keep it
+	// visible independently of the pointer's distance from the strip.
+	near := float32(1)
 	op := max(el.AnimateTo("shown", near, fadeQuick), flash)
 	// The glass is taken as the panel comes in, while nothing of it
 	// shows yet to be taken with what is behind it.

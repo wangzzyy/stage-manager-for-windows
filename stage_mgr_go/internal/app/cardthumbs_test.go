@@ -7,19 +7,24 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestCardThumbnailPoseReadyOnlyAtExactFlatPose(t *testing.T) {
+func TestCardThumbnailPoseReadyAt60PercentFlatteningProgress(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		tilt float32
-		want bool
+		name     string
+		tilt     float32
+		restTilt float32
+		want     bool
 	}{
-		{name: "exact flat target", tilt: 0, want: true},
-		{name: "slightly tilted", tilt: 0.001},
-		{name: "still tilted", tilt: -0.2},
+		{name: "at 60 percent", tilt: 0.4, restTilt: 1, want: true},
+		{name: "past 60 percent", tilt: 0.39, restTilt: 1, want: true},
+		{name: "before 60 percent", tilt: 0.41, restTilt: 1},
+		{name: "flat", tilt: 0, restTilt: 1, want: true},
+		{name: "negative tilt", tilt: -0.4, restTilt: 1, want: true},
+		{name: "zero configured tilt", tilt: 0, restTilt: 0, want: true},
+		{name: "reversed transition beyond threshold", tilt: 0.5, restTilt: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cardThumbnailPoseReady(tc.tilt); got != tc.want {
-				t.Fatalf("cardThumbnailPoseReady(%v) = %v, want %v", tc.tilt, got, tc.want)
+			if got := cardThumbnailPoseReady(tc.tilt, tc.restTilt); got != tc.want {
+				t.Fatalf("cardThumbnailPoseReady(%v, %v) = %v, want %v", tc.tilt, tc.restTilt, got, tc.want)
 			}
 		})
 	}

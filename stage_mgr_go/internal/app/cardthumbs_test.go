@@ -7,18 +7,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestCardThumbnailPoseReadyAt95PercentFlatteningProgress(t *testing.T) {
+func TestCardThumbnailPoseReadyAt99PercentFlatteningProgress(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		tilt     float32
 		restTilt float32
 		want     bool
 	}{
-		{name: "at 95 percent", tilt: 0.05, restTilt: 1, want: true},
-		{name: "past 95 percent", tilt: 0.04, restTilt: 1, want: true},
-		{name: "before 95 percent", tilt: 0.06, restTilt: 1},
+		{name: "at 99 percent", tilt: 0.01, restTilt: 1, want: true},
+		{name: "past 99 percent", tilt: 0.005, restTilt: 1, want: true},
+		{name: "before 99 percent", tilt: 0.02, restTilt: 1},
 		{name: "flat", tilt: 0, restTilt: 1, want: true},
-		{name: "negative tilt", tilt: -0.05, restTilt: 1, want: true},
+		{name: "negative tilt", tilt: -0.01, restTilt: 1, want: true},
 		{name: "zero configured tilt", tilt: 0, restTilt: 0, want: true},
 		{name: "reversed transition beyond threshold", tilt: 0.5, restTilt: 1},
 	} {

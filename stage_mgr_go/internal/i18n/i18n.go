@@ -133,6 +133,7 @@ type Strings struct {
 	// corner, which opens the same overview; OverviewCornerDesc says
 	// where it is and how it is sized.
 	OverviewCorner, OverviewCornerDesc string
+	ShowOverviewButton, ShowOverviewButtonDesc string
 	// WinTab names Win+Tab opening the same overview in place of Task
 	// View, which WinTabDesc explains.
 	WinTab, WinTabDesc string

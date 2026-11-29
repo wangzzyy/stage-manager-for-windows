@@ -758,6 +758,11 @@ func (sw *settingsWindow) overviewPane(c *ui.Context, f form, tr *i18n.Strings) 
 func (sw *settingsWindow) panelSection(c *ui.Context, f form, tr *i18n.Strings) {
 	def := settings.Default()
 	f.group(c, tr.OverviewPanel, &tip{lead: tr.OverviewPanelDesc}, func() {
+		f.row(c, tr.ShowOverviewButton, tr.ShowOverviewButtonDesc, func() {
+			if ui.Switch(c, &sw.s.ShowOverviewButton).Changed() {
+				sw.apply()
+			}
+		})
 		pct := func(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
 		px := func(v float64) string { return fmt.Sprintf(tr.WidthValue, v) }
 		f.row(c, tr.Width, "", func() {

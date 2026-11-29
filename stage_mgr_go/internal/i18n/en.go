@@ -70,6 +70,8 @@ var en = Strings{
 
 	OverviewCorner:     "Corner button",
 	OverviewCornerDesc: "The button over a display's bottom-left corner, on the taskbar: it shows as the pointer comes near, and opens the same overview. It appears only where a centered Windows 11 taskbar leaves that corner empty.",
+	ShowOverviewButton: "Show the sidebar overview button",
+	ShowOverviewButtonDesc: "Show or hide the button at the bottom of the sidebar that opens all windows.",
 
 	WinTab:     "Win+Tab spreads out all windows",
 	WinTabDesc: "Win+Tab spreads out every window on every display at once, each display its own, as Task View does; press it again to put them back. Turned off, Win+Tab opens Task View.",

@@ -106,6 +106,29 @@ func MonitorFromWindow(w HWND) HMONITOR {
 	return HMONITOR(h)
 }
 
+// BottomTaskbarTop returns the top edge of the taskbar attached to m,
+// in physical screen pixels. The work area normally ends there, but the
+// shell's reported work area can lag taskbar placement/size changes.
+func BottomTaskbarTop(m Monitor) (int32, bool) {
+	var top int32
+	found := false
+	EnumWindows(func(h HWND) bool {
+		class := ClassName(h)
+		if class != "Shell_TrayWnd" && class != "Shell_SecondaryTrayWnd" {
+			return true
+		}
+		r := WindowRect(h)
+		if r.Empty() || !r.Intersects(m.Monitor) || r.Bottom < m.Monitor.Bottom-2 {
+			return true
+		}
+		if !found || r.Top < top {
+			top, found = r.Top, true
+		}
+		return true
+	})
+	return top, found
+}
+
 // Cursor returns the pointer's position in physical screen pixels.
 func Cursor() Point {
 	var p Point

@@ -811,6 +811,11 @@ func (sw *settingsWindow) cornerSection(c *ui.Context, f form, tr *i18n.Strings)
 	def := settings.Default()
 	px := func(v float64) string { return fmt.Sprintf(tr.WidthValue, v) }
 	f.group(c, tr.OverviewCorner, &tip{lead: tr.OverviewCornerDesc}, func() {
+		f.row(c, tr.ShowCornerButton, tr.ShowCornerButtonDesc, func() {
+			if ui.Switch(c, &sw.s.ShowCornerButton).Changed() {
+				sw.apply()
+			}
+		})
 		f.row(c, tr.Width, "", func() {
 			if f.slider(c, tr, &sw.cornerW, settings.MinCornerWidth, settings.MaxCornerWidth, 0, def.CornerWidth, px) {
 				sw.cornerW = math.Round(sw.cornerW)

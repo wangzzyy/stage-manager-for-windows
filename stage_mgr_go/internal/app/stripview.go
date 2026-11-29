@@ -829,7 +829,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// DWM can provide a live, native frame only while the card is exactly flat.
 	// Keep the existing still renderer for every tilted or interactive merge frame.
 	thumbOpacity := op * shown * fade
-	if !g.staged && !landing && !st.dragging && a.cardDrag == nil && !mergeFrame &&
+	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
+	if !dwmSuppressed {
+		st.dwmSuppressedUntil = time.Time{}
+	}
+	if !dwmSuppressed && !g.staged && !landing && !st.dragging && a.cardDrag == nil && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && tilt == 0 {
 		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
 			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)

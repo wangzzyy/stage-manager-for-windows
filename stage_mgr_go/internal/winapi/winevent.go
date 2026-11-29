@@ -9,19 +9,13 @@ import (
 
 const (
 	eventObjectLocationChange = 0x800B
-	objIDWindow               = 0
-	childIDSelf               = 0
-	winEventOutOfContext      = 0
 )
 
 var (
-	winEventUser32       = syscall.NewLazyDLL("user32.dll")
-	procSetWinEventHook  = winEventUser32.NewProc("SetWinEventHook")
-	procUnhookWinEvent   = winEventUser32.NewProc("UnhookWinEvent")
 	taskbarHookMu        sync.RWMutex
 	taskbarHookCallbacks = make(map[uintptr]func())
 	taskbarWinEventProc  = syscall.NewCallback(func(hook, event, hwnd, objectID, childID, _, _ uintptr) uintptr {
-		if event != eventObjectLocationChange || hwnd == 0 || objectID != objIDWindow || childID != childIDSelf {
+		if event != eventObjectLocationChange || hwnd == 0 || int32(objectID) != objIDWindow || int32(childID) != 0 {
 			return 0
 		}
 		class := ClassName(HWND(hwnd))

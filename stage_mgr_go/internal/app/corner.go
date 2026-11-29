@@ -89,20 +89,11 @@ func (a *App) taskbarCornerFree(now time.Time) bool {
 	return a.cornerFree
 }
 
-// joinable reports whether the corner button of d joins its strip's
-// panel: the strip shows on the display's left, ending at the top of a
-// taskbar at the bottom that leaves its corner empty.
-func (a *App) joinable(d *display, now time.Time) bool {
-	s := d.strip
-	if !a.ready || a.quitting || s == nil || !s.visible || !s.shown || s.right() {
-		return false
-	}
-	m := d.mon.Monitor
-	below := m.Bottom - s.rect.Bottom
-	if s.rect.Left != m.Left || below <= 0 || float64(below) > 2*hotCorner*s.scale {
-		return false
-	}
-	return a.taskbarCornerFree(now)
+// joinable reports whether the corner button joins the strip's panel.
+// Keep the two overview entry points separate: the strip footer and the
+// taskbar hot corner are independently visible and independently clickable.
+func (a *App) joinable(_ *display, _ time.Time) bool {
+	return false
 }
 
 // setJoined joins the strip's panel to the corner button below it, or

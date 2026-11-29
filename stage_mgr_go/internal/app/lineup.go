@@ -532,9 +532,12 @@ func (s *strip) dropThumbs() {
 		th.t.Unregister()
 		delete(s.line.thumbs, h)
 	}
-	for key := range s.line.cards {
-		s.hideCardThumbnails(key)
+	for _, thumbs := range s.line.cards {
+		for _, th := range thumbs {
+			th.t.Unregister()
+		}
 	}
+	s.line.cards = nil
 }
 
 // overLineup reports whether a screen point is over the list of the

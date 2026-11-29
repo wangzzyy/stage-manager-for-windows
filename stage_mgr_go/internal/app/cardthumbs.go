@@ -65,7 +65,14 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 // retain their still-image transition to avoid covering the receiving surface.
 func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {
 	return drag != nil && drag.from == d && drag.key == key &&
-		(drag.aim == aimBack || drag.aim == aimSort)
+		(drag.aim == aimBack || drag.aim == aimSort || drag.aim == aimMerge)
+}
+
+// cardThumbnailMergeTargetAllowed keeps the receiving card's live DWM
+// stack visible while the pointer is still held over it. The release path
+// unregisters both source and target synchronously before committing merge.
+func cardThumbnailMergeTargetAllowed(drag *cardDrag, d *display, key string) bool {
+	return drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == key
 }
 
 func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {

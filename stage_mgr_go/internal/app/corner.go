@@ -274,7 +274,7 @@ func (a *App) watchCorner(cur winapi.Point, now time.Time) {
 // how near, if the taskbar is what shows there and leaves it empty: not a
 // window over it, an app in full screen or the Start button.
 func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
-	if !a.ready || a.quitting || !a.settings.ShowCornerButton {
+	if !a.ready || a.quitting {
 		return nil, 0
 	}
 	for _, d := range a.displays {
@@ -311,7 +311,7 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 func (a *App) showCorner() {
 	// A floating strip's footer already provides the overview button at the
 	// bottom of the work area; do not preview another button over the taskbar.
-	if !a.settings.ShowCornerButton || a.settings.Mode == settings.Floating || len(a.displays) == 0 || !winapi.TaskbarCornerFree() {
+	if a.settings.Mode == settings.Floating || len(a.displays) == 0 || !winapi.TaskbarCornerFree() {
 		return
 	}
 	d := a.displayByHandle(winapi.MonitorFromPoint(winapi.Cursor()))

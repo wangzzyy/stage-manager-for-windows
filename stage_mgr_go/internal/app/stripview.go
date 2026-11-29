@@ -812,7 +812,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if !g.staged && !landing && !st.dragging && a.cardDrag == nil && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && tilt == 0 {
 		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
-			lift, translateX, translateY, scale, thumbOpacity)
+			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)
 	} else {
 		s.hideCardThumbnails(g.key)
 	}

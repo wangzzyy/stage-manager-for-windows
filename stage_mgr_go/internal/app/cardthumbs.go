@@ -1,0 +1,110 @@
+package app
+
+import (
+	"math"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+	"github.com/egoist/mygo/ui"
+)
+
+// cardThumbnailBounds maps a window rectangle in the card's local layout to
+// the strip client area. The card and its window group have independent scale
+// origins; applying both transforms here keeps the DWM image registered to the
+// existing card drawing without changing the card's hit testing or merge model.
+func cardThumbnailBounds(card, window ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale float32) winapi.Rect {
+	innerX := originX*card.W + (window.X-originX*card.W)*lift
+	innerY := -verticalCompensation + originY*card.H + (window.Y-originY*card.H)*lift
+	x := card.X + card.W/2 + (innerX-card.W/2)*outerScale + dx
+	y := card.Y + card.H/2 + (innerY-card.H/2)*outerScale + dy
+	w := window.W * lift * outerScale
+	h := window.H * lift * outerScale
+	px := func(v float32) int32 { return int32(math.Round(float64(v))) }
+	return winapi.Rect{Left: px(x), Top: px(y), Right: px(x+w), Bottom: px(y+h)}
+}
+
+// showCardThumbnails overlays each card window's live DWM frame only when its
+// animated tilt is exactly zero. DWM owns the overlay above the strip drawing;
+// the ordinary still-image path remains responsible for every non-flat pose.
+func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) {
+	if s.hwnd == 0 || !s.visible || !s.shown || opacity <= 0 || len(stack) != len(g.windows) {
+		s.hideCardThumbnails(g.key)
+		return
+	}
+	if s.line.cards == nil {
+		s.line.cards = make(map[string]map[winapi.HWND]winapi.Thumbnail)
+	}
+	thumbs := s.line.cards[g.key]
+	if thumbs == nil {
+		thumbs = make(map[winapi.HWND]winapi.Thumbnail)
+		s.line.cards[g.key] = thumbs
+	}
+	want := make(map[winapi.HWND]bool, len(g.windows))
+	for i, w := range g.windows {
+		h := w.HWND
+		if h == 0 || !winapi.IsWindow(h) {
+			continue
+		}
+		want[h] = true
+		t := thumbs[h]
+		if t == 0 {
+			var ok bool
+			t, ok = winapi.RegisterThumbnail(s.hwnd, h)
+			if !ok {
+				continue
+			}
+			thumbs[h] = t
+		}
+		frame, window := winapi.FrameBounds(h), winapi.WindowRect(h)
+		if frame.Empty() || window.Empty() || stack[i].W <= 0 || stack[i].H <= 0 {
+			t.Hide()
+			continue
+		}
+		source := winapi.Rect{
+			Left: frame.Left - window.Left, Top: frame.Top - window.Top,
+			Right: frame.Right - window.Left, Bottom: frame.Bottom - window.Top,
+		}
+		bounds := cardThumbnailBounds(card, stack[i], originX, originY, verticalCompensation, lift, dx, dy, outerScale)
+		dest := winapi.Rect{
+			Left: int32(math.Round(float64(bounds.Left) * s.scale)),
+			Top: int32(math.Round(float64(bounds.Top) * s.scale)),
+			Right: int32(math.Round(float64(bounds.Right) * s.scale)),
+			Bottom: int32(math.Round(float64(bounds.Bottom) * s.scale)),
+		}
+		t.Show(dest, source, float64(min(max(opacity, 0), 1)))
+	}
+	for h, t := range thumbs {
+		if !want[h] {
+			t.Hide()
+		}
+	}
+}
+
+// hideCardThumbnails keeps registrations for reuse but removes their pictures
+// immediately while a card tilts, merges, drags, stages, or leaves the strip.
+func (s *strip) hideCardThumbnails(key string) {
+	for _, t := range s.line.cards[key] {
+		t.Hide()
+	}
+}
+
+// keepCardThumbnails unregisters cards that no longer exist after refresh or
+// a completed merge. Windows still in a merged card keep their own DWM handle.
+func (s *strip) keepCardThumbnails(sets []*set) {
+	if len(s.line.cards) == 0 {
+		return
+	}
+	alive := make(map[string]bool, len(sets))
+	for _, g := range sets {
+		alive[g.key] = true
+	}
+	for key, thumbs := range s.line.cards {
+		if alive[key] {
+			continue
+		}
+		for _, t := range thumbs {
+			t.Unregister()
+		}
+		delete(s.line.cards, key)
+	}
+}

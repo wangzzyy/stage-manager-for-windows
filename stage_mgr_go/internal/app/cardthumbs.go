@@ -57,17 +57,21 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 	return dest, source, true
 }
 
-// showCardThumbnails overlays each card window's live DWM frame only when its
-// animated tilt is exactly zero. DWM owns the overlay above the strip drawing;
-// the ordinary still-image path remains responsible for every non-flat pose.
+// showCardThumbnails overlays each card window's live DWM frame once the
+// flattening animation has completed 60% of its value transition. The ordinary
+// still-image path remains responsible for the earlier, more strongly tilted
+// part of the animation.
 // cardThumbnailDragAllowed permits the live overlay only for the card
 // currently being sorted within its own strip. Merge and cross-layer handoffs
 // retain their still-image transition to avoid covering the receiving surface.
-// cardThumbnailPoseReady allows the live DWM thumbnail as soon as the
-// animated tilt reaches its exact flat target. Waiting for the animation
-// engine's separate settled signal adds an unnecessary frame of latency.
-func cardThumbnailPoseReady(tilt float32) bool {
-	return tilt == 0
+// cardThumbnailPoseReady measures progress from the resting tilt (the hover
+// target is flat). This is based on the animated value, so it follows the
+// existing easing curve without changing the animation's duration or speed.
+func cardThumbnailPoseReady(tilt, restTilt float32) bool {
+	if restTilt == 0 {
+		return true
+	}
+	return math.Abs(float64(tilt)) <= math.Abs(float64(restTilt))*0.4
 }
 
 func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {

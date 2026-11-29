@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"slices"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
@@ -25,6 +26,20 @@ func cardThumbnailBounds(card, window ui.Rect, originX, originY, verticalCompens
 // showCardThumbnails overlays each card window's live DWM frame only when its
 // animated tilt is exactly zero. DWM owns the overlay above the strip drawing;
 // the ordinary still-image path remains responsible for every non-flat pose.
+func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
+	order := make([]winapi.HWND, 0, len(windows))
+	seen := make(map[winapi.HWND]bool, len(windows))
+	for i := len(windows) - 1; i >= 0; i-- {
+		h := windows[i]
+		if h == 0 || seen[h] {
+			continue
+		}
+		seen[h] = true
+		order = append(order, h) // back-to-front registration order
+	}
+	return order
+}
+
 func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) {
 	if s.hwnd == 0 || !s.visible || !s.shown || opacity <= 0 || len(stack) != len(g.windows) {
 		s.hideCardThumbnails(g.key)
@@ -41,16 +56,12 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	// registrations while acquiring the source's windows, so merely showing
 	// them in the new order leaves the live images stacked incorrectly.
 	// Re-register the whole card whenever its front-to-back HWND order changes.
-	order := make([]winapi.HWND, 0, len(g.windows))
-	seen := make(map[winapi.HWND]bool, len(g.windows))
-	for i := len(g.windows) - 1; i >= 0; i-- {
-		h := g.windows[i].HWND
-		if h == 0 || seen[h] || !winapi.IsWindow(h) {
-			continue
-		}
-		seen[h] = true
-		order = append(order, h) // back-to-front registration order
+	handles := make([]winapi.HWND, len(g.windows))
+	for i, w := range g.windows {
+		handles[i] = w.HWND
 	}
+	order := cardThumbnailRegistrationOrder(handles)
+	order = slices.DeleteFunc(order, func(h winapi.HWND) bool { return !winapi.IsWindow(h) })
 	oldOrder := s.line.cardOrder[g.key]
 	orderChanged := len(oldOrder) != len(order)
 	if !orderChanged {

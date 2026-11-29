@@ -7,6 +7,30 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestCardThumbnailDragAllowedOnlyForInStripDraggedCard(t *testing.T) {
+	d := &display{}
+	for _, tc := range []struct {
+		name string
+		drag *cardDrag
+		want bool
+	}{
+		{name: "sorting card", drag: &cardDrag{from: d, key: "card-a", aim: aimSort}, want: true},
+		{name: "returning card", drag: &cardDrag{from: d, key: "card-a", aim: aimBack}, want: true},
+		{name: "merging card", drag: &cardDrag{from: d, key: "card-a", aim: aimMerge}},
+		{name: "leaving strip", drag: &cardDrag{from: d, key: "card-a", aim: aimJoin}},
+		{name: "moving to another strip", drag: &cardDrag{from: d, key: "card-a", aim: aimMove}},
+		{name: "different card", drag: &cardDrag{from: d, key: "card-b", aim: aimSort}},
+		{name: "different strip", drag: &cardDrag{from: &display{}, key: "card-a", aim: aimSort}},
+		{name: "no active drag"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardThumbnailDragAllowed(tc.drag, d, "card-a"); got != tc.want {
+				t.Fatalf("cardThumbnailDragAllowed() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCardThumbnailBoundsIncludesBothCardTransforms(t *testing.T) {
 	card := ui.Rect{X: 100, Y: 200, W: 200, H: 100}
 	window := ui.Rect{X: 20, Y: 10, W: 80, H: 40}

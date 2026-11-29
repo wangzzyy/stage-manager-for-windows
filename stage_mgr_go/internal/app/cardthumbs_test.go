@@ -7,6 +7,26 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestCardThumbnailPoseReadyOnlyAfterSettledFlatPose(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tilt    float32
+		settled bool
+		want    bool
+	}{
+		{name: "settled flat pose", tilt: 0, settled: true, want: true},
+		{name: "flat but animation running", tilt: 0, settled: false},
+		{name: "tilted and settled", tilt: 0.01, settled: true},
+		{name: "tilted and animating", tilt: -0.2, settled: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardThumbnailPoseReady(tc.tilt, tc.settled); got != tc.want {
+				t.Fatalf("cardThumbnailPoseReady(%v, %v) = %v, want %v", tc.tilt, tc.settled, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCardThumbnailDragAllowedOnlyForInStripDraggedCard(t *testing.T) {
 	d := &display{}
 	for _, tc := range []struct {

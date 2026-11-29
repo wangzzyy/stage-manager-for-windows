@@ -623,7 +623,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		tilt = hoverTilt
 	}
 	tiltAnimation := ui.Smooth
-	tiltAnimation.Duration = time.Duration(float64(tiltAnimation.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
+	tiltAnimation.Spring.Duration = time.Duration(float64(tiltAnimation.Spring.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
 	tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
 	lift := float32(1)
 	switch {

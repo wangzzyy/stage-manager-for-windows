@@ -72,6 +72,8 @@ var ja = Strings{
 
 	OverviewCorner:     "左下のボタン",
 	OverviewCornerDesc: "ディスプレイ左下のタスクバー上のボタンです。ポインタを近づけると表示され、クリックすると同じくすべてのウインドウを並べます。Windows 11 のタスクバーが中央揃えで左下が空いているときだけ表示されます。",
+	ShowCornerButton: "左下の概要ボタンを表示",
+	ShowCornerButtonDesc: "タスクバー左下の空き領域にある独立した概要ボタンを表示または非表示にします。",
 
 	WinTab:     "Win+Tab ですべてのウインドウを並べる",
 	WinTabDesc: "Win+Tab を押すと、Windows のタスク ビューと同じく、すべてのディスプレイでそのディスプレイのウインドウを並べます。もう一度押すと元に戻ります。オフにすると Win+Tab でタスク ビューが開きます。",

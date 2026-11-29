@@ -57,7 +57,9 @@ const (
 // cornerRect is where the corner button of a display of the given bounds
 // and scale shows, in pixels: width DIPs wide and a taskbar's height tall.
 func cornerRect(m winapi.Rect, scale, width float64) winapi.Rect {
-	return cornerRectForTaskbar(m, winapi.Rect{}, scale, width)
+	w := int32(math.Round(width * scale))
+	h := int32(math.Round(hotCorner * scale))
+	return winapi.Rect{Left: m.Left, Top: m.Bottom - h, Right: m.Left + w, Bottom: m.Bottom}
 }
 
 

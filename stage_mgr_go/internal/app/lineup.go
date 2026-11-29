@@ -29,6 +29,9 @@ type lineup struct {
 	// known are the windows already listed, which new ones fade in among.
 	known  map[winapi.HWND]bool
 	thumbs map[winapi.HWND]*lineThumb
+	// cards holds the live DWM overlays used by flat sidebar cards, separately
+	// from the stage-window lineup thumbnails above.
+	cards map[string]map[winapi.HWND]winapi.Thumbnail
 	// failed are windows DWM would not show, which keep the still or icon
 	// the strip draws under where the picture would be.
 	failed map[winapi.HWND]bool
@@ -528,6 +531,9 @@ func (s *strip) dropThumbs() {
 	for h, th := range s.line.thumbs {
 		th.t.Unregister()
 		delete(s.line.thumbs, h)
+	}
+	for key := range s.line.cards {
+		s.hideCardThumbnails(key)
 	}
 }
 

@@ -158,6 +158,17 @@ func (s *strip) place() {
 		if right {
 			r.Left, r.Right = mon.Work.Right-width, mon.Work.Right
 		}
+		// Keep the floating strip, especially its bottom overview button,
+		// clear of the taskbar. Use the shell window's actual top edge as
+		// well as the work area: the latter can lag taskbar size/position
+			// changes, and the button is drawn flush with the strip's bottom.
+		if taskbarTop, ok := winapi.BottomTaskbarTop(mon); ok {
+			r.Bottom = min(r.Bottom, taskbarTop)
+		}
+		// Leave a small DPI-scaled visual gap so the button's shadow and
+		// rounded lower edge do not touch or appear underneath the taskbar.
+		gap := int32(math.Round(6 * s.scale))
+		r.Bottom -= gap
 	}
 	s.rect, s.placed = r, right
 	debugf("strip %s placed %+v scale=%.2f shown=%v", s.d.mon.Device, r, s.scale, s.shown)

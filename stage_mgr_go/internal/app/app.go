@@ -112,6 +112,7 @@ func (d *display) waiting() int {
 // display is one monitor, its stage and its strip.
 type display struct {
 	mon     winapi.Monitor
+	taskbar winapi.Rect // current taskbar bounds, in physical screen pixels
 	model   stage.Display
 	strip   *strip
 	sets    []*set // the strip's cards, top first
@@ -166,6 +167,7 @@ type App struct {
 
 	refreshTimer *time.Timer
 	coverTimer   *time.Timer
+	taskbarTimer *time.Timer
 	fg           struct {
 		h     winapi.HWND
 		tries int
@@ -497,6 +499,7 @@ func (a *App) syncDisplays() {
 	// App bars change the work areas.
 	for _, d := range a.displays {
 		d.mon = winapi.MonitorInfo(d.mon.Handle)
+		d.taskbar = winapi.TaskbarRect(d.mon.Handle)
 	}
 	a.syncWinTab()
 }

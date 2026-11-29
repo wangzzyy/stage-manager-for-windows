@@ -110,6 +110,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	case winapi.EventSystemMoveSizeEnd:
 		a.windowMoved(h)
 	case winapi.EventObjectLocationChange:
+		if winapi.IsTaskbar(h) {
+			a.scheduleTaskbarRefresh()
+			return
+		}
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
 		}
@@ -129,6 +133,29 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 
 func (a *App) isListed(h winapi.HWND) bool {
 	return slices.ContainsFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+}
+
+func (a *App) scheduleTaskbarRefresh() {
+	if a.taskbarTimer != nil {
+		a.taskbarTimer.Stop()
+	}
+	a.taskbarTimer = after(150*time.Millisecond, func() {
+		a.taskbarTimer = nil
+		if a.quitting {
+			return
+		}
+		for _, d := range a.displays {
+			r := winapi.TaskbarRect(d.mon.Handle)
+			if r == d.taskbar {
+				continue
+			}
+			debugf("taskbar %s changed from %+v to %+v", d.mon.Device, d.taskbar, r)
+			d.taskbar = r
+			if h := a.hint; h != nil && h.visible && h.d == d {
+				h.show(d)
+			}
+		}
+	})
 }
 
 func (a *App) updateCovered() {

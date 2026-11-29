@@ -26,6 +26,19 @@ func (a *App) cornerWidth() float64 {
 	return hotCorner
 }
 
+// cornerAvailable tells whether this display has a taskbar the button can
+// avoid. Windows 11 keeps its original empty-corner policy; Windows 10 uses
+// the measured taskbar bounds instead.
+func (a *App) cornerAvailable(d *display) bool {
+	if d == nil {
+		return false
+	}
+	if winapi.WindowsBuild() < 22000 {
+		return !d.taskbar.Empty()
+	}
+	return a.taskbarCornerFree(time.Now())
+}
+
 // The corner's mark begins to show with the pointer cornerReach DIPs from
 // the corner and is in full cornerFull from it, as the panel at the bottom
 // of the strip does. It reaches less far, so that it stays out of the way
@@ -188,7 +201,34 @@ func (a *App) cornerBounds(d *display) winapi.Rect {
 		w := int32(math.Ceil(float64(s.jointWidth()) * s.scale))
 		return winapi.Rect{Left: m.Left, Top: s.rect.Bottom, Right: m.Left + w, Bottom: m.Bottom}
 	}
+	if winapi.WindowsBuild() < 22000 {
+		return cornerBoundsForWindows10(m, d.taskbar, d.mon.Scale(), a.cornerWidth())
+	}
+	// Windows 11 keeps its original corner geometry; only Windows 10
+	// moves the button when its rectangle intersects the taskbar.
 	return cornerRect(m, d.mon.Scale(), a.cornerWidth())
+}
+
+// cornerBoundsForWindows10 uses the same size and bottom-left anchor as
+// Windows 11, changing only the final position when the taskbar intersects it.
+func cornerBoundsForWindows10(m, taskbar winapi.Rect, scale, width float64) winapi.Rect {
+	return avoidTaskbar(m, taskbar, cornerRect(m, scale, width))
+}
+
+// avoidTaskbar moves a button only when its footer-aligned rectangle
+// actually intersects the taskbar, then keeps it within its display.
+func avoidTaskbar(m, taskbar, r winapi.Rect) winapi.Rect {
+	if !taskbar.Empty() && r.Intersects(taskbar) {
+		switch {
+		case taskbar.Left <= m.Left && taskbar.Right < m.Right:
+			r = r.Offset(taskbar.Right-r.Left, 0)
+		case taskbar.Right >= m.Right && taskbar.Left > m.Left:
+			r = r.Offset(taskbar.Left-r.Right, 0)
+		case taskbar.Top < m.Bottom:
+			r = r.Offset(0, taskbar.Top-r.Bottom)
+		}
+	}
+	return r
 }
 
 // flash is how far the overview's button of d still flashes after a
@@ -292,7 +332,11 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 		}
 		under := winapi.Root(winapi.WindowFromPoint(winapi.Point{X: m.Left, Y: m.Bottom - 1}))
 		mine := a.hint != nil && under == a.hint.hwnd
-		if !mine && !winapi.IsTaskbar(under) || !winapi.TaskbarCornerFree() {
+		if winapi.WindowsBuild() >= 22000 {
+			if !mine && !winapi.IsTaskbar(under) || !a.taskbarCornerFree(time.Now()) {
+				return nil, 0
+			}
+		} else if d.taskbar.Empty() {
 			return nil, 0
 		}
 		return d, near
@@ -304,12 +348,15 @@ func (a *App) nearCorner(cur winapi.Point) (*display, float32) {
 // size it, as showPanel does for the strip's panel: it stays hidden till
 // the pointer comes near, so the size would not be seen otherwise.
 func (a *App) showCorner() {
-	if len(a.displays) == 0 || !winapi.TaskbarCornerFree() {
+	if len(a.displays) == 0 {
 		return
 	}
 	d := a.displayByHandle(winapi.MonitorFromPoint(winapi.Cursor()))
 	if d == nil || d.strip == nil {
 		d = a.displays[0]
+	}
+	if !a.cornerAvailable(d) {
+		return
 	}
 	h := a.hint
 	if h == nil {

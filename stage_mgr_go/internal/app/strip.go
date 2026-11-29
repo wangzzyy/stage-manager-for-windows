@@ -317,6 +317,7 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 		post(func() {
 			if !s.a.quitting && s.d.strip == s {
 				s.place()
+				s.a.scheduleTaskbarRefresh()
 			}
 		})
 		return 0, false

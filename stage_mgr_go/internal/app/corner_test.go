@@ -20,6 +20,66 @@ func TestHotCorner(t *testing.T) {
 	}
 }
 
+func TestCornerAvoidsTaskbar(t *testing.T) {
+	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	if got, want := cornerBoundsForWindows10(m, winapi.Rect{}, 1, 72), cornerRect(m, 1, 72); got != want {
+		t.Fatalf("without a taskbar collision Windows 10 changed the Windows 11 geometry: got %+v, want %+v", got, want)
+	}
+	bottom := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
+	if r := cornerBoundsForWindows10(m, bottom, 1, hotCorner); r != (winapi.Rect{Left: 0, Top: 992, Right: 48, Bottom: 1040}) {
+		t.Fatalf("button overlaps bottom taskbar: %+v", r)
+	}
+	left := winapi.Rect{Left: 0, Top: 0, Right: 48, Bottom: 1080}
+	if r := cornerBoundsForWindows10(m, left, 1, hotCorner); r != (winapi.Rect{Left: 48, Top: 1032, Right: 96, Bottom: 1080}) {
+		t.Fatalf("button overlaps left taskbar: %+v", r)
+	}
+	right := winapi.Rect{Left: 1872, Top: 0, Right: 1920, Bottom: 1080}
+	if r := cornerBoundsForWindows10(m, right, 1, hotCorner); r != (winapi.Rect{Left: 0, Top: 1032, Right: 48, Bottom: 1080}) {
+		t.Fatalf("button overlaps right taskbar: %+v", r)
+	}
+}
+
+
+func TestFooterButtonAvoidsTaskbar(t *testing.T) {
+	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	button := winapi.Rect{Left: 80, Top: 1030, Right: 160, Bottom: 1070}
+
+	bottom := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
+	if r := avoidTaskbar(m, bottom, button); r != (winapi.Rect{Left: 80, Top: 1000, Right: 160, Bottom: 1040}) {
+		t.Fatalf("footer button overlaps bottom taskbar: %+v", r)
+	}
+
+	left := winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 1080}
+	if r := avoidTaskbar(m, left, button); r != (winapi.Rect{Left: 100, Top: 1030, Right: 180, Bottom: 1070}) {
+		t.Fatalf("footer button overlaps left taskbar: %+v", r)
+	}
+
+	right := winapi.Rect{Left: 1820, Top: 0, Right: 1920, Bottom: 1080}
+	button = winapi.Rect{Left: 1780, Top: 1030, Right: 1860, Bottom: 1070}
+	if r := avoidTaskbar(m, right, button); r != (winapi.Rect{Left: 1740, Top: 1030, Right: 1820, Bottom: 1070}) {
+		t.Fatalf("footer button overlaps right taskbar: %+v", r)
+	}
+}
+
+func TestCornerDoesNotAvoidLeftStrip(t *testing.T) {
+	m := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	taskbar := winapi.Rect{Left: 0, Top: 1040, Right: 1920, Bottom: 1080}
+	a := &App{settings: settings.Default()}
+	a.settings.CornerWidth = 72
+	d := &display{mon: winapi.Monitor{Monitor: m, DPI: 96}, taskbar: taskbar}
+	d.strip = &strip{a: a, d: d, rect: winapi.Rect{Left: 0, Top: 0, Right: 240, Bottom: 1040}}
+	r := cornerBoundsForWindows10(m, taskbar, d.mon.Scale(), a.cornerWidth())
+	if r.Left != 0 || r.Top != 992 || r.Bottom != 1040 {
+		t.Fatalf("button moved from the display corner instead of only avoiding the taskbar: %+v", r)
+	}
+	if !r.Intersects(d.strip.rect) {
+		t.Fatalf("button should remain independent of the overlapping left strip: %+v", r)
+	}
+	if got := r.W(); got != 72 {
+		t.Fatalf("button width %d does not follow the CornerWidth setting 72", got)
+	}
+}
+
 // A wider corner button reaches farther to the right, and its mark shows in
 // full along its whole width.
 func TestCornerWidth(t *testing.T) {

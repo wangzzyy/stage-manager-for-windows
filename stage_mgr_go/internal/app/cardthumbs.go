@@ -63,6 +63,14 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 // cardThumbnailDragAllowed permits the live overlay only for the card
 // currently being sorted within its own strip. Merge and cross-layer handoffs
 // retain their still-image transition to avoid covering the receiving surface.
+// cardThumbnailPoseReady waits for the card's tilt animation to finish
+// before registering or showing a live DWM thumbnail. The thumbnail is
+// deliberately not registered on pointer entry: it starts on the first
+// settled, flat frame so its native rectangle matches the final card pose.
+func cardThumbnailPoseReady(tilt float32, settled bool) bool {
+	return settled && tilt == 0
+}
+
 func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {
 	return drag != nil && drag.from == d && drag.key == key &&
 		(drag.aim == aimBack || drag.aim == aimSort || drag.aim == aimMerge)

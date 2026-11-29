@@ -53,6 +53,8 @@ type strip struct {
 	zOrderKnown    bool
 	zOrderTopmost  bool
 	lastBar      time.Time
+	lastTaskbarCheck time.Time // throttle fallback checks for taskbar geometry changes
+	unhookTaskbar func()
 	wasInside    bool
 	coverageKnown bool // whether the previous poll measured full coverage
 	wasFullyCovered bool // the sidebar was fully covered on the previous poll
@@ -125,6 +127,20 @@ func newStrip(a *App, d *display) *strip {
 	}
 	s.bar = winapi.AppBar{Wnd: s.hwnd, Callback: appBarMessage}
 	winapi.Subclass(s.hwnd, s.message)
+	if a.settings.Mode == settings.Floating {
+		// WinEvent notifications arrive on the thread that installs the hook.
+		// newStrip runs on MyGo's main thread, so defer layout back onto that
+		// thread and ignore events after this strip has been closed.
+		s.unhookTaskbar = winapi.HookTaskbarLocationChanges(func() {
+			post(func() {
+				if !s.a.quitting && s.d.strip == s {
+					if taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); ok && s.rect.Bottom != taskbarTop {
+						s.place()
+					}
+				}
+			})
+		})
+	}
 	s.shown = a.settings.Mode == settings.Fixed
 	return s
 }
@@ -157,6 +173,10 @@ func (s *strip) place() {
 		r = winapi.Rect{Left: mon.Work.Left, Top: mon.Work.Top, Right: mon.Work.Left + width, Bottom: mon.Work.Bottom}
 		if right {
 			r.Left, r.Right = mon.Work.Right-width, mon.Work.Right
+		}
+		// Keep the floating strip aligned with the taskbar's actual top edge.
+		if taskbarTop, ok := winapi.BottomTaskbarTop(mon); ok {
+			r.Bottom = taskbarTop
 		}
 		// Keep the floating strip clear of the taskbar using its actual
 		// top edge, but let the strip's bottom edge meet the taskbar exactly.
@@ -355,6 +375,14 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
 func (s *strip) poll(cur winapi.Point, now time.Time) {
+	// WinEvent notifications are the primary signal. Keep a low-frequency
+	// fallback for shell transitions that do not emit a location event.
+	if s.a.settings.Mode == settings.Floating && now.Sub(s.lastTaskbarCheck) >= 2*time.Second {
+		s.lastTaskbarCheck = now
+		if taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); ok && s.rect.Bottom != taskbarTop {
+			s.place()
+		}
+	}
 	// Remember whether the sidebar was already topmost before this poll.
 	// A card switch can put a newly activated stage window under the pointer;
 	// geometric coverage must not undo a topmost state that was already earned.
@@ -743,6 +771,10 @@ func (s *strip) toScreen(r ui.Rect) (x, y, w, h float64) {
 }
 
 func (s *strip) close() {
+	if s.unhookTaskbar != nil {
+		s.unhookTaskbar()
+		s.unhookTaskbar = nil
+	}
 	s.dropThumbs()
 	s.bar.Remove()
 	winapi.Unsubclass(s.hwnd)

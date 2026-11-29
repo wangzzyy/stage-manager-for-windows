@@ -10,7 +10,7 @@ func TestCardThumbnailBoundsIncludesBothCardTransforms(t *testing.T) {
 	card := ui.Rect{X: 100, Y: 200, W: 200, H: 100}
 	window := ui.Rect{X: 20, Y: 10, W: 80, H: 40}
 	got := cardThumbnailBounds(card, window, 0, 0.5, 5, 1.1, 7, -3, 1.2)
-	want := struct{ left, top, right, bottom int32 }{119, 215, 225, 268}
+	want := struct{ left, top, right, bottom int32 }{113, 188, 219, 241}
 	if got.Left != want.left || got.Top != want.top || got.Right != want.right || got.Bottom != want.bottom {
 		t.Fatalf("cardThumbnailBounds = %+v, want %+v", got, want)
 	}

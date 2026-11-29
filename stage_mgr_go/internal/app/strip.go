@@ -178,11 +178,6 @@ func (s *strip) place() {
 		if taskbarTop, ok := winapi.BottomTaskbarTop(mon); ok {
 			r.Bottom = taskbarTop
 		}
-		// Keep the floating strip clear of the taskbar using its actual
-		// top edge, but let the strip's bottom edge meet the taskbar exactly.
-		if taskbarTop, ok := winapi.BottomTaskbarTop(mon); ok {
-			r.Bottom = min(r.Bottom, taskbarTop)
-		}
 	}
 	s.rect, s.placed = r, right
 	debugf("strip %s placed %+v scale=%.2f shown=%v", s.d.mon.Device, r, s.scale, s.shown)

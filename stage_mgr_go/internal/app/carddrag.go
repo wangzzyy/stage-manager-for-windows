@@ -327,6 +327,25 @@ func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 	a.aimCard(s.d, g, st)
 }
 
+func (s *strip) suppressMergeCardThumbnails(source, target string) {
+	if s.d.cards == nil {
+		s.d.cards = make(map[string]*cardState)
+	}
+	until := time.Now().Add(mergeReflow + 250*time.Millisecond)
+	for _, key := range []string{source, target} {
+		if key == "" {
+			continue
+		}
+		st := s.d.cards[key]
+		if st == nil {
+			st = &cardState{}
+			s.d.cards[key] = st
+		}
+		st.dwmSuppressedUntil = until
+		s.dropCardThumbnails(key)
+	}
+}
+
 // letGo sends card g of the strip, at box, where it was aimed at as it was
 // let go.
 func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
@@ -341,6 +360,11 @@ func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
 		}
 		switch c.aim {
 		case aimMerge:
+			// Tear down both live DWM stacks synchronously on mouse release.
+			// Keep them suppressed until the merge has been committed and its
+			// reflow has settled, otherwise the old source and target cards can
+			// briefly show two independent live window stacks.
+			s.suppressMergeCardThumbnails(g.key, c.target)
 			a.requestMerge(d, g, c.target)
 			// The merge request owns the target now. Clear the global drag
 			// gate at release so every card can receive hover input again.

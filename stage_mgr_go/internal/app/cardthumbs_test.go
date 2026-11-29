@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestCardThumbnailBlendFadesInNearFlatPose(t *testing.T) {
+func TestCardThumbnailBlendTargetNearFlatPose(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		tilt     float32
@@ -15,19 +15,18 @@ func TestCardThumbnailBlendFadesInNearFlatPose(t *testing.T) {
 		want     float32
 	}{
 		{name: "resting tilt", tilt: 10, restTilt: 10, want: 0},
-		{name: "before fade window", tilt: 0.6, restTilt: 10, want: 0},
-		{name: "start of fade", tilt: 0.5, restTilt: 10, want: 0},
-		{name: "halfway through fade", tilt: 0.25, restTilt: 10, want: 0.5},
+		{name: "outside fade threshold", tilt: 1.1, restTilt: 10, want: 0},
+		{name: "threshold", tilt: 1, restTilt: 10, want: 1},
 		{name: "flat", tilt: 0, restTilt: 10, want: 1},
-		{name: "negative tilt", tilt: -0.25, restTilt: 10, want: 0.5},
-		{name: "small configured tilt uses half-degree window", tilt: 0.5, restTilt: 2, want: 0},
-		{name: "small configured tilt halfway", tilt: 0.25, restTilt: 2, want: 0.5},
+		{name: "negative threshold", tilt: -1, restTilt: 10, want: 1},
+		{name: "small configured tilt uses one-degree threshold", tilt: 1, restTilt: 2, want: 1},
+		{name: "small configured tilt outside threshold", tilt: 1.1, restTilt: 2, want: 0},
 		{name: "zero configured tilt", tilt: 0, restTilt: 0, want: 1},
 		{name: "moving away from flat", tilt: 3, restTilt: 10, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cardThumbnailBlend(tc.tilt, tc.restTilt); got != tc.want {
-				t.Fatalf("cardThumbnailBlend(%v, %v) = %v, want %v", tc.tilt, tc.restTilt, got, tc.want)
+			if got := cardThumbnailBlendTarget(tc.tilt, tc.restTilt); got != tc.want {
+				t.Fatalf("cardThumbnailBlendTarget(%v, %v) = %v, want %v", tc.tilt, tc.restTilt, got, tc.want)
 			}
 		})
 	}

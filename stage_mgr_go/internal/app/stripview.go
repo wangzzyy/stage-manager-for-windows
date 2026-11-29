@@ -294,7 +294,9 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 	if flash > 0 {
 		c.AnimationFrame()
 	}
-	near := s.near
+	// The strip footer is the other permanent overview button; keep it
+	// visible independently of the pointer's distance from the strip.
+	near := float32(1)
 	if hovered || pressed || peek {
 		near = 1
 	}

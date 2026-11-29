@@ -827,11 +827,17 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
-	// Fade live DWM frames over a fixed duration in either direction.
-	// Using a time-based animation rather than the spring's position keeps
-	// fade-in and fade-out equally long even when the card spring reverses.
-	thumbBlend := el.AnimateTo("thumbBlend", cardThumbnailBlendTarget(tilt, restTilt),
-		ui.Animation{Duration: 600 * time.Millisecond})
+	// Let live DWM frames fade in gradually as the card reaches its flat
+	// resting pose. When it tilts away again, fade them out faster so the
+	// static, perspective-transformed stills take over before the two views
+	// become visibly misaligned.
+	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
+	thumbFadeDuration := 600 * time.Millisecond
+	if thumbTarget == 0 {
+		thumbFadeDuration = 180 * time.Millisecond
+	}
+	thumbBlend := el.AnimateTo("thumbBlend", thumbTarget,
+		ui.Animation{Duration: thumbFadeDuration})
 	thumbOpacity := op * shown * fade * thumbBlend
 	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
 	if !dwmSuppressed {

@@ -653,7 +653,7 @@ func (s *strip) approach(cur winapi.Point) {
 	// Joined to the corner button, the panel reaches down over the
 	// taskbar, where the pointer comes to it too.
 	on := d.mon.Work.Contains(cur) || s.rect.Contains(cur) || s.joined && d.mon.Monitor.Contains(cur)
-	if s.visible && s.shown && s.a.ready && !d.inOverview && d.viewW > 0 && on {
+	if s.visible && s.shown && s.a.ready && s.a.settings.ShowOverviewButton && !d.inOverview && d.viewW > 0 && on {
 		x := float32(float64(cur.X-s.rect.Left) / s.scale)
 		y := float32(float64(cur.Y-s.rect.Top) / s.scale)
 		r := footerButton(d.viewW, d.viewH, s.a.panel(), s.right())

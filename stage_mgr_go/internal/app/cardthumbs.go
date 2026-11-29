@@ -57,12 +57,11 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 	return dest, source, true
 }
 
-// cardThumbnailBlend fades live DWM frames in only when a card is very
-// close to its flat hover pose. The blend follows the animated tilt value,
-// leaving the existing spring motion unchanged. Start in the final 5% of the
-// tilt (or within one degree for small configured tilts), then use
-// smoothstep so opacity changes gently at both ends.
-func cardThumbnailBlend(tilt, restTilt float32) float32 {
+// cardThumbnailBlendTarget enables the live DWM layer only when a card is
+// almost flat. The actual opacity transition is time-based in stripview.go,
+// so fading in and out always take the same amount of time regardless of the
+// card spring's direction or velocity.
+func cardThumbnailBlendTarget(tilt, restTilt float32) float32 {
 	if restTilt == 0 {
 		return 1
 	}
@@ -70,9 +69,10 @@ func cardThumbnailBlend(tilt, restTilt float32) float32 {
 	if threshold < 1 {
 		threshold = 1
 	}
-	progress := 1 - float32(math.Abs(float64(tilt)))/threshold
-	progress = min(max(progress, 0), 1)
-	return progress * progress * (3 - 2*progress)
+	if float32(math.Abs(float64(tilt))) <= threshold {
+		return 1
+	}
+	return 0
 }
 
 func cardThumbnailDragAllowed(drag *cardDrag, d *display, key string) bool {

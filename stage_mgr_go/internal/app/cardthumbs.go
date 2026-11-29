@@ -33,6 +33,41 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	if s.line.cards == nil {
 		s.line.cards = make(map[string]map[winapi.HWND]*lineThumb)
 	}
+	if s.line.cardOrder == nil {
+		s.line.cardOrder = make(map[string][]winapi.HWND)
+	}
+	// DWM stacks thumbnails by registration order, not by the order of later
+	// UpdateThumbnailProperties calls. A merged card can keep the target's old
+	// registrations while acquiring the source's windows, so merely showing
+	// them in the new order leaves the live images stacked incorrectly.
+	// Re-register the whole card whenever its front-to-back HWND order changes.
+	order := make([]winapi.HWND, 0, len(g.windows))
+	seen := make(map[winapi.HWND]bool, len(g.windows))
+	for i := len(g.windows) - 1; i >= 0; i-- {
+		h := g.windows[i].HWND
+		if h == 0 || seen[h] || !winapi.IsWindow(h) {
+			continue
+		}
+		seen[h] = true
+		order = append(order, h) // back-to-front registration order
+	}
+	oldOrder := s.line.cardOrder[g.key]
+	orderChanged := len(oldOrder) != len(order)
+	if !orderChanged {
+		for i := range order {
+			if oldOrder[i] != order[i] {
+				orderChanged = true
+				break
+			}
+		}
+	}
+	if orderChanged {
+		for _, th := range s.line.cards[g.key] {
+			th.t.Unregister()
+		}
+		delete(s.line.cards, g.key)
+		s.line.cardOrder[g.key] = order
+	}
 	thumbs := s.line.cards[g.key]
 	if thumbs == nil {
 		thumbs = make(map[winapi.HWND]*lineThumb)
@@ -122,5 +157,6 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 			th.t.Unregister()
 		}
 		delete(s.line.cards, key)
+		delete(s.line.cardOrder, key)
 	}
 }

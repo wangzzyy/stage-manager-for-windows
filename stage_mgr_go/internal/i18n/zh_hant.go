@@ -71,6 +71,8 @@ var zhHant = Strings{
 
 	OverviewCorner:     "左下角按鈕",
 	OverviewCornerDesc: "顯示器左下角、工作列上的按鈕，指標靠近時出現，按一下同樣鋪開所有視窗。只在 Windows 11 工作列置中、左下角空著時出現。",
+	ShowCornerButton: "顯示左下角概覽按鈕",
+	ShowCornerButtonDesc: "開啟或隱藏工作列左下角空白區域中的獨立概覽按鈕。",
 
 	WinTab:     "用 Win+Tab 鋪開所有視窗",
 	WinTabDesc: "按 Win+Tab 時鋪開所有顯示器的視窗，每台顯示器各鋪自己的，與 Windows 的工作檢視相同；再按一次收起。關閉後 Win+Tab 仍開啟工作檢視。",

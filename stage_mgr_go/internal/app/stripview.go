@@ -639,16 +639,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	}
 	lift = el.AnimateTo("lift", lift, ui.Snappy)
 	st.tilt, st.lift = tilt, lift
-	// DWM can provide a live, native frame only while the card is exactly flat.
-	// Keep the existing still renderer for every tilted or interactive merge frame.
-	thumbOpacity := op * shown * fade
-	if !g.staged && !landing && !st.dragging && a.cardDrag == nil && !mergeFrame &&
-		!st.externalLayer && !st.externalAnimating && tilt == 0 {
-		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
-			lift, translateX, translateY, scale, thumbOpacity)
-	} else {
-		s.hideCardThumbnails(g.key)
-	}
 	var ox, oy float32
 	// Moved up or down the strip, the card stays in it, whatever way the
 	// pointer strays across: the strip is hardly wider than the card. Once
@@ -816,6 +806,16 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// display's edge.
 	local := ui.Rect{W: box.W, H: box.H}
 	stack := a.stack(g, local, right)
+	// DWM can provide a live, native frame only while the card is exactly flat.
+	// Keep the existing still renderer for every tilted or interactive merge frame.
+	thumbOpacity := op * shown * fade
+	if !g.staged && !landing && !st.dragging && a.cardDrag == nil && !mergeFrame &&
+		!st.externalLayer && !st.externalAnimating && tilt == 0 {
+		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
+			lift, translateX, translateY, scale, thumbOpacity)
+	} else {
+		s.hideCardThumbnails(g.key)
+	}
 	originX := (1 - sign) / 2
 	// Keep the perspective fixed at the resting angle while the card
 	// turns toward the user. Recomputing it from the animated angle would

@@ -8,6 +8,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// The strip footer and taskbar hot corner remain separate overview buttons.
+func TestOverviewButtonsStaySeparate(t *testing.T) {
+	a := &App{ready: true}
+	if a.joinable(&display{}, time.Time{}) {
+		t.Fatal("the strip footer and hot corner were joined")
+	}
+}
+
 // The hot corner is the bottom-left corner of its own display, a taskbar's
 // height tall and as wide as the settings say, at the display's scale.
 func TestHotCorner(t *testing.T) {

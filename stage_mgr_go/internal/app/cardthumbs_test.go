@@ -16,7 +16,7 @@ func TestCardThumbnailDragAllowedOnlyForInStripDraggedCard(t *testing.T) {
 	}{
 		{name: "sorting card", drag: &cardDrag{from: d, key: "card-a", aim: aimSort}, want: true},
 		{name: "returning card", drag: &cardDrag{from: d, key: "card-a", aim: aimBack}, want: true},
-		{name: "merging card", drag: &cardDrag{from: d, key: "card-a", aim: aimMerge}},
+		{name: "merging card before release", drag: &cardDrag{from: d, key: "card-a", aim: aimMerge}, want: true},
 		{name: "leaving strip", drag: &cardDrag{from: d, key: "card-a", aim: aimJoin}},
 		{name: "moving to another strip", drag: &cardDrag{from: d, key: "card-a", aim: aimMove}},
 		{name: "different card", drag: &cardDrag{from: d, key: "card-b", aim: aimSort}},
@@ -26,6 +26,28 @@ func TestCardThumbnailDragAllowedOnlyForInStripDraggedCard(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := cardThumbnailDragAllowed(tc.drag, d, "card-a"); got != tc.want {
 				t.Fatalf("cardThumbnailDragAllowed() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCardThumbnailMergeTargetAllowedOnlyForActiveMergeTarget(t *testing.T) {
+	d := &display{}
+	for _, tc := range []struct {
+		name string
+		drag *cardDrag
+		key  string
+		want bool
+	}{
+		{name: "active target", drag: &cardDrag{from: d, aim: aimMerge, target: "target"}, key: "target", want: true},
+		{name: "different card", drag: &cardDrag{from: d, aim: aimMerge, target: "target"}, key: "other"},
+		{name: "not merging", drag: &cardDrag{from: d, aim: aimSort, target: "target"}, key: "target"},
+		{name: "different strip", drag: &cardDrag{from: &display{}, aim: aimMerge, target: "target"}, key: "target"},
+		{name: "no drag", key: "target"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardThumbnailMergeTargetAllowed(tc.drag, d, tc.key); got != tc.want {
+				t.Fatalf("cardThumbnailMergeTargetAllowed() = %v, want %v", got, tc.want)
 			}
 		})
 	}

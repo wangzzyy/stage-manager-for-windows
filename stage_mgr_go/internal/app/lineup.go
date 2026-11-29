@@ -32,6 +32,10 @@ type lineup struct {
 	// cards holds the live DWM overlays used by flat sidebar cards, separately
 	// from the stage-window lineup thumbnails above.
 	cards map[string]map[winapi.HWND]*lineThumb
+	// cardOrder records the HWND registration order for each card. DWM keeps
+	// thumbnail stacking in registration order, so a changed merged-card order
+	// must unregister and register the thumbnails again.
+	cardOrder map[string][]winapi.HWND
 	// failed are windows DWM would not show, which keep the still or icon
 	// the strip draws under where the picture would be.
 	failed map[winapi.HWND]bool
@@ -538,6 +542,7 @@ func (s *strip) dropThumbs() {
 		}
 	}
 	s.line.cards = nil
+	s.line.cardOrder = nil
 }
 
 // overLineup reports whether a screen point is over the list of the

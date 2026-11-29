@@ -33,7 +33,10 @@ func RegisterThumbnail(dest, src HWND) (Thumbnail, bool) {
 	if hr != 0 {
 		return 0, false
 	}
-	t.update(thumbnailProperties{Flags: tnpVisible})
+	// A newly registered thumbnail is not visible until its first
+	// DwmUpdateThumbnailProperties call sets TNP_VISIBLE. Do not issue a
+	// separate hide update here: Show will set visibility together with
+	// its destination, source crop, and opacity in one native call.
 	return t, true
 }
 

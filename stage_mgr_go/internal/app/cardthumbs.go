@@ -42,6 +42,10 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	for i, w := range g.windows {
 		h := w.HWND
 		if h == 0 || !winapi.IsWindow(h) {
+			if th := thumbs[h]; th != nil {
+				th.t.Unregister()
+				delete(thumbs, h)
+			}
 			continue
 		}
 		want[h] = true

@@ -455,7 +455,10 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			changed = true
 			continue
 		}
-		if time.Since(p.At) < settle {
+		// Lift deliberately puts a parked window back on the desktop for a
+		// short-lived preview (taskbar peek or the DWM thumbnail experiment).
+		// Do not mistake that temporary position for an app escaping parking.
+		if s.lifted[h] || time.Since(p.At) < settle {
 			continue
 		}
 		r := winapi.WindowRect(h)

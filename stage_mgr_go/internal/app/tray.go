@@ -42,6 +42,7 @@ func (a *App) trayMenu() *mygo.Menu {
 
 		{Label: "DWM thumbnail registration test: re-register parked thumbnails once", Click: func(*mygo.MenuItem, *mygo.Window) { a.testThumbnailRegistration(false) }},
 		{Label: "DWM thumbnail registration test: re-register every second for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testThumbnailRegistration(true) }},
+		{Label: "DWM thumbnail test: freeze representations for 2 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFreezeThumbnailRepresentations() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
 		// Relaunch quits as Quit does, putting every parked window back,
@@ -119,6 +120,62 @@ func (a *App) testThumbnailRegistration(repeat bool) {
 	}
 	debugf("thumbnail registration experiment: re-registering %d parked thumbnails every second for 5 seconds", len(targets))
 	tick()
+}
+
+// testFreezeThumbnailRepresentations toggles DWMWA_FREEZE_REPRESENTATION on
+// parked windows that currently have card thumbnails. DWM's attribute is
+// write-only, so this diagnostic explicitly clears it after two seconds;
+// it cannot preserve an unknown pre-existing TRUE value.
+func (a *App) testFreezeThumbnailRepresentations() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("thumbnail freeze experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	var targets []winapi.HWND
+	seen := map[winapi.HWND]bool{}
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h != 0 && !seen[h] && winapi.IsWindow(h) && a.park.IsParked(h) {
+					seen[h] = true
+					targets = append(targets, h)
+				}
+			}
+		}
+	}
+	if len(targets) == 0 {
+		debugf("thumbnail freeze experiment: no parked windows with registered card thumbnails")
+		return
+	}
+	var frozen []winapi.HWND
+	for _, h := range targets {
+		hr := winapi.SetFreezeRepresentation(h, true)
+		debugf("thumbnail freeze experiment: freeze hwnd=%x hr=0x%08x", h, uint32(hr))
+		if hr == 0 {
+			frozen = append(frozen, h)
+		}
+	}
+	if len(frozen) == 0 {
+		debugf("thumbnail freeze experiment: DwmSetWindowAttribute failed for all %d targets", len(targets))
+		return
+	}
+	a.thumbnailFreezeTargets = frozen
+	debugf("thumbnail freeze experiment: froze %d/%d parked thumbnail sources for 2 seconds; observe card, Win+Tab and Alt+Tab", len(frozen), len(targets))
+	a.thumbnailTestTimer = after(2*time.Second, func() {
+		for _, h := range frozen {
+			if winapi.IsWindow(h) {
+				hr := winapi.SetFreezeRepresentation(h, false)
+				debugf("thumbnail freeze experiment: unfreeze hwnd=%x hr=0x%08x", h, uint32(hr))
+			}
+		}
+		a.thumbnailFreezeTargets = nil
+		a.thumbnailTestTimer = nil
+		debugf("thumbnail freeze experiment: unfreeze phase complete; compare whether live previews resume")
+	})
 }
 
 // OpenSettings shows the settings window, as a second launch does.

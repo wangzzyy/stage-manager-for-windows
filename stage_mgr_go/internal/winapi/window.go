@@ -55,6 +55,7 @@ const (
 	dwmwaExtendedFrameBounds      = 9
 	dwmwaCloak                    = 13
 	dwmwaCloaked                  = 14
+	dwmwaFreezeRepresentation    = 15
 	dwmwaTransitionsForceDisabled = 3
 
 	SwpNoSize         = 0x0001
@@ -201,6 +202,18 @@ func SetTransitionsDisabled(h HWND, disabled bool) {
 // SetDwmAttribute sets a 32-bit DWM window attribute.
 func SetDwmAttribute(h HWND, attr uint32, v int32) {
 	procDwmSetWindowAttribute.Call(uintptr(h), uintptr(attr), uintptr(unsafe.Pointer(&v)), 4)
+}
+
+// SetFreezeRepresentation freezes or resumes DWM's thumbnail representation
+// for a window. It returns the HRESULT so diagnostic callers can log failures.
+func SetFreezeRepresentation(h HWND, freeze bool) int32 {
+	var value int32
+	if freeze {
+		value = 1
+	}
+	hr, _, _ := procDwmSetWindowAttribute.Call(uintptr(h), dwmwaFreezeRepresentation,
+		uintptr(unsafe.Pointer(&value)), 4)
+	return int32(hr)
 }
 
 // DwmFlush waits for the next composition pass.

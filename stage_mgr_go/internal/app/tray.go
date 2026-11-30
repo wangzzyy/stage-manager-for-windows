@@ -48,6 +48,9 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "Parking test: move parked windows to 50% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibility() }},
 		{Label: "Parking test: move parked windows to 1% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(1) }},
 		{Label: "Parking test: 1% overlap at monitor top edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityAtEdge(1, "top") }},
+		{Label: "Parking test: 1% bottom overlap, monitor left aligned for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedBottomOverlapAligned("left") }},
+		{Label: "Parking test: 1% bottom overlap, monitor centered for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedBottomOverlapAligned("center") }},
+		{Label: "Parking test: 1% bottom overlap, monitor right aligned for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedBottomOverlapAligned("right") }},
 		{Label: "Parking test: 1% overlap at monitor left edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityAtEdge(1, "left") }},
 		{Label: "Parking test: 1% overlap at monitor right edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityAtEdge(1, "right") }},
 		{Label: "Parking test: move parked windows to 10% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(10) }},
@@ -573,6 +576,65 @@ func (a *App) testParkedPartialVisibilityAtEdge(percent int32, edge string) {
 		}
 	}
 	a.finishParkedVisibilityTest(targets, fmt.Sprintf("%d%% overlap at %s edge", percent, edge))
+}
+
+// testParkedBottomOverlapAligned holds the vertical overlap at 1% while
+// aligning each source window to the left, center, or right of its home monitor.
+func (a *App) testParkedBottomOverlapAligned(alignment string) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("bottom-alignment parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	if alignment != "left" && alignment != "center" && alignment != "right" {
+		debugf("bottom-alignment parking experiment: invalid alignment %q", alignment)
+		return
+	}
+	var targets []parkedVisibilityTarget
+	seen := map[winapi.HWND]bool{}
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				home, ok := a.park.Home(h)
+				if !ok || home.Empty() {
+					continue
+				}
+				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home)).Monitor
+				visibleHeight := (home.H() + 99) / 100
+				if visibleHeight < 1 {
+					visibleHeight = 1
+				}
+				targetX := monitor.Left
+				switch alignment {
+				case "center":
+					targetX = monitor.Left + (monitor.W()-home.W())/2
+				case "right":
+					targetX = monitor.Right - home.W()
+				}
+				targetY := monitor.Bottom - visibleHeight
+				current := winapi.WindowRect(h)
+				original, moved := a.park.MoveParkedForDiagnostic(h,
+					targetX-current.Left, targetY-current.Top, flags)
+				if !moved {
+					debugf("bottom-alignment parking experiment: 1%% %s hwnd=%x move FAILED home=%v monitor=%v",
+						alignment, h, home, monitor)
+					continue
+				}
+				targets = append(targets, parkedVisibilityTarget{hwnd: h, spot: original})
+				debugf("bottom-alignment parking experiment: 1%% %s hwnd=%x home=%v monitor=%v target=%v",
+					alignment, h, home, monitor, winapi.WindowRect(h))
+			}
+		}
+	}
+	a.finishParkedVisibilityTest(targets, fmt.Sprintf("1%% bottom overlap, %s aligned", alignment))
 }
 
 func percentLabel(percent int32) string {

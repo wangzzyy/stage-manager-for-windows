@@ -173,6 +173,9 @@ func (a *App) testParkedPrintWindow() {
 		defer ticker.Stop()
 		for round := 1; time.Now().Before(deadline); round++ {
 			for _, t := range targets {
+				if !time.Now().Before(deadline) {
+					break
+				}
 				if !winapi.IsWindow(t.h) {
 					debugf("PrintWindow experiment: round=%d hwnd=%x title=%q gone", round, t.h, t.title)
 					continue

@@ -37,6 +37,7 @@ func (a *App) trayMenu() *mygo.Menu {
 	return mygo.NewMenu(append(items, []*mygo.MenuItem{
 		{Label: tr.Rescue, Click: func(*mygo.MenuItem, *mygo.Window) { a.rescueOffscreen() }},
 		{Label: "DWM thumbnail test: show parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailUpdates() }},
+		{Label: "DWM thumbnail test: redraw parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailRedraw() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
 		// Relaunch quits as Quit does, putting every parked window back,
@@ -86,4 +87,45 @@ func (a *App) testParkedThumbnailUpdates() {
 		debugf("thumbnail experiment: lowered %d windows back to their off-screen parking positions", len(lifted))
 		a.refreshSoon()
 	})
+}
+
+
+// testParkedThumbnailRedraw asks parked windows to repaint without moving them
+// onto the desktop. This distinguishes an off-screen composition limitation
+// from a surface that only stopped updating because parking suppressed redraw.
+func (a *App) testParkedThumbnailRedraw() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("thumbnail redraw experiment skipped: quitting=%v busy=%v peek=%x active=%v", a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	var parked []winapi.HWND
+	for _, w := range a.cat.Windows() {
+		if a.park.IsParked(w.HWND) && winapi.IsWindow(w.HWND) {
+			parked = append(parked, w.HWND)
+			debugf("thumbnail redraw experiment: hwnd=%x title=%q rect=%v visible=%v iconic=%v cloaked=%v",
+				w.HWND, w.Title, winapi.WindowRect(w.HWND), winapi.IsWindowVisible(w.HWND),
+				winapi.IsIconic(w.HWND), winapi.IsCloaked(w.HWND))
+		}
+	}
+	if len(parked) == 0 {
+		debugf("thumbnail redraw experiment: no parked windows")
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var repaint func()
+	repaint = func() {
+		for _, h := range parked {
+			if winapi.IsWindow(h) && a.park.IsParked(h) {
+				winapi.Redraw(h)
+			}
+		}
+		if time.Now().Before(deadline) && !a.quitting {
+			a.thumbnailTestTimer = after(500*time.Millisecond, repaint)
+			return
+		}
+		a.thumbnailTestTimer = nil
+		debugf("thumbnail redraw experiment: finished repainting %d parked windows; windows were never moved", len(parked))
+	}
+	debugf("thumbnail redraw experiment: forcing repaint of %d parked windows every 500ms for 5 seconds; watch card and Win+Tab previews", len(parked))
+	repaint()
 }

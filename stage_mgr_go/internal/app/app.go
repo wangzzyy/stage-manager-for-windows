@@ -167,6 +167,7 @@ type App struct {
 	refreshTimer          *time.Timer
 	coverTimer            *time.Timer
 	thumbnailTestTimer    *time.Timer
+	thumbnailFreezeTargets []winapi.HWND
 	fg           struct {
 		h     winapi.HWND
 		tries int
@@ -1042,6 +1043,15 @@ func (a *App) shutdown() {
 		a.thumbnailTestTimer.Stop()
 		a.thumbnailTestTimer = nil
 	}
+	// Never leave other applications' DWM representations frozen if the
+	// user quits Stage Manager during the diagnostic's timed freeze.
+	for _, h := range a.thumbnailFreezeTargets {
+		if winapi.IsWindow(h) {
+			hr := winapi.SetFreezeRepresentation(h, false)
+			debugf("thumbnail freeze experiment: shutdown unfreeze hwnd=%x hr=0x%08x", h, uint32(hr))
+		}
+	}
+	a.thumbnailFreezeTargets = nil
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(600 * time.Millisecond)

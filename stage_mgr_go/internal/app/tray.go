@@ -39,6 +39,11 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "DWM thumbnail test: show parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailUpdates() }},
 		{Label: "DWM diagnostic: audit fully off-screen visibility state for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.auditFullyOffscreenVisibility() }},
 		{Label: "DWM diagnostic: compare fully off-screen positions on all four sides", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFullyOffscreenSides() }},
+		{Label: "DWM ETW: check WPR availability", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkShellPreviewWPR() }},
+		{Label: "DWM ETW: start Shell/taskbar preview capture", Click: func(*mygo.MenuItem, *mygo.Window) { a.startShellPreviewETW() }},
+		{Label: "DWM ETW: mark taskbar preview OPEN", Click: func(*mygo.MenuItem, *mygo.Window) { a.markShellPreviewETW("TASKBAR_PREVIEW_OPEN") }},
+		{Label: "DWM ETW: mark taskbar preview CLOSED", Click: func(*mygo.MenuItem, *mygo.Window) { a.markShellPreviewETW("TASKBAR_PREVIEW_CLOSED") }},
+		{Label: "DWM ETW: stop capture and save ETL", Click: func(*mygo.MenuItem, *mygo.Window) { a.stopShellPreviewETW() }},
 		{Label: "DWM thumbnail test: redraw parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailRedraw() }},
 		{Label: "PrintWindow test: sample parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPrintWindow() }},
 

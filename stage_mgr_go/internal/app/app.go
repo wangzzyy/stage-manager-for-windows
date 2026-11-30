@@ -122,6 +122,9 @@ func (d *display) waiting() int {
 // display is one monitor, its stage and its strip.
 type display struct {
 	mon     winapi.Monitor
+	taskbar      winapi.Rect
+	taskbarEdge  winapi.TaskbarEdge
+	taskbarFound bool
 	model   stage.Display
 	strip   *strip
 	sets    []*set // the strip's cards, top first
@@ -231,10 +234,8 @@ type App struct {
 	// hint is the window over a hot corner (corner.go); made the first
 	// time the pointer nears one.
 	hint *cornerHint
-	// cornerFree caches winapi.TaskbarCornerFree for the pointer's poll,
-	// as of cornerChecked.
-	cornerFree    bool
-	cornerChecked time.Time
+	// taskbarGeometryChecked throttles the fallback taskbar geometry scan.
+	taskbarGeometryChecked time.Time
 
 	// act, when set, receives what the cards ask for instead of App.
 	act func(action, *display, *set)
@@ -495,6 +496,7 @@ func (a *App) syncDisplays() {
 	for _, d := range a.displays {
 		d.mon = winapi.MonitorInfo(d.mon.Handle)
 	}
+	a.refreshTaskbarGeometry(time.Now())
 	// Which hooks are wanted depends on which displays are managed.
 	a.syncHooks()
 }

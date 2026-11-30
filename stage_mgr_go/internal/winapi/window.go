@@ -325,10 +325,10 @@ func PrintWindowHash(h HWND) (uint64, bool) {
 		return 0, false
 	}
 	defer procDeleteDC.Call(dc)
-	var bits uintptr
+	var bits unsafe.Pointer
 	bitmap, _, _ := procCreateDIBSection.Call(dc, uintptr(unsafe.Pointer(&info)), dibRGBColors,
 		uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if bitmap == 0 || bits == 0 {
+	if bitmap == 0 || bits == nil {
 		return 0, false
 	}
 	defer procDeleteObject.Call(bitmap)
@@ -340,7 +340,7 @@ func PrintWindowHash(h HWND) (uint64, bool) {
 	if !boolCall(procPrintWindow, uintptr(h), dc, pwRenderFullContent) {
 		return 0, false
 	}
-	data := unsafe.Slice((*byte)(unsafe.Pointer(bits)), int(pixels*4))
+	data := unsafe.Slice((*byte)(bits), int(pixels*4))
 	hash := fnv.New64a()
 	_, _ = hash.Write(data)
 	return hash.Sum64(), true

@@ -190,7 +190,7 @@ func taskbarFromWorkArea(m Monitor) (Rect, TaskbarEdge, bool) {
 		{TaskbarEdgeLeft, max(0, work.Left-mon.Left)},
 		{TaskbarEdgeRight, max(0, mon.Right-work.Right)},
 	}
-	best := struct {
+best := struct {
 		edge TaskbarEdge
 		px   int32
 	}{TaskbarEdgeUnknown, 0}
@@ -201,9 +201,15 @@ func taskbarFromWorkArea(m Monitor) (Rect, TaskbarEdge, bool) {
 		if margin.edge == TaskbarEdgeLeft || margin.edge == TaskbarEdgeRight {
 			limit = mon.W() / 8
 		}
-		if margin.px > 0 && margin.px <= limit && margin.px > best.px {
-			best = margin
+		if margin.px <= 0 || margin.px > limit {
+			continue
 		}
+		// Multiple narrow reservations are ambiguous: an appbar may
+		// coexist with a taskbar, so do not guess which edge is the shell.
+		if best.px > 0 {
+			return Rect{}, TaskbarEdgeUnknown, false
+		}
+		best = margin
 	}
 	if best.px <= 0 {
 		return Rect{}, TaskbarEdgeUnknown, false

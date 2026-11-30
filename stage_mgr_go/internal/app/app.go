@@ -164,8 +164,9 @@ type App struct {
 	// over from it.
 	queued map[*display]*switchRequest
 
-	refreshTimer *time.Timer
-	coverTimer   *time.Timer
+	refreshTimer          *time.Timer
+	coverTimer            *time.Timer
+	thumbnailTestTimer    *time.Timer
 	fg           struct {
 		h     winapi.HWND
 		tries int

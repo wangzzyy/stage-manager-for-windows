@@ -37,6 +37,7 @@ func (a *App) trayMenu() *mygo.Menu {
 	return mygo.NewMenu(append(items, []*mygo.MenuItem{
 		{Label: tr.Rescue, Click: func(*mygo.MenuItem, *mygo.Window) { a.rescueOffscreen() }},
 		{Label: "DWM thumbnail test: show parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailUpdates() }},
+		{Label: "DWM diagnostic: audit fully off-screen visibility state for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.auditFullyOffscreenVisibility() }},
 		{Label: "DWM thumbnail test: redraw parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailRedraw() }},
 		{Label: "PrintWindow test: sample parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPrintWindow() }},
 
@@ -837,6 +838,65 @@ func (a *App) finishParkedVisibilityTest(targets []parkedVisibilityTarget, label
 		debugf("visibility parking experiment: %s finished; original parking spots restored", label)
 		a.refreshSoon()
 	})
+}
+
+// auditFullyOffscreenVisibility samples parked thumbnail sources without
+// moving, hiding, showing, cloaking, repainting, or re-registering any window.
+// It verifies the actual WS_VISIBLE style separately from IsWindowVisible.
+func (a *App) auditFullyOffscreenVisibility() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("off-screen visibility audit skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	var targets []winapi.HWND
+	seen := map[winapi.HWND]bool{}
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				targets = append(targets, h)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		debugf("off-screen visibility audit: no parked card sources found")
+		return
+	}
+	sample := func(elapsed int) {
+		for _, h := range targets {
+			if !winapi.IsWindow(h) {
+				debugf("off-screen visibility audit: t=%dms hwnd=%x DESTROYED", elapsed, h)
+				continue
+			}
+			r := winapi.WindowRect(h)
+			style := winapi.Style(h)
+			debugf("off-screen visibility audit: t=%dms hwnd=%x WS_VISIBLE=%v IsWindowVisible=%v cloaked=%v iconic=%v on_monitor=%v rect=%v frame=%v",
+				elapsed, h, style&0x10000000 != 0, winapi.IsWindowVisible(h),
+				winapi.IsCloaked(h), winapi.IsIconic(h), winapi.OnAnyMonitor(r), r, winapi.FrameBounds(h))
+		}
+	}
+	debugf("off-screen visibility audit: sampling %d parked sources; no window state or position will be changed", len(targets))
+	sample(0)
+	var tick func(int)
+	tick = func(elapsed int) {
+		if elapsed >= 5000 {
+			a.thumbnailTestTimer = nil
+			debugf("off-screen visibility audit: finished; no window state or position was changed")
+			return
+		}
+		a.thumbnailTestTimer = after(500*time.Millisecond, func() {
+			sample(elapsed + 500)
+			tick(elapsed + 500)
+		})
+	}
+	tick(0)
 }
 
 // testParkedVisibility hides parked card sources briefly, then shows them

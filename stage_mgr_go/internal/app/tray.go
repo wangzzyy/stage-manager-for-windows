@@ -464,16 +464,22 @@ func (a *App) testParkedPartialVisibility() {
 // testParkedPartialVisibilityPercent places the requested fraction of each
 // parked source window inside the bottom edge of its home monitor. It preserves
 // parking records, activation and z-order, then restores the original spots.
+type parkedVisibilityTarget struct {
+	hwnd winapi.HWND
+	spot winapi.Point
+}
+
 func (a *App) testParkedPartialVisibilityPercent(percent int32) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("partial-visibility parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
 	if percent < 1 || percent > 99 {
 		debugf("partial-visibility parking experiment: invalid visible percentage %d", percent)
 		return
 	}
-	type target struct {
-		hwnd winapi.HWND
-		spot winapi.Point
-	}
-	var targets []target
+	var targets []parkedVisibilityTarget
 	seen := map[winapi.HWND]bool{}
 	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
 	for _, d := range a.displays {
@@ -518,11 +524,7 @@ func (a *App) testParkedVisiblePixels(pixels int32) {
 		debugf("pixel-overlap parking experiment: invalid pixel count %d", pixels)
 		return
 	}
-	type target struct {
-		hwnd winapi.HWND
-		spot winapi.Point
-	}
-	var targets []target
+	var targets []parkedVisibilityTarget
 	seen := map[winapi.HWND]bool{}
 	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
 	for _, d := range a.displays {
@@ -550,10 +552,7 @@ func (a *App) testParkedVisiblePixels(pixels int32) {
 
 // moveParkedForVisibilityTest moves a source to the bottom edge of its home
 // monitor with the specified vertical overlap, preserving its parked record.
-func (a *App) moveParkedForVisibilityTest(h winapi.HWND, home, monitor winapi.Rect, visibleHeight int32, label string, flags uint32, targets *[]struct {
-	hwnd winapi.HWND
-	spot winapi.Point
-}) {
+func (a *App) moveParkedForVisibilityTest(h winapi.HWND, home, monitor winapi.Rect, visibleHeight int32, label string, flags uint32, targets *[]parkedVisibilityTarget) {
 	if visibleHeight < 0 {
 		visibleHeight = 0
 	}
@@ -569,19 +568,13 @@ func (a *App) moveParkedForVisibilityTest(h winapi.HWND, home, monitor winapi.Re
 			label, h, home, monitor)
 		return
 	}
-	*targets = append(*targets, struct {
-		hwnd winapi.HWND
-		spot winapi.Point
-	}{hwnd: h, spot: original})
+	*targets = append(*targets, parkedVisibilityTarget{hwnd: h, spot: original})
 	debugf("visibility parking experiment: %s hwnd=%x home=%v monitor=%v target=%v",
 		label, h, home, monitor, winapi.WindowRect(h))
 }
 
 // finishParkedVisibilityTest restores each source after a five-second observation.
-func (a *App) finishParkedVisibilityTest(targets []struct {
-	hwnd winapi.HWND
-	spot winapi.Point
-}, label string) {
+func (a *App) finishParkedVisibilityTest(targets []parkedVisibilityTarget, label string) {
 	if len(targets) == 0 {
 		debugf("visibility parking experiment: %s; no parked sources moved", label)
 		return

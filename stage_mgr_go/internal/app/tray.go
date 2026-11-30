@@ -56,6 +56,10 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "Parking test: move parked windows to 10% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(10) }},
 		{Label: "Parking test: move parked windows to 5% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(5) }},
 		{Label: "Parking test: move parked windows to 1 pixel visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixels(1) }},
+		{Label: "Parking test: 1 px overlap at monitor top edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(1, "top") }},
+		{Label: "Parking test: 0 px overlap at monitor top edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(0, "top") }},
+		{Label: "Parking test: 1 px overlap at monitor left edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(1, "left") }},
+		{Label: "Parking test: 0 px overlap at monitor left edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(0, "left") }},
 		{Label: "Parking test: park windows exactly outside monitor edge (0 pixel overlap) for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixels(0) }},
 		{Label: "Parking test: hide then show parked windows off-screen", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisibility() }},
 		{Label: "DWM thumbnail test: freeze representations for 2 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFreezeThumbnailRepresentations() }},
@@ -677,6 +681,60 @@ func (a *App) testParkedVisiblePixels(pixels int32) {
 		}
 	}
 	a.finishParkedVisibilityTest(targets, fmt.Sprintf("%d px overlap", pixels))
+}
+
+// testParkedVisiblePixelsAtEdge tests exact one-pixel or zero-pixel overlap
+// at the requested top or left monitor edge. Zero means the window edge
+// exactly touches the monitor boundary without entering its pixel area.
+func (a *App) testParkedVisiblePixelsAtEdge(pixels int32, edge string) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("edge pixel-overlap experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	if (pixels != 0 && pixels != 1) || (edge != "top" && edge != "left") {
+		debugf("edge pixel-overlap experiment: invalid pixels=%d edge=%q", pixels, edge)
+		return
+	}
+	var targets []parkedVisibilityTarget
+	seen := map[winapi.HWND]bool{}
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				home, ok := a.park.Home(h)
+				if !ok || home.Empty() {
+					continue
+				}
+				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home)).Monitor
+				current := winapi.WindowRect(h)
+				targetX, targetY := home.Left, home.Top
+				if edge == "top" {
+					targetY = monitor.Top - home.H() + pixels
+				} else {
+					targetX = monitor.Left - home.W() + pixels
+				}
+				original, moved := a.park.MoveParkedForDiagnostic(h,
+					targetX-current.Left, targetY-current.Top, flags)
+				if !moved {
+					debugf("edge pixel-overlap experiment: %d px %s hwnd=%x move FAILED home=%v monitor=%v",
+						pixels, edge, h, home, monitor)
+					continue
+				}
+				targets = append(targets, parkedVisibilityTarget{hwnd: h, spot: original})
+				debugf("edge pixel-overlap experiment: %d px %s hwnd=%x home=%v monitor=%v target=%v",
+					pixels, edge, h, home, monitor, winapi.WindowRect(h))
+			}
+		}
+	}
+	a.finishParkedVisibilityTest(targets, fmt.Sprintf("%d px overlap at %s edge", pixels, edge))
 }
 
 // moveParkedForVisibilityTest moves a source to the bottom edge of its home

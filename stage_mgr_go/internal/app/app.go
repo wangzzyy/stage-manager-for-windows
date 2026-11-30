@@ -1038,6 +1038,10 @@ func (a *App) shutdown() {
 		close(a.stopPoll)
 	}
 	a.syncWinTab()
+	if a.thumbnailTestTimer != nil {
+		a.thumbnailTestTimer.Stop()
+		a.thumbnailTestTimer = nil
+	}
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(600 * time.Millisecond)

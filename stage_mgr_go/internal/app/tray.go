@@ -38,6 +38,7 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: tr.Rescue, Click: func(*mygo.MenuItem, *mygo.Window) { a.rescueOffscreen() }},
 		{Label: "DWM thumbnail test: show parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailUpdates() }},
 		{Label: "DWM diagnostic: audit fully off-screen visibility state for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.auditFullyOffscreenVisibility() }},
+		{Label: "DWM diagnostic: compare fully off-screen positions on all four sides", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFullyOffscreenSides() }},
 		{Label: "DWM thumbnail test: redraw parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailRedraw() }},
 		{Label: "PrintWindow test: sample parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPrintWindow() }},
 
@@ -838,6 +839,91 @@ func (a *App) finishParkedVisibilityTest(targets []parkedVisibilityTarget, label
 		debugf("visibility parking experiment: %s finished; original parking spots restored", label)
 		a.refreshSoon()
 	})
+}
+
+// testFullyOffscreenSides compares DWM thumbnail behavior at four positions
+// that are wholly outside the virtual desktop. It never exposes even one pixel
+// of a source on a monitor and preserves size, z-order, activation and styles.
+func (a *App) testFullyOffscreenSides() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("off-screen side experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	type target struct {
+		hwnd winapi.HWND
+		original winapi.Point
+	}
+	var targets []target
+	seen := map[winapi.HWND]bool{}
+	for _, d := range a.displays {
+		if d.strip == nil { continue }
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) { continue }
+				seen[h] = true
+				targets = append(targets, target{hwnd:h})
+			}
+		}
+	}
+	if len(targets) == 0 {
+		debugf("off-screen side experiment: no parked card sources")
+		return
+	}
+	virtual := winapi.VirtualScreen()
+	const gap int32 = 160
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	sides := []string{"left", "right", "top", "bottom"}
+	moveSide := func(side string) {
+		for i := range targets {
+			item := &targets[i]
+			h := item.hwnd
+			if !winapi.IsWindow(h) { continue }
+			r := winapi.WindowRect(h)
+			x, y := r.Left, r.Top
+			switch side {
+			case "left":
+				x = virtual.Left - r.W() - gap
+			case "right":
+				x = virtual.Right + gap
+			case "top":
+				y = virtual.Top - r.H() - gap
+			case "bottom":
+				y = virtual.Bottom + gap
+			}
+			original, ok := a.park.MoveParkedForDiagnostic(h, x-r.Left, y-r.Top, flags)
+			if !ok {
+				debugf("off-screen side experiment: move FAILED side=%s hwnd=%x from=%v target=(%d,%d)", side, h, r, x, y)
+				continue
+			}
+			if item.original == (winapi.Point{}) { item.original = original }
+			now := winapi.WindowRect(h)
+			debugf("off-screen side experiment: side=%s hwnd=%x rect=%v on_monitor=%v visible=%v cloaked=%v",
+				side, h, now, winapi.OnAnyMonitor(now), winapi.IsWindowVisible(h), winapi.IsCloaked(h))
+		}
+		debugf("off-screen side experiment: all sources positioned fully beyond virtual desktop %s=%v for 5 seconds", side, virtual)
+	}
+	moveSide(sides[0])
+	var advance func(int)
+	advance = func(index int) {
+		a.thumbnailTestTimer = after(5*time.Second, func() {
+			if index >= len(sides)-1 {
+				for _, item := range targets {
+					if item.original == (winapi.Point{}) { continue }
+					if winapi.IsWindow(item.hwnd) && !a.park.RestoreParkedForDiagnostic(item.hwnd, item.original) {
+						debugf("off-screen side experiment: restore FAILED hwnd=%x original=%v", item.hwnd, item.original)
+					}
+				}
+				a.thumbnailTestTimer = nil
+				debugf("off-screen side experiment: completed left/right/top/bottom phases; original parking positions restored")
+				a.refreshSoon()
+				return
+			}
+			moveSide(sides[index+1])
+			advance(index+1)
+		})
+	}
+	advance(0)
 }
 
 // auditFullyOffscreenVisibility samples parked thumbnail sources without

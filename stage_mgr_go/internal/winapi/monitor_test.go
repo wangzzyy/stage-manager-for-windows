@@ -47,3 +47,56 @@ func TestFitInto(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskbarEdgeAndBounds(t *testing.T) {
+	monitor := Rect{Left: -1920, Top: 0, Right: 0, Bottom: 1080}
+	cases := []struct {
+		name string
+		raw  Rect
+		edge TaskbarEdge
+		want Rect
+	}{
+		{"bottom", Rect{-1920, 1020, 0, 1080}, TaskbarEdgeBottom, Rect{-1920, 1020, 0, 1080}},
+		{"top", Rect{-1920, 0, 0, 60}, TaskbarEdgeTop, Rect{-1920, 0, 0, 60}},
+		{"left", Rect{-1920, 0, -1860, 1080}, TaskbarEdgeLeft, Rect{-1920, 0, -1860, 1080}},
+		{"right", Rect{-60, 0, 0, 1080}, TaskbarEdgeRight, Rect{-60, 0, 0, 1080}},
+		{"hidden bottom", Rect{-1920, 1078, 0, 1120}, TaskbarEdgeBottom, Rect{-1920, 1038, 0, 1080}},
+		{"fully hidden bottom", Rect{-1920, 1080, 0, 1140}, TaskbarEdgeBottom, Rect{-1920, 1020, 0, 1080}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := taskbarEdgeForRect(c.raw, monitor); got != c.edge {
+				t.Fatalf("edge=%v, want %v", got, c.edge)
+			}
+			got, ok := taskbarOnEdge(monitor, c.raw, c.edge)
+			if !ok || got != c.want {
+				t.Fatalf("normalized bounds=%+v, ok=%v, want %+v", got, ok, c.want)
+			}
+		})
+	}
+}
+
+func TestTaskbarFromWorkArea(t *testing.T) {
+	monitor := Rect{Left: 100, Top: 50, Right: 2020, Bottom: 1130}
+	cases := []struct {
+		name string
+		work Rect
+		edge TaskbarEdge
+		want Rect
+	}{
+		{"bottom", Rect{100, 50, 2020, 1070}, TaskbarEdgeBottom, Rect{100, 1070, 2020, 1130}},
+		{"top", Rect{100, 110, 2020, 1130}, TaskbarEdgeTop, Rect{100, 50, 2020, 110}},
+		{"left", Rect{160, 50, 2020, 1130}, TaskbarEdgeLeft, Rect{100, 50, 160, 1130}},
+		{"right", Rect{100, 50, 1960, 1130}, TaskbarEdgeRight, Rect{1960, 50, 2020, 1130}},
+		{"appbar and taskbar", Rect{400, 50, 2020, 1070}, TaskbarEdgeBottom, Rect{100, 1070, 2020, 1130}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := Monitor{Monitor: monitor, Work: c.work}
+			got, edge, ok := taskbarFromWorkArea(m)
+			if !ok || edge != c.edge || got != c.want {
+				t.Fatalf("got %+v edge=%v ok=%v, want %+v edge=%v", got, edge, ok, c.want, c.edge)
+			}
+		})
+	}
+}

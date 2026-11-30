@@ -106,6 +106,179 @@ func MonitorFromWindow(w HWND) HMONITOR {
 	return HMONITOR(h)
 }
 
+// TaskbarEdge is the edge of a monitor occupied by its taskbar.
+type TaskbarEdge uint8
+
+const (
+	TaskbarEdgeUnknown TaskbarEdge = iota
+	TaskbarEdgeTop
+	TaskbarEdgeBottom
+	TaskbarEdgeLeft
+	TaskbarEdgeRight
+)
+
+// taskbarEdgeForRect recognizes a taskbar rectangle attached to one of the
+// monitor's edges. The rectangle may extend beyond the monitor when Windows
+// temporarily slides an auto-hidden taskbar out of view.
+func taskbarEdgeForRect(r, m Rect) TaskbarEdge {
+	if r.Empty() {
+		return TaskbarEdgeUnknown
+	}
+	limit := int32(2)
+	if r.Top <= m.Top+limit && r.Bottom >= m.Top-limit && r.H() <= m.H()/3 {
+		return TaskbarEdgeTop
+	}
+	if r.Bottom >= m.Bottom-limit && r.Top <= m.Bottom+limit && r.H() <= m.H()/3 {
+		return TaskbarEdgeBottom
+	}
+	if r.Left <= m.Left+limit && r.Right >= m.Left-limit && r.W() <= m.W()/3 {
+		return TaskbarEdgeLeft
+	}
+	if r.Right >= m.Right-limit && r.Left <= m.Right+limit && r.W() <= m.W()/3 {
+		return TaskbarEdgeRight
+	}
+	return TaskbarEdgeUnknown
+}
+
+// taskbarThickness returns the thickness perpendicular to the taskbar edge.
+func taskbarThickness(r Rect, edge TaskbarEdge) int32 {
+	switch edge {
+	case TaskbarEdgeTop, TaskbarEdgeBottom:
+		return r.H()
+	case TaskbarEdgeLeft, TaskbarEdgeRight:
+		return r.W()
+	default:
+		return 0
+	}
+}
+
+// taskbarOnEdge normalizes a taskbar's measured rectangle to the monitor's
+// edge. This also handles the taskbar's off-screen position while auto-hidden.
+func taskbarOnEdge(m Rect, r Rect, edge TaskbarEdge) (Rect, bool) {
+	thickness := taskbarThickness(r, edge)
+	if thickness <= 0 {
+		return Rect{}, false
+	}
+	switch edge {
+	case TaskbarEdgeTop:
+		thickness = min(thickness, m.H())
+		return Rect{m.Left, m.Top, m.Right, m.Top + thickness}, true
+	case TaskbarEdgeBottom:
+		thickness = min(thickness, m.H())
+		return Rect{m.Left, m.Bottom - thickness, m.Right, m.Bottom}, true
+	case TaskbarEdgeLeft:
+		thickness = min(thickness, m.W())
+		return Rect{m.Left, m.Top, m.Left + thickness, m.Bottom}, true
+	case TaskbarEdgeRight:
+		thickness = min(thickness, m.W())
+		return Rect{m.Right - thickness, m.Top, m.Right, m.Bottom}, true
+	default:
+		return Rect{}, false
+	}
+}
+
+// taskbarFromWorkArea infers the taskbar's edge and size from the monitor's
+// reserved work area when its taskbar window cannot be measured.
+func taskbarFromWorkArea(m Monitor) (Rect, TaskbarEdge, bool) {
+	mon, work := m.Monitor, m.Work
+	margins := []struct {
+		edge TaskbarEdge
+		px   int32
+	}{
+		{TaskbarEdgeTop, max(0, work.Top-mon.Top)},
+		{TaskbarEdgeBottom, max(0, mon.Bottom-work.Bottom)},
+		{TaskbarEdgeLeft, max(0, work.Left-mon.Left)},
+		{TaskbarEdgeRight, max(0, mon.Right-work.Right)},
+	}
+	best := struct {
+		edge TaskbarEdge
+		px   int32
+	}{TaskbarEdgeUnknown, 0}
+	for _, margin := range margins {
+		// Taskbar bands are narrow relative to their monitor edge. Ignore
+		// wider reserved areas, which are commonly application appbars.
+		limit := mon.H() / 8
+		if margin.edge == TaskbarEdgeLeft || margin.edge == TaskbarEdgeRight {
+			limit = mon.W() / 8
+		}
+		if margin.px > 0 && margin.px <= limit && margin.px > best.px {
+			best = margin
+		}
+	}
+	if best.px <= 0 {
+		return Rect{}, TaskbarEdgeUnknown, false
+	}
+	var r Rect
+	switch best.edge {
+	case TaskbarEdgeTop:
+		r = Rect{mon.Left, mon.Top, mon.Right, mon.Top + best.px}
+	case TaskbarEdgeBottom:
+		r = Rect{mon.Left, mon.Bottom - best.px, mon.Right, mon.Bottom}
+	case TaskbarEdgeLeft:
+		r = Rect{mon.Left, mon.Top, mon.Left + best.px, mon.Bottom}
+	case TaskbarEdgeRight:
+		r = Rect{mon.Right - best.px, mon.Top, mon.Right, mon.Bottom}
+	}
+	return r, best.edge, true
+}
+
+// TaskbarBounds returns the taskbar rectangle on monitor m, in physical
+// screen pixels, and its attached edge. It checks the primary and secondary
+// shell taskbar windows, ABM_GETTASKBARPOS for the primary taskbar (which
+// reports its normal bounds while auto-hidden), then the monitor work area.
+func TaskbarBounds(m Monitor) (Rect, TaskbarEdge, bool) {
+	var raw Rect
+	var found bool
+	var best int64
+	EnumWindows(func(h HWND) bool {
+		if !IsTaskbar(h) {
+			return true
+		}
+		r := WindowRect(h)
+		sameMonitor := MonitorFromWindow(h) == m.Handle
+		w := int64(min(r.Right, m.Monitor.Right) - max(r.Left, m.Monitor.Left))
+		ht := int64(min(r.Bottom, m.Monitor.Bottom) - max(r.Top, m.Monitor.Top))
+		area := w * ht
+		if area <= 0 && !sameMonitor {
+			return true
+		}
+		if taskbarEdgeForRect(r, m.Monitor) == TaskbarEdgeUnknown {
+			return true
+		}
+		if sameMonitor {
+			area += int64(m.Monitor.W()) * int64(m.Monitor.H())
+		}
+		if !found || area > best {
+			raw, best, found = r, area, true
+		}
+		return true
+	})
+	if found {
+		if edge := taskbarEdgeForRect(raw, m.Monitor); edge != TaskbarEdgeUnknown {
+			if bounds, ok := taskbarOnEdge(m.Monitor, raw, edge); ok && taskbarThickness(raw, edge) >= 4 {
+				return bounds, edge, true
+			}
+		}
+	}
+	if m.Primary {
+		if raw, ok := TaskbarPosition(); ok {
+			if edge := taskbarEdgeForRect(raw, m.Monitor); edge != TaskbarEdgeUnknown {
+				if bounds, ok := taskbarOnEdge(m.Monitor, raw, edge); ok {
+					return bounds, edge, true
+				}
+			}
+		}
+	}
+	// The primary display always has a taskbar; on secondary displays the
+	// work-area delta may instead be a Stage Manager or another appbar.
+	if m.Primary {
+		if bounds, edge, ok := taskbarFromWorkArea(m); ok {
+			return bounds, edge, true
+		}
+	}
+	return Rect{}, TaskbarEdgeUnknown, false
+}
+
 // Cursor returns the pointer's position in physical screen pixels.
 func Cursor() Point {
 	var p Point

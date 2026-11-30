@@ -21,6 +21,16 @@ const (
 	hkeyLocalMachine = 0x80000002
 )
 
+const abmGetTaskbarPos = 0x00000005
+
+// TaskbarPosition returns the primary taskbar's normal rectangle, including
+// when auto-hide has moved its window partly off-screen.
+func TaskbarPosition() (Rect, bool) {
+	abd := appBarData{Size: uint32(unsafe.Sizeof(appBarData{}))}
+	r, _, _ := procSHAppBarMessage.Call(abmGetTaskbarPos, uintptr(unsafe.Pointer(&abd)))
+	return abd.Rc, r != 0 && !abd.Rc.Empty()
+}
+
 // WindowsBuild returns the build number of Windows: 22000 and up is
 // Windows 11. RtlGetVersion tells the truth whatever the manifest says.
 func WindowsBuild() uint32 { return windowsBuild() }

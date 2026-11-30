@@ -3,6 +3,7 @@
 package winapi
 
 import (
+	"hash/fnv"
 	"sync"
 	"syscall"
 	"time"
@@ -54,6 +55,7 @@ const (
 	dwmwaExtendedFrameBounds      = 9
 	dwmwaCloak                    = 13
 	dwmwaCloaked                  = 14
+	dwmwaFreezeRepresentation    = 15
 	dwmwaTransitionsForceDisabled = 3
 
 	SwpNoSize         = 0x0001
@@ -202,6 +204,18 @@ func SetDwmAttribute(h HWND, attr uint32, v int32) {
 	procDwmSetWindowAttribute.Call(uintptr(h), uintptr(attr), uintptr(unsafe.Pointer(&v)), 4)
 }
 
+// SetFreezeRepresentation freezes or resumes DWM's thumbnail representation
+// for a window. It returns the HRESULT so diagnostic callers can log failures.
+func SetFreezeRepresentation(h HWND, freeze bool) int32 {
+	var value int32
+	if freeze {
+		value = 1
+	}
+	hr, _, _ := procDwmSetWindowAttribute.Call(uintptr(h), dwmwaFreezeRepresentation,
+		uintptr(unsafe.Pointer(&value)), 4)
+	return int32(hr)
+}
+
 // DwmFlush waits for the next composition pass.
 func DwmFlush() { procDwmFlush.Call() }
 
@@ -281,6 +295,69 @@ func SetWindowPos(h, insertAfter HWND, x, y, w, ht int32, flags uint32) bool {
 func ShowNoActivate(h HWND) { procShowWindowAsync.Call(uintptr(h), swShowNoActivate) }
 func Hide(h HWND)           { procShowWindow.Call(uintptr(h), swHide) }
 func Minimize(h HWND)       { procShowWindowAsync.Call(uintptr(h), swMinimize) }
+
+// PrintWindowHash asks the window to render its full contents into a top-down
+// 32-bit DIB and returns a hash of the pixels. It is intended for diagnostics:
+// PrintWindow is synchronous and may wait on the target application's thread.
+func PrintWindowHash(h HWND) (uint64, bool) {
+	r := WindowRect(h)
+	w, ht := int(r.W()), int(r.H())
+	if w <= 0 || ht <= 0 || w > 8192 || ht > 8192 {
+		return 0, false
+	}
+	pixels := uint64(w) * uint64(ht)
+	if pixels > 64*1024*1024 {
+		return 0, false
+	}
+
+	type bitmapInfoHeader struct {
+		Size          uint32
+		Width         int32
+		Height        int32
+		Planes        uint16
+		BitCount      uint16
+		Compression   uint32
+		SizeImage     uint32
+		XPelsPerMeter int32
+		YPelsPerMeter int32
+		ClrUsed       uint32
+		ClrImportant  uint32
+	}
+	type bitmapInfo struct {
+		Header bitmapInfoHeader
+		Colors [1]uint32
+	}
+	info := bitmapInfo{Header: bitmapInfoHeader{
+		Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: int32(w), Height: -int32(ht),
+		Planes: 1, BitCount: 32, Compression: 0, SizeImage: uint32(pixels * 4),
+	}}
+	const dibRGBColors = 0
+	const pwRenderFullContent = 0x2
+	dc, _, _ := procCreateCompatibleDC.Call(0)
+	if dc == 0 {
+		return 0, false
+	}
+	defer procDeleteDC.Call(dc)
+	var bits unsafe.Pointer
+	bitmap, _, _ := procCreateDIBSection.Call(dc, uintptr(unsafe.Pointer(&info)), dibRGBColors,
+		uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bitmap == 0 || bits == nil {
+		return 0, false
+	}
+	defer procDeleteObject.Call(bitmap)
+	old, _, _ := procSelectObject.Call(dc, bitmap)
+	if old == 0 {
+		return 0, false
+	}
+	defer procSelectObject.Call(dc, old)
+	if !boolCall(procPrintWindow, uintptr(h), dc, pwRenderFullContent) {
+		return 0, false
+	}
+	data := unsafe.Slice((*byte)(bits), int(pixels*4))
+	hash := fnv.New64a()
+	_, _ = hash.Write(data)
+	return hash.Sum64(), true
+}
 
 // Redraw asks a window to repaint everything, frame and children included,
 // without erasing what it shows first.
@@ -457,8 +534,14 @@ var procSetLayeredWindowAttributes = user32.NewProc("SetLayeredWindowAttributes"
 // draws as it was and lets WS_EX_TRANSPARENT pass clicks through it.
 func SetLayered(h HWND) {
 	SetExStyleBits(h, WsExLayered, 0)
+	SetLayeredAlpha(h, 255)
+}
+
+// SetLayeredAlpha sets the whole layered window's opacity without changing
+// the alpha of the pixels it draws.
+func SetLayeredAlpha(h HWND, alpha uint8) {
 	const lwaAlpha = 0x2
-	procSetLayeredWindowAttributes.Call(uintptr(h), 0, 255, lwaAlpha)
+	procSetLayeredWindowAttributes.Call(uintptr(h), 0, uintptr(alpha), lwaAlpha)
 }
 
 // SetExStyleBits adds and removes extended styles without touching the frame.

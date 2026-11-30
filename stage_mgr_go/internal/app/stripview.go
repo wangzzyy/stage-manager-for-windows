@@ -51,6 +51,8 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// Keep live DWM thumbnails off both cards through merge release and reflow.
+	dwmSuppressedUntil time.Time
 }
 
 type follow int8
@@ -242,6 +244,10 @@ func (s *strip) view(c *ui.Context) {
 				hits = append(hits, b)
 			}
 		}
+		// A merged source card is no longer in d.sets, but its live DWM
+		// images remain on the host for a short, animated shrink into target.
+		s.drawMergeThumbnailAnimation(c)
+		s.keepCardThumbnails(d.sets)
 		if a.ready && !d.inOverview && a.settings.ShowOverviewButton {
 			footer = s.footer(c, w, h)
 		} else {
@@ -619,7 +625,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if live {
 		tilt = hoverTilt
 	}
-	tilt = el.AnimateTo("tilt", tilt, ui.Smooth)
+	tiltAnimation := ui.Smooth
+	tiltAnimation.Spring.Duration = time.Duration(float64(tiltAnimation.Spring.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
+	tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
 	lift := float32(1)
 	switch {
 	case held && !st.moved && !g.staged:
@@ -822,6 +830,37 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
+	// Let live DWM frames fade in gradually as the card reaches its flat
+	// resting pose. When it tilts away again, fade them out faster so the
+	// static, perspective-transformed stills take over before the two views
+	// become visibly misaligned.
+	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
+	thumbFadeDuration := 600 * time.Millisecond
+	if thumbTarget == 0 {
+		thumbFadeDuration = 180 * time.Millisecond
+	}
+	// Keep thumbnail fades on the same speed multiplier as the card's tilt
+	// spring, so changing TiltSpeed scales both motions together.
+	thumbFadeDuration = time.Duration(float64(thumbFadeDuration) /
+		max(a.settings.TiltSpeed, settings.MinTiltSpeed))
+	thumbBlend := el.AnimateTo("thumbBlend", thumbTarget,
+		ui.Animation{Duration: thumbFadeDuration})
+	thumbOpacity := op * shown * fade * thumbBlend
+	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
+	if !dwmSuppressed {
+		st.dwmSuppressedUntil = time.Time{}
+	}
+	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
+	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
+	idleCard := !st.dragging && a.cardDrag == nil
+	thumbsVisible := false
+	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
+		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 {
+		thumbsVisible = s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
+			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)
+	} else {
+		s.hideCardThumbnails(g.key)
+	}
 	el.Children(func() {
 		// The windows fade as one picture: an element's opacity is that of
 		// each shape it draws, so the stacked windows of a ghost would show
@@ -837,7 +876,15 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			windows.Children(func() {
 				s.previousMark(c, g, stack)
 				for i := len(stack) - 1; i >= 0; i-- {
-					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == g.windows[i].HWND
+					h := g.windows[i].HWND
+					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == h
+					// With Tilt=0, the DWM host is below this HWND. Skip only
+					// successfully registered stills, leaving the card UI above.
+					if thumbsVisible && s.a.settings.Tilt == 0 {
+						if th := s.line.cards[g.key][h]; th != nil && th.visible {
+							continue
+						}
+					}
 					s.windowStill(c, g, i, stack[i], gray, preserveAspect)
 				}
 				// Put the close button on the window furthest toward the

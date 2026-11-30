@@ -178,6 +178,9 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 				for j, other := range d.sets {
 					if other.key == target && j < len(d.layout.cards) && draggedCardOverlaps(st, d.layout.cards[j]) {
 						drag.aim, drag.to, drag.target = aimMerge, nil, target
+						// Re-register the held card's DWM thumbnails so they
+						// stack above the receiving card while the mouse remains down.
+						d.strip.dropCardThumbnails(drag.key)
 						d.strip.win.Invalidate()
 						return
 					}
@@ -327,6 +330,34 @@ func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 	a.aimCard(s.d, g, st)
 }
 
+func (s *strip) suppressMergeCardThumbnails(source, target string) {
+	if s.d.cards == nil {
+		s.d.cards = make(map[string]*cardState)
+	}
+	until := time.Now().Add(mergeReflow + 250*time.Millisecond)
+	// The target's old live stack must disappear before the merged stack is
+	// rebuilt. At zero tilt, keep the source registrations alive: mergeSet
+	// takes them over for the animated shrink-out. Other modes retain the
+	// immediate-unregister behavior.
+	for _, key := range []string{source, target} {
+		if key == "" {
+			continue
+		}
+		st := s.d.cards[key]
+		if st == nil {
+			st = &cardState{}
+			s.d.cards[key] = st
+		}
+		st.dwmSuppressedUntil = until
+		if key == target || s.a.settings.Tilt != 0 {
+			s.dropCardThumbnails(key)
+		}
+	}
+	if targetSet := findSet(s.d.sets, target); targetSet == nil || targetSet.staged {
+		s.dropCardThumbnails(source)
+	}
+}
+
 // letGo sends card g of the strip, at box, where it was aimed at as it was
 // let go.
 func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
@@ -341,6 +372,8 @@ func (s *strip) letGo(g *set, st *cardState, box ui.Rect) {
 		}
 		switch c.aim {
 		case aimMerge:
+			// Unregister both live stacks synchronously on mouse release.
+			s.suppressMergeCardThumbnails(g.key, c.target)
 			a.requestMerge(d, g, c.target)
 			// The merge request owns the target now. Clear the global drag
 			// gate at release so every card can receive hover input again.
@@ -488,17 +521,32 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	if targetSet.staged {
 		// The ghost card is the live stage: bring the dragged apps onto
 		// it through the ordinary window handover, without changing focus.
+		d.strip.dropCardThumbnails(source.key)
 		next := append(d.model.Stage(), source.names()...)
 		a.switchStage(d, next, targetSet.front().HWND, false, false)
 		return
 	}
 	if !d.model.Merge(source.key, target) {
+		d.strip.dropCardThumbnails(source.key)
 		return
 	}
 	// The model has merged, but d.sets and d.layout still describe the
-	// previous frame. Capture those old rectangles before arrange rebuilds
-	// the card list; only uninvolved cards join this reflow.
-	a.startMergeReflow(d, source.key, target, time.Now())
+	// previous frame. Capture the source thumbnail pose before arrange
+	// removes its card; at zero tilt it will animate into the target.
+	mergeStarted := time.Now()
+	d.strip.beginMergeThumbnailAnimation(source, targetSet, mergeStarted)
+	a.startMergeReflow(d, source.key, target, mergeStarted)
+	// The queued merge may run after mouse release; extend the target's
+	// thumbnail blackout from the actual model commit through reflow.
+	if d.cards == nil {
+		d.cards = make(map[string]*cardState)
+	}
+	targetState := d.cards[target]
+	if targetState == nil {
+		targetState = &cardState{}
+		d.cards[target] = targetState
+	}
+	targetState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,
 	// keeping the current front-to-back order inside both cards.

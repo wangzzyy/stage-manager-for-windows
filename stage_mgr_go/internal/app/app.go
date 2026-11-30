@@ -164,8 +164,10 @@ type App struct {
 	// over from it.
 	queued map[*display]*switchRequest
 
-	refreshTimer *time.Timer
-	coverTimer   *time.Timer
+	refreshTimer          *time.Timer
+	coverTimer            *time.Timer
+	thumbnailTestTimer    *time.Timer
+	thumbnailFreezeTargets []winapi.HWND
 	fg           struct {
 		h     winapi.HWND
 		tries int
@@ -950,6 +952,17 @@ func (a *App) applySettings(s settings.Settings) {
 		a.ready = false
 		after(300*time.Millisecond, a.initStage)
 	}
+	if old.Tilt != s.Tilt {
+		// Re-register card thumbnails against the right HWND when switching
+		// between the normal strip surface and the below-UI DWM host.
+		for _, d := range a.displays {
+			if d.strip != nil {
+				for key := range d.strip.line.cards {
+					d.strip.dropCardThumbnails(key)
+				}
+			}
+		}
+	}
 	if old.Quality != s.Quality || old.LightFlights != s.LightFlights {
 		a.media.apply(s)
 	}
@@ -1026,6 +1039,19 @@ func (a *App) shutdown() {
 		close(a.stopPoll)
 	}
 	a.syncWinTab()
+	if a.thumbnailTestTimer != nil {
+		a.thumbnailTestTimer.Stop()
+		a.thumbnailTestTimer = nil
+	}
+	// Never leave other applications' DWM representations frozen if the
+	// user quits Stage Manager during the diagnostic's timed freeze.
+	for _, h := range a.thumbnailFreezeTargets {
+		if winapi.IsWindow(h) {
+			hr := winapi.SetFreezeRepresentation(h, false)
+			debugf("thumbnail freeze experiment: shutdown unfreeze hwnd=%x hr=0x%08x", h, uint32(hr))
+		}
+	}
+	a.thumbnailFreezeTargets = nil
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(600 * time.Millisecond)

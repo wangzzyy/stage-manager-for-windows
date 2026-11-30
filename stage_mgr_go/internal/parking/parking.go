@@ -429,6 +429,38 @@ func (s *Service) Lower() {
 	clear(s.lifted)
 }
 
+
+// MoveParkedForDiagnostic shifts a parked window by a small offset using
+// caller-selected SetWindowPos flags. It updates the in-memory parking spot
+// so CollectEscaped does not mistake the temporary diagnostic move for escape.
+// The caller must restore the returned original spot with RestoreParkedForDiagnostic.
+func (s *Service) MoveParkedForDiagnostic(h winapi.HWND, dx, dy int32, flags uint32) (winapi.Point, bool) {
+	p, ok := s.parked[h]
+	if !ok || !winapi.IsWindow(h) {
+		return winapi.Point{}, false
+	}
+	original := p.Spot
+	next := winapi.Point{X: original.X + dx, Y: original.Y + dy}
+	if !winapi.SetWindowPos(h, 0, next.X, next.Y, 0, 0, flags) {
+		return winapi.Point{}, false
+	}
+	p.Spot, p.At = next, time.Now()
+	s.parked[h] = p
+	return original, true
+}
+
+// RestoreParkedForDiagnostic returns a window moved by MoveParkedForDiagnostic
+// to its original parking spot, using the normal parking flags.
+func (s *Service) RestoreParkedForDiagnostic(h winapi.HWND, original winapi.Point) bool {
+	p, ok := s.parked[h]
+	if !ok || !winapi.IsWindow(h) || !move(h, original) {
+		return false
+	}
+	p.Spot, p.At = original, time.Now()
+	s.parked[h] = p
+	return true
+}
+
 // RestoreAll brings every parked window home. It is safe while quitting.
 func (s *Service) RestoreAll() {
 	for h, p := range s.parked {
@@ -455,7 +487,10 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			changed = true
 			continue
 		}
-		if time.Since(p.At) < settle {
+		// Lift deliberately puts a parked window back on the desktop for a
+		// short-lived preview (taskbar peek or the DWM thumbnail experiment).
+		// Do not mistake that temporary position for an app escaping parking.
+		if s.lifted[h] || time.Since(p.At) < settle {
 			continue
 		}
 		r := winapi.WindowRect(h)

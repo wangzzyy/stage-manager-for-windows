@@ -190,9 +190,13 @@ func (a *App) testParkedPrintWindow() {
 					round, t.h, t.title, hash, changed, elapsed, winapi.WindowRect(t.h))
 				previous[t.h], havePrevious[t.h] = hash, true
 			}
+			if !time.Now().Before(deadline) {
+				return
+			}
 			select {
 			case <-ticker.C:
-			default:
+			case <-time.After(time.Until(deadline)):
+				return
 			}
 		}
 	}()

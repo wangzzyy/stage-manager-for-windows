@@ -46,6 +46,7 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "Parking test: synchronous move with redraw suppressed for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedMoveFlags(true) }},
 		{Label: "Parking test: lift parked windows onto desktop for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedOnDesktop() }},
 		{Label: "Parking test: move parked windows to 50% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibility() }},
+		{Label: "Parking test: move parked windows to 1% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(1) }},
 		{Label: "Parking test: hide then show parked windows off-screen", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisibility() }},
 		{Label: "DWM thumbnail test: freeze representations for 2 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFreezeThumbnailRepresentations() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
@@ -455,9 +456,20 @@ func (a *App) testParkedOnDesktop() {
 // This distinguishes "any on-monitor overlap" from requiring a mostly visible
 // or fully on-desktop window for DWM to keep composing the source.
 func (a *App) testParkedPartialVisibility() {
+	a.testParkedPartialVisibilityPercent(50)
+}
+
+// testParkedPartialVisibilityPercent places the requested fraction of each
+// parked source window inside the bottom edge of its home monitor. It preserves
+// parking records, activation and z-order, then restores the original spots.
+func (a *App) testParkedPartialVisibilityPercent(percent int32) {
 	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
 		debugf("partial-visibility parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
 			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	if percent < 1 || percent > 99 {
+		debugf("partial-visibility parking experiment: invalid visible percentage %d", percent)
 		return
 	}
 	type target struct {
@@ -482,7 +494,7 @@ func (a *App) testParkedPartialVisibility() {
 					continue
 				}
 				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home))
-				visibleHeight := home.H() / 2
+				visibleHeight := (home.H()*percent + 99) / 100
 				if visibleHeight < 1 {
 					visibleHeight = 1
 				}
@@ -491,34 +503,34 @@ func (a *App) testParkedPartialVisibility() {
 				original, moved := a.park.MoveParkedForDiagnostic(h,
 					home.Left-current.Left, targetY-current.Top, flags)
 				if !moved {
-					debugf("partial-visibility parking experiment: hwnd=%x move FAILED home=%v monitor=%v",
-						h, home, monitor.Monitor)
+					debugf("partial-visibility parking experiment: %d%% hwnd=%x move FAILED home=%v monitor=%v",
+						percent, h, home, monitor.Monitor)
 					continue
 				}
 				targets = append(targets, target{hwnd: h, spot: original})
-				debugf("partial-visibility parking experiment: hwnd=%x home=%v monitor=%v target=%v visible-overlap≈50%%",
-					h, home, monitor.Monitor, winapi.WindowRect(h))
+				debugf("partial-visibility parking experiment: %d%% hwnd=%x home=%v monitor=%v target=%v",
+					percent, h, home, monitor.Monitor, winapi.WindowRect(h))
 			}
 		}
 	}
 	if len(targets) == 0 {
-		debugf("partial-visibility parking experiment: no parked card thumbnail sources moved")
+		debugf("partial-visibility parking experiment: %d%%; no parked card thumbnail sources moved", percent)
 		return
 	}
-	debugf("partial-visibility parking experiment: moved %d sources to 50%% monitor overlap without activation/z-order changes for 5 seconds",
-		len(targets))
+	debugf("partial-visibility parking experiment: moved %d sources to %d%% monitor overlap without activation/z-order changes for 5 seconds",
+		len(targets), percent)
 	a.thumbnailTestTimer = after(5*time.Second, func() {
 		for _, item := range targets {
 			if !a.park.RestoreParkedForDiagnostic(item.hwnd, item.spot) {
-				debugf("partial-visibility parking experiment: restore FAILED hwnd=%x original=%v",
-					item.hwnd, item.spot)
+				debugf("partial-visibility parking experiment: %d%% restore FAILED hwnd=%x original=%v",
+					percent, item.hwnd, item.spot)
 				continue
 			}
-			debugf("partial-visibility parking experiment: restored hwnd=%x rect=%v",
-				item.hwnd, winapi.WindowRect(item.hwnd))
+			debugf("partial-visibility parking experiment: %d%% restored hwnd=%x rect=%v",
+				percent, item.hwnd, winapi.WindowRect(item.hwnd))
 		}
 		a.thumbnailTestTimer = nil
-		debugf("partial-visibility parking experiment: finished; original parking spots restored")
+		debugf("partial-visibility parking experiment: %d%% finished; original parking spots restored", percent)
 		a.refreshSoon()
 	})
 }

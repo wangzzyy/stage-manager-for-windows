@@ -34,6 +34,7 @@ func (a *App) trayMenu() *mygo.Menu {
 	}
 	return mygo.NewMenu(append(items, []*mygo.MenuItem{
 		{Label: tr.Rescue, Click: func(*mygo.MenuItem, *mygo.Window) { a.rescueOffscreen() }},
+		{Label: "DWM thumbnail test: show parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailUpdates() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
 		// Relaunch quits as Quit does, putting every parked window back,
@@ -45,3 +46,42 @@ func (a *App) trayMenu() *mygo.Menu {
 
 // OpenSettings shows the settings window, as a second launch does.
 func (a *App) OpenSettings() { a.openSettings() }
+
+// testParkedThumbnailUpdates temporarily puts parked windows back at their
+// desktop positions without removing their parking records. This isolates
+// whether off-screen parking is what stops DWM thumbnail sources updating.
+// The windows return to their parked positions automatically after five seconds.
+func (a *App) testParkedThumbnailUpdates() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("thumbnail experiment skipped: quitting=%v busy=%v peek=%x active=%v", a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	var lifted []winapi.HWND
+	for _, w := range a.cat.Windows() {
+		if !a.park.IsParked(w.HWND) {
+			continue
+		}
+		a.park.Lift(w.HWND)
+		lifted = append(lifted, w.HWND)
+		debugf("thumbnail experiment: lift hwnd=%x title=%q rect=%v visible=%v iconic=%v cloaked=%v",
+			w.HWND, w.Title, winapi.WindowRect(w.HWND), winapi.IsWindowVisible(w.HWND),
+			winapi.IsIconic(w.HWND), winapi.IsCloaked(w.HWND))
+	}
+	if len(lifted) == 0 {
+		debugf("thumbnail experiment: no parked windows")
+		return
+	}
+	debugf("thumbnail experiment: lifted %d parked windows for 5 seconds; watch whether card and Win+Tab previews resume updating", len(lifted))
+	a.thumbnailTestTimer = after(5*time.Second, func() {
+		for _, h := range lifted {
+			if winapi.IsWindow(h) {
+				debugf("thumbnail experiment: before lower hwnd=%x rect=%v visible=%v iconic=%v cloaked=%v",
+					h, winapi.WindowRect(h), winapi.IsWindowVisible(h), winapi.IsIconic(h), winapi.IsCloaked(h))
+			}
+		}
+		a.park.Lower()
+		a.thumbnailTestTimer = nil
+		debugf("thumbnail experiment: lowered %d windows back to their off-screen parking positions", len(lifted))
+		a.refreshSoon()
+	})
+}

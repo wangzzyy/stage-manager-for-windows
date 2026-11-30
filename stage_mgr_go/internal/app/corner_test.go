@@ -15,7 +15,7 @@ func TestHotCorner(t *testing.T) {
 	if r := cornerRect(second, 1.5, 96); r != (winapi.Rect{Left: 1920, Top: 1440 - 72, Right: 1920 + 144, Bottom: 1440}) {
 		t.Fatalf("the corner at 150%% is %+v", r)
 	}
-	if r := cornerRect(second, 1, hotCorner); r.W() != hotCorner || r.H() != hotCorner {
+	if r := cornerRect(second, 1, fallbackCornerHeight); r.W() != fallbackCornerHeight || r.H() != fallbackCornerHeight {
 		t.Fatalf("the corner at 100%% is %+v", r)
 	}
 }
@@ -38,7 +38,7 @@ func TestCornerWidth(t *testing.T) {
 // beside it.
 func TestCornerComesInAsPointerNears(t *testing.T) {
 	second := winapi.Rect{Left: 1920, Top: 0, Right: 1920 + 2560, Bottom: 1440}
-	near := func(x, y int32) float32 { return cornerNearness(second, 1.5, hotCorner, winapi.Point{X: x, Y: y}) }
+	near := func(x, y int32) float32 { return cornerNearness(second, 1.5, fallbackCornerHeight, winapi.Point{X: x, Y: y}) }
 	if k := near(1920, 1439); k != 1 {
 		t.Fatalf("in the corner the mark shows %v", k)
 	}
@@ -94,7 +94,7 @@ func TestCornerClickOpensOverview(t *testing.T) {
 		got = append(got, act)
 	}
 	h := &cornerHint{a: a, d: d, visible: true, near: 1}
-	tt := ui.NewTester(h.view, hotCorner, hotCorner)
+	tt := ui.NewTester(h.view, fallbackCornerHeight, fallbackCornerHeight)
 	tt.Frame()
 	tt.Move(24, 24)
 	tt.Frame()
@@ -136,35 +136,53 @@ func TestOverviewWindows(t *testing.T) {
 	}
 }
 
-// Joined, the strip's panel comes down to the taskbar and in to the
-// display's left edge, as wide as on its own from there, and the corner
-// button under it is as wide, from the taskbar's top to the bottom.
-func TestJointButton(t *testing.T) {
-	p := panel{share: 1, h: 38}
-	alone := footerButton(220, 1000, p, false)
-	r := jointButton(220, 1000, p)
-	if r.X != 0 || r.Y+r.H != 1000 || r.H != p.h || r.W != alone.X+alone.W {
-		t.Fatalf("the joined panel is %v, on its own %v", r, alone)
+// The button uses the measured taskbar thickness and stays outside the
+// taskbar and sidebar hit areas.
+func TestTaskbarAwareCornerBounds(t *testing.T) {
+	monitor := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	cases := []struct {
+		name string
+		taskbar winapi.Rect
+		edge winapi.TaskbarEdge
+		want winapi.Rect
+	}{
+		{"bottom", winapi.Rect{0, 1020, 1920, 1080}, winapi.TaskbarEdgeBottom, winapi.Rect{0, 960, 48, 1020}},
+		{"top", winapi.Rect{0, 0, 1920, 60}, winapi.TaskbarEdgeTop, winapi.Rect{0, 60, 48, 120}},
+		{"left", winapi.Rect{0, 0, 60, 1080}, winapi.TaskbarEdgeLeft, winapi.Rect{60, 1020, 108, 1080}},
+		{"right", winapi.Rect{1860, 0, 1920, 1080}, winapi.TaskbarEdgeRight, winapi.Rect{1812, 1020, 1860, 1080}},
 	}
-	if b := jointBand(220, 1000, p); b.X != 0 || b.Y+b.H != 1000 || b.Y != r.Y-footerInset || b.W > 220 {
-		t.Fatalf("the joined panel takes the pointer in %v", b)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := taskbarCornerRect(monitor, c.taskbar, c.edge, true, 1, 48)
+			if r != c.want {
+				t.Fatalf("corner=%+v, want %+v", r, c.want)
+			}
+			if r.Intersects(c.taskbar) {
+				t.Fatalf("corner %+v overlaps taskbar %+v", r, c.taskbar)
+			}
+		})
 	}
+
 	a := &App{settings: settings.Default()}
-	m := winapi.Rect{Left: 1920, Right: 1920 + 2560, Bottom: 1440}
-	d := &display{}
-	d.mon.Monitor = m
-	s := &strip{a: a, d: d, joined: true, scale: 1.5, rect: winapi.Rect{Left: 1920, Right: 1920 + 330, Bottom: 1440 - 72}}
+	d := &display{mon: winapi.Monitor{Monitor: monitor, DPI: 96}, taskbar: cases[0].taskbar, taskbarEdge: cases[0].edge, taskbarFound: true}
+	s := &strip{a: a, d: d, visible: true, rect: winapi.Rect{Left: 0, Top: 0, Right: 300, Bottom: 1020}}
 	d.strip = s
-	c := a.cornerBounds(d)
-	if c.Left != m.Left || c.Top != s.rect.Bottom || c.Bottom != m.Bottom || float64(c.W()) < float64(s.jointWidth())*1.5 {
-		t.Fatalf("the joined corner is %+v under %+v, %v DIPs wide", c, s.rect, s.jointWidth())
+	r := a.cornerBounds(d)
+	if r.Left != 300 || r.Intersects(s.rect) || r.Intersects(d.taskbar) {
+		t.Fatalf("corner hit area %+v overlaps strip or taskbar", r)
 	}
-	if h := s.cornerHeight(); h != 48 {
-		t.Fatalf("the joined corner is %v DIPs tall", h)
+}
+
+func TestTaskbarAwareCornerHitArea(t *testing.T) {
+	monitor := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	taskbar := winapi.Rect{Left: 0, Top: 1020, Right: 1920, Bottom: 1080}
+	r := taskbarCornerRect(monitor, taskbar, winapi.TaskbarEdgeBottom, true, 1, 48)
+	near := func(x, y int32) float32 { return boundsNearness(monitor, r, 1, winapi.Point{X: x, Y: y}) }
+	if near(1, 1019) != 1 {
+		t.Fatalf("pointer on the outside taskbar-adjacent button should hit: %+v", r)
 	}
-	s.joined = false
-	if c := a.cornerBounds(d); c != cornerRect(m, d.mon.Scale(), a.cornerWidth()) {
-		t.Fatalf("parted, the corner is %+v", c)
+	if near(1, 1020) != 0 {
+		t.Fatalf("pointer inside taskbar should not hit the button: %+v", r)
 	}
 }
 
@@ -183,31 +201,6 @@ func TestJointGlyph(t *testing.T) {
 		if mid := (c.top + c.below) / 2; y+gh/2 < mid-gh || y+gh/2 > mid+gh {
 			t.Fatalf("%v over %v: the mark at %v is far from the middle %v", c.top, c.below, y, mid)
 		}
-	}
-}
-
-// A joined panel takes the pointer down to the strip's bottom, and lights
-// up with the corner button under it.
-func TestJoinedFooter(t *testing.T) {
-	s, _, tt := testStrip(t)
-	s.d.mon.Monitor = winapi.Rect{Right: 2000, Bottom: 948}
-	s.joined = true
-	tt.Frame()
-	if b := jointBand(200, 900, s.a.panel()); s.footerHit != b {
-		t.Fatalf("the joined panel takes the pointer in %v, not %v", s.footerHit, b)
-	}
-	if !s.over(winapi.Point{X: 1, Y: 899}) {
-		t.Fatal("the strip lets the pointer through in its bottom-left corner")
-	}
-	tt.Move(4, 896)
-	tt.Frame()
-	if !s.footHover {
-		t.Fatal("the corner button does not hear of the pointer over the panel")
-	}
-	s.d.inOverview = true
-	tt.Frame()
-	if s.footHover || s.footerHit.W != 0 {
-		t.Fatalf("the panel is still lit %v, in %v, while the overview shows", s.footHover, s.footerHit)
 	}
 }
 

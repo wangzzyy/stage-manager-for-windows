@@ -524,6 +524,13 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	case winapi.EventSystemMoveSizeEnd:
 		a.windowMoved(h)
 	case winapi.EventObjectLocationChange:
+		// Explorer reports taskbar size/position changes as location
+		// events. Re-measure immediately; the periodic check is only a
+		// fallback for changes that do not produce a WinEvent.
+		if winapi.IsTaskbar(h) || winapi.IsTaskbar(winapi.Root(h)) {
+			a.refreshTaskbarGeometry(time.Now())
+			return
+		}
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
 		}
@@ -754,14 +761,14 @@ func (a *App) poll() {
 	}
 	cur := winapi.Cursor()
 	now := time.Now()
+	a.refreshTaskbarGeometryIfDue(now)
 	a.watchTaskbar(cur)
 	for _, d := range a.displays {
 		if d.strip != nil {
 			d.strip.poll(cur, now)
 		}
 	}
-	// After the strips: a corner button joined to a strip's panel comes in
-	// as the panel does.
+	// The taskbar-adjacent button follows the same pointer poll as the strips.
 	a.watchCorner(cur, now)
 }
 

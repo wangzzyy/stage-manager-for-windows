@@ -47,6 +47,8 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "Parking test: lift parked windows onto desktop for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedOnDesktop() }},
 		{Label: "Parking test: move parked windows to 50% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibility() }},
 		{Label: "Parking test: move parked windows to 1% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(1) }},
+		{Label: "Parking test: move parked windows to 1 pixel visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixels(1) }},
+		{Label: "Parking test: park windows exactly outside monitor edge (0 pixel overlap) for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixels(0) }},
 		{Label: "Parking test: hide then show parked windows off-screen", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisibility() }},
 		{Label: "DWM thumbnail test: freeze representations for 2 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFreezeThumbnailRepresentations() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
@@ -463,11 +465,6 @@ func (a *App) testParkedPartialVisibility() {
 // parked source window inside the bottom edge of its home monitor. It preserves
 // parking records, activation and z-order, then restores the original spots.
 func (a *App) testParkedPartialVisibilityPercent(percent int32) {
-	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
-		debugf("partial-visibility parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
-			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
-		return
-	}
 	if percent < 1 || percent > 99 {
 		debugf("partial-visibility parking experiment: invalid visible percentage %d", percent)
 		return
@@ -498,39 +495,111 @@ func (a *App) testParkedPartialVisibilityPercent(percent int32) {
 				if visibleHeight < 1 {
 					visibleHeight = 1
 				}
-				targetY := monitor.Monitor.Bottom - visibleHeight
-				current := winapi.WindowRect(h)
-				original, moved := a.park.MoveParkedForDiagnostic(h,
-					home.Left-current.Left, targetY-current.Top, flags)
-				if !moved {
-					debugf("partial-visibility parking experiment: %d%% hwnd=%x move FAILED home=%v monitor=%v",
-						percent, h, home, monitor.Monitor)
-					continue
-				}
-				targets = append(targets, target{hwnd: h, spot: original})
-				debugf("partial-visibility parking experiment: %d%% hwnd=%x home=%v monitor=%v target=%v",
-					percent, h, home, monitor.Monitor, winapi.WindowRect(h))
+				a.moveParkedForVisibilityTest(h, home, monitor.Monitor, visibleHeight, percentLabel(percent), flags, &targets)
 			}
 		}
 	}
-	if len(targets) == 0 {
-		debugf("partial-visibility parking experiment: %d%%; no parked card thumbnail sources moved", percent)
+	a.finishParkedVisibilityTest(targets, percentLabel(percent))
+}
+
+func percentLabel(percent int32) string {
+	return fmt.Sprintf("%d%%", percent)
+}
+
+// testParkedVisiblePixels tests exact pixel overlap (including zero, where
+// the source window touches but does not cross the monitor boundary).
+func (a *App) testParkedVisiblePixels(pixels int32) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("pixel-overlap parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
 		return
 	}
-	debugf("partial-visibility parking experiment: moved %d sources to %d%% monitor overlap without activation/z-order changes for 5 seconds",
-		len(targets), percent)
+	if pixels < 0 {
+		debugf("pixel-overlap parking experiment: invalid pixel count %d", pixels)
+		return
+	}
+	type target struct {
+		hwnd winapi.HWND
+		spot winapi.Point
+	}
+	var targets []target
+	seen := map[winapi.HWND]bool{}
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				home, ok := a.park.Home(h)
+				if !ok || home.Empty() {
+					continue
+				}
+				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+				a.moveParkedForVisibilityTest(h, home, monitor.Monitor, pixels,
+					fmt.Sprintf("%d px", pixels), flags, &targets)
+			}
+		}
+	}
+	a.finishParkedVisibilityTest(targets, fmt.Sprintf("%d px overlap", pixels))
+}
+
+// moveParkedForVisibilityTest moves a source to the bottom edge of its home
+// monitor with the specified vertical overlap, preserving its parked record.
+func (a *App) moveParkedForVisibilityTest(h winapi.HWND, home, monitor winapi.Rect, visibleHeight int32, label string, flags uint32, targets *[]struct {
+	hwnd winapi.HWND
+	spot winapi.Point
+}) {
+	if visibleHeight < 0 {
+		visibleHeight = 0
+	}
+	if visibleHeight > home.H() {
+		visibleHeight = home.H()
+	}
+	targetY := monitor.Bottom - visibleHeight
+	current := winapi.WindowRect(h)
+	original, moved := a.park.MoveParkedForDiagnostic(h,
+		home.Left-current.Left, targetY-current.Top, flags)
+	if !moved {
+		debugf("visibility parking experiment: %s hwnd=%x move FAILED home=%v monitor=%v",
+			label, h, home, monitor)
+		return
+	}
+	*targets = append(*targets, struct {
+		hwnd winapi.HWND
+		spot winapi.Point
+	}{hwnd: h, spot: original})
+	debugf("visibility parking experiment: %s hwnd=%x home=%v monitor=%v target=%v",
+		label, h, home, monitor, winapi.WindowRect(h))
+}
+
+// finishParkedVisibilityTest restores each source after a five-second observation.
+func (a *App) finishParkedVisibilityTest(targets []struct {
+	hwnd winapi.HWND
+	spot winapi.Point
+}, label string) {
+	if len(targets) == 0 {
+		debugf("visibility parking experiment: %s; no parked sources moved", label)
+		return
+	}
+	debugf("visibility parking experiment: moved %d sources to %s without activation/z-order changes for 5 seconds",
+		len(targets), label)
 	a.thumbnailTestTimer = after(5*time.Second, func() {
 		for _, item := range targets {
 			if !a.park.RestoreParkedForDiagnostic(item.hwnd, item.spot) {
-				debugf("partial-visibility parking experiment: %d%% restore FAILED hwnd=%x original=%v",
-					percent, item.hwnd, item.spot)
+				debugf("visibility parking experiment: %s restore FAILED hwnd=%x original=%v",
+					label, item.hwnd, item.spot)
 				continue
 			}
-			debugf("partial-visibility parking experiment: %d%% restored hwnd=%x rect=%v",
-				percent, item.hwnd, winapi.WindowRect(item.hwnd))
+			debugf("visibility parking experiment: %s restored hwnd=%x rect=%v",
+				label, item.hwnd, winapi.WindowRect(item.hwnd))
 		}
 		a.thumbnailTestTimer = nil
-		debugf("partial-visibility parking experiment: %d%% finished; original parking spots restored", percent)
+		debugf("visibility parking experiment: %s finished; original parking spots restored", label)
 		a.refreshSoon()
 	})
 }

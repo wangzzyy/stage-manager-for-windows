@@ -45,6 +45,7 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "Parking test: allow redraw while off-screen for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedMoveFlags(false) }},
 		{Label: "Parking test: synchronous move with redraw suppressed for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedMoveFlags(true) }},
 		{Label: "Parking test: lift parked windows onto desktop for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedOnDesktop() }},
+		{Label: "Parking test: move parked windows to 50% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibility() }},
 		{Label: "Parking test: hide then show parked windows off-screen", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisibility() }},
 		{Label: "DWM thumbnail test: freeze representations for 2 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFreezeThumbnailRepresentations() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
@@ -444,6 +445,80 @@ func (a *App) testParkedOnDesktop() {
 		a.park.Lower()
 		a.thumbnailTestTimer = nil
 		debugf("on-desktop parking experiment: lowered all lifted windows back to their parking spots")
+		a.refreshSoon()
+	})
+}
+
+// testParkedPartialVisibility moves parked card sources so that half of each
+// window overlaps the bottom edge of its home monitor. It preserves parking
+// records, activation and z-order, then restores the original off-screen spots.
+// This distinguishes "any on-monitor overlap" from requiring a mostly visible
+// or fully on-desktop window for DWM to keep composing the source.
+func (a *App) testParkedPartialVisibility() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("partial-visibility parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	type target struct {
+		hwnd winapi.HWND
+		spot winapi.Point
+	}
+	var targets []target
+	seen := map[winapi.HWND]bool{}
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				home, ok := a.park.Home(h)
+				if !ok || home.Empty() {
+					continue
+				}
+				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+				visibleHeight := home.H() / 2
+				if visibleHeight < 1 {
+					visibleHeight = 1
+				}
+				targetY := monitor.Monitor.Bottom - visibleHeight
+				current := winapi.WindowRect(h)
+				original, moved := a.park.MoveParkedForDiagnostic(h,
+					home.Left-current.Left, targetY-current.Top, flags)
+				if !moved {
+					debugf("partial-visibility parking experiment: hwnd=%x move FAILED home=%v monitor=%v",
+						h, home, monitor.Monitor)
+					continue
+				}
+				targets = append(targets, target{hwnd: h, spot: original})
+				debugf("partial-visibility parking experiment: hwnd=%x home=%v monitor=%v target=%v visible-overlap≈50%%",
+					h, home, monitor.Monitor, winapi.WindowRect(h))
+			}
+		}
+	}
+	if len(targets) == 0 {
+		debugf("partial-visibility parking experiment: no parked card thumbnail sources moved")
+		return
+	}
+	debugf("partial-visibility parking experiment: moved %d sources to 50%% monitor overlap without activation/z-order changes for 5 seconds",
+		len(targets))
+	a.thumbnailTestTimer = after(5*time.Second, func() {
+		for _, item := range targets {
+			if !a.park.RestoreParkedForDiagnostic(item.hwnd, item.spot) {
+				debugf("partial-visibility parking experiment: restore FAILED hwnd=%x original=%v",
+					item.hwnd, item.spot)
+				continue
+			}
+			debugf("partial-visibility parking experiment: restored hwnd=%x rect=%v",
+				item.hwnd, winapi.WindowRect(item.hwnd))
+		}
+		a.thumbnailTestTimer = nil
+		debugf("partial-visibility parking experiment: finished; original parking spots restored")
 		a.refreshSoon()
 	})
 }

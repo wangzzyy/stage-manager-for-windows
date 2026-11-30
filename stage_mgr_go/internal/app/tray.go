@@ -47,6 +47,9 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "Parking test: lift parked windows onto desktop for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedOnDesktop() }},
 		{Label: "Parking test: move parked windows to 50% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibility() }},
 		{Label: "Parking test: move parked windows to 1% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(1) }},
+		{Label: "Parking test: 1% overlap at monitor top edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityAtEdge(1, "top") }},
+		{Label: "Parking test: 1% overlap at monitor left edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityAtEdge(1, "left") }},
+		{Label: "Parking test: 1% overlap at monitor right edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityAtEdge(1, "right") }},
 		{Label: "Parking test: move parked windows to 10% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(10) }},
 		{Label: "Parking test: move parked windows to 5% visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPartialVisibilityPercent(5) }},
 		{Label: "Parking test: move parked windows to 1 pixel visible at monitor edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixels(1) }},
@@ -508,6 +511,68 @@ func (a *App) testParkedPartialVisibilityPercent(percent int32) {
 		}
 	}
 	a.finishParkedVisibilityTest(targets, percentLabel(percent))
+}
+
+// testParkedPartialVisibilityAtEdge keeps the overlap at 1% but changes
+// which monitor edge the source window crosses. This isolates edge position
+// from overlap size.
+func (a *App) testParkedPartialVisibilityAtEdge(percent int32, edge string) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("edge visibility parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	if percent < 1 || percent > 99 || (edge != "top" && edge != "left" && edge != "right") {
+		debugf("edge visibility parking experiment: invalid percent=%d edge=%q", percent, edge)
+		return
+	}
+	var targets []parkedVisibilityTarget
+	seen := map[winapi.HWND]bool{}
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				home, ok := a.park.Home(h)
+				if !ok || home.Empty() {
+					continue
+				}
+				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home)).Monitor
+				current := winapi.WindowRect(h)
+				targetX, targetY := home.Left, home.Top
+				if edge == "top" {
+					visible := (home.H()*percent + 99) / 100
+					if visible < 1 { visible = 1 }
+					targetY = monitor.Top - home.H() + visible
+				} else if edge == "left" {
+					visible := (home.W()*percent + 99) / 100
+					if visible < 1 { visible = 1 }
+					targetX = monitor.Left - home.W() + visible
+				} else {
+					visible := (home.W()*percent + 99) / 100
+					if visible < 1 { visible = 1 }
+					targetX = monitor.Right - visible
+				}
+				original, moved := a.park.MoveParkedForDiagnostic(h,
+					targetX-current.Left, targetY-current.Top, flags)
+				if !moved {
+					debugf("edge visibility parking experiment: %d%% %s hwnd=%x move FAILED home=%v monitor=%v",
+						percent, edge, h, home, monitor)
+					continue
+				}
+				targets = append(targets, parkedVisibilityTarget{hwnd: h, spot: original})
+				debugf("edge visibility parking experiment: %d%% %s hwnd=%x home=%v monitor=%v target=%v",
+					percent, edge, h, home, monitor, winapi.WindowRect(h))
+			}
+		}
+	}
+	a.finishParkedVisibilityTest(targets, fmt.Sprintf("%d%% overlap at %s edge", percent, edge))
 }
 
 func percentLabel(percent int32) string {

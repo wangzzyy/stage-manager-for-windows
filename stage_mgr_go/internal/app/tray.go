@@ -104,10 +104,12 @@ func (a *App) testThumbnailRegistration(repeat bool) {
 		debugf("thumbnail registration experiment: one-shot re-registration completed for %d parked thumbnails; observe whether preview resumes", len(targets))
 		return
 	}
-	deadline := time.Now().Add(5*time.Second)
+	deadline := time.Now().Add(5 * time.Second)
+	round := 0
 	var tick func()
 	tick = func() {
-		apply(1+int(5*time.Second-time.Until(deadline))/int(time.Second))
+		round++
+		apply(round)
 		if time.Now().Before(deadline) && !a.quitting {
 			a.thumbnailTestTimer = after(time.Second, tick)
 			return

@@ -59,6 +59,7 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "Parking test: 1 px overlap at monitor top edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(1, "top") }},
 		{Label: "Parking test: 0 px overlap at monitor top edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(0, "top") }},
 		{Label: "Parking test: 1 px overlap at monitor left edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(1, "left") }},
+		{Label: "Parking test: 1x1 px overlap at monitor top-left corner for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelAtCorner("top-left") }},
 		{Label: "Parking test: 0 px overlap at monitor left edge for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixelsAtEdge(0, "left") }},
 		{Label: "Parking test: park windows exactly outside monitor edge (0 pixel overlap) for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisiblePixels(0) }},
 		{Label: "Parking test: hide then show parked windows off-screen", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisibility() }},
@@ -735,6 +736,56 @@ func (a *App) testParkedVisiblePixelsAtEdge(pixels int32, edge string) {
 		}
 	}
 	a.finishParkedVisibilityTest(targets, fmt.Sprintf("%d px overlap at %s edge", pixels, edge))
+}
+
+// testParkedVisiblePixelAtCorner positions each parked source so exactly
+// a 1x1-pixel square overlaps the requested monitor corner. This distinguishes
+// a true corner pixel from independent one-pixel edge overlaps.
+func (a *App) testParkedVisiblePixelAtCorner(corner string) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("corner pixel-overlap experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	if corner != "top-left" {
+		debugf("corner pixel-overlap experiment: invalid corner=%q", corner)
+		return
+	}
+	var targets []parkedVisibilityTarget
+	seen := map[winapi.HWND]bool{}
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				home, ok := a.park.Home(h)
+				if !ok || home.Empty() {
+					continue
+				}
+				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home)).Monitor
+				current := winapi.WindowRect(h)
+				targetX := monitor.Left - home.W() + 1
+				targetY := monitor.Top - home.H() + 1
+				original, moved := a.park.MoveParkedForDiagnostic(h,
+					targetX-current.Left, targetY-current.Top, flags)
+				if !moved {
+					debugf("corner pixel-overlap experiment: 1x1 px %s hwnd=%x move FAILED home=%v monitor=%v",
+						corner, h, home, monitor)
+					continue
+				}
+				targets = append(targets, parkedVisibilityTarget{hwnd: h, spot: original})
+				debugf("corner pixel-overlap experiment: 1x1 px %s hwnd=%x home=%v monitor=%v target=%v",
+					corner, h, home, monitor, winapi.WindowRect(h))
+			}
+		}
+	}
+	a.finishParkedVisibilityTest(targets, "1x1 px overlap at top-left corner")
 }
 
 // moveParkedForVisibilityTest moves a source to the bottom edge of its home

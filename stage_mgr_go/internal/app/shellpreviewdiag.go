@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -58,6 +57,9 @@ func (a *App) startShellPreviewETW() {
 	shellPreviewETWState.starting = true
 	shellPreviewETWState.Unlock()
 
+	// Snapshot application-owned state on the UI thread; the sampler only
+	// reads the resulting HWND list from its background goroutine.
+	targets := a.shellPreviewETWTargets()
 	go func() {
 		wpr, err := exec.LookPath("wpr.exe")
 		if err != nil {
@@ -106,7 +108,6 @@ func (a *App) startShellPreviewETW() {
 		shellPreviewETWState.stop = stop
 		shellPreviewETWState.Unlock()
 
-		targets := a.shellPreviewETWTargets()
 		log.Printf("stagebar: Shell-preview ETW START wall=%s output=%q parked_sources=%d profiles=GeneralProfile,GPU",
 			started.Format(time.RFC3339Nano), path, len(targets))
 		go sampleShellPreviewSources(targets, started, stop)
@@ -229,4 +230,3 @@ func (a *App) stopShellPreviewETW() {
 	}()
 }
 
-var _ = fmt.Sprintf

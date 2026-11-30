@@ -88,7 +88,6 @@ func TestTaskbarFromWorkArea(t *testing.T) {
 		{"top", Rect{100, 110, 2020, 1130}, TaskbarEdgeTop, Rect{100, 50, 2020, 110}},
 		{"left", Rect{160, 50, 2020, 1130}, TaskbarEdgeLeft, Rect{100, 50, 160, 1130}},
 		{"right", Rect{100, 50, 1960, 1130}, TaskbarEdgeRight, Rect{1960, 50, 2020, 1130}},
-		{"appbar and taskbar", Rect{400, 50, 2020, 1070}, TaskbarEdgeBottom, Rect{100, 1070, 2020, 1130}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -98,5 +97,13 @@ func TestTaskbarFromWorkArea(t *testing.T) {
 				t.Fatalf("got %+v edge=%v ok=%v, want %+v edge=%v", got, edge, ok, c.want, c.edge)
 			}
 		})
+	}
+}
+
+func TestTaskbarFromWorkAreaRejectsAmbiguousReservations(t *testing.T) {
+	monitor := Rect{Left: 100, Top: 50, Right: 3540, Bottom: 1130}
+	work := Rect{Left: 420, Top: 50, Right: 3540, Bottom: 1070}
+	if _, _, ok := taskbarFromWorkArea(Monitor{Monitor: monitor, Work: work, Primary: true}); ok {
+		t.Fatal("multiple work-area reservations are ambiguous and should not be guessed")
 	}
 }

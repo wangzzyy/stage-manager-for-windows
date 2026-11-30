@@ -175,6 +175,7 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 		s.fullScreen = false
 		post(func() {
 			if !s.a.quitting && s.d.strip == s {
+				s.a.refreshTaskbarGeometry(time.Now())
 				s.place()
 			}
 		})
@@ -283,7 +284,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// not: the overview's window is what the pointer is on.
 	band := s.visible && s.shown && !s.d.inOverview && s.rect.Contains(cur)
 	s.setClickThrough(!(band || inside || onList || s.dragging || s.holding))
-	s.setJoined(s.a.joinable(s.d, now))
+	s.setJoined(false)
 	s.approach(cur)
 }
 
@@ -301,10 +302,6 @@ func (s *strip) approach(cur winapi.Point) {
 	if s.visible && s.shown && s.a.ready && !d.inOverview && d.viewW > 0 && on {
 		x, y := s.toLocal(cur)
 		r := footerButton(d.viewW, d.viewH, s.a.panel(), s.right())
-		if s.joined {
-			r = jointButton(d.viewW, d.viewH, s.a.panel())
-			r.H += s.cornerHeight()
-		}
 		near = panelNearness(rectDist(r, x, y))
 	}
 	if settledNear(near, s.near) {

@@ -39,6 +39,9 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "DWM thumbnail test: show parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailUpdates() }},
 		{Label: "DWM thumbnail test: redraw parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailRedraw() }},
 		{Label: "PrintWindow test: sample parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPrintWindow() }},
+
+		{Label: "DWM thumbnail registration test: re-register parked thumbnails once", Click: func(*mygo.MenuItem, *mygo.Window) { a.testThumbnailRegistration(false) }},
+		{Label: "DWM thumbnail registration test: re-register every second for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testThumbnailRegistration(true) }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
 		// Relaunch quits as Quit does, putting every parked window back,
@@ -46,6 +49,74 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: tr.Restart, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Relaunch() }},
 		{Label: tr.Quit, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	}...))
+}
+
+
+// testThumbnailRegistration experimentally unregisters and registers the DWM
+// thumbnails of parked windows again, using the same destination and geometry.
+// The periodic variant repeats this once per second for five seconds.
+func (a *App) testThumbnailRegistration(repeat bool) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("thumbnail registration experiment skipped: quitting=%v busy=%v peek=%x active=%v", a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	type item struct {
+		strip *strip
+		hwnd winapi.HWND
+		thumb *lineThumb
+	}
+	var targets []item
+	seen := map[winapi.HWND]bool{}
+	for _, d := range a.displays {
+		if d.strip == nil { continue }
+		for _, card := range d.strip.line.cards {
+			for h, th := range card {
+				if a.park.IsParked(h) && winapi.IsWindow(h) && !seen[h] {
+					seen[h] = true
+					targets = append(targets, item{strip:d.strip, hwnd:h, thumb:th})
+				}
+			}
+		}
+	}
+	if len(targets) == 0 {
+		debugf("thumbnail registration experiment: no parked windows with registered card thumbnails")
+		return
+	}
+	apply := func(round int) {
+		for _, it := range targets {
+			if !winapi.IsWindow(it.hwnd) || !a.park.IsParked(it.hwnd) { continue }
+			old := it.thumb.t
+			wasVisible, dest, src, opacity := it.thumb.visible, it.thumb.dest, it.thumb.src, it.thumb.op
+			old.Unregister()
+			fresh, ok := winapi.RegisterThumbnail(cardThumbnailHost(a.settings.Tilt, it.strip.hwnd, it.strip.thumbHWND), it.hwnd)
+			if !ok {
+				it.thumb.visible = false
+				debugf("thumbnail registration experiment: round=%d hwnd=%x unregister=OK register=FAILED", round, it.hwnd)
+				continue
+			}
+			it.thumb.t = fresh
+			if wasVisible { fresh.Show(dest, src, opacity) } else { fresh.Hide() }
+			debugf("thumbnail registration experiment: round=%d hwnd=%x old=%x new=%x visible=%v dest=%v src=%v opacity=%.2f", round, it.hwnd, old, fresh, wasVisible, dest, src, opacity)
+		}
+	}
+	if !repeat {
+		apply(1)
+		debugf("thumbnail registration experiment: one-shot re-registration completed for %d parked thumbnails; observe whether preview resumes", len(targets))
+		return
+	}
+	deadline := time.Now().Add(5*time.Second)
+	var tick func()
+	tick = func() {
+		apply(1+int(5*time.Second-time.Until(deadline))/int(time.Second))
+		if time.Now().Before(deadline) && !a.quitting {
+			a.thumbnailTestTimer = after(time.Second, tick)
+			return
+		}
+		 a.thumbnailTestTimer = nil
+		debugf("thumbnail registration experiment: periodic re-registration finished for %d thumbnails", len(targets))
+	}
+	debugf("thumbnail registration experiment: re-registering %d parked thumbnails every second for 5 seconds", len(targets))
+	tick()
 }
 
 // OpenSettings shows the settings window, as a second launch does.

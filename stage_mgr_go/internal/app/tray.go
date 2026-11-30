@@ -44,6 +44,8 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: "DWM thumbnail registration test: re-register every second for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testThumbnailRegistration(true) }},
 		{Label: "Parking test: allow redraw while off-screen for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedMoveFlags(false) }},
 		{Label: "Parking test: synchronous move with redraw suppressed for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedMoveFlags(true) }},
+		{Label: "Parking test: lift parked windows onto desktop for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedOnDesktop() }},
+		{Label: "Parking test: hide then show parked windows off-screen", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedVisibility() }},
 		{Label: "DWM thumbnail test: freeze representations for 2 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFreezeThumbnailRepresentations() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
@@ -401,5 +403,106 @@ func (a *App) testParkedMoveFlags(asyncTest bool) {
 		a.thumbnailTestTimer = nil
 		debugf("parking flag experiment: %s complete; original parking spots restored", name)
 		a.refreshSoon()
+	})
+}
+
+
+// testParkedOnDesktop uses the parking service's Lift operation to put card
+// sources back at their desktop coordinates without activating or raising
+// them. They remain in the parking journal and are lowered after five seconds.
+func (a *App) testParkedOnDesktop() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("on-desktop parking experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	seen := map[winapi.HWND]bool{}
+	count := 0
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				a.park.Lift(h)
+				count++
+				debugf("on-desktop parking experiment: lifted hwnd=%x rect=%v visible=%v foreground=%x",
+					h, winapi.WindowRect(h), winapi.IsWindowVisible(h), winapi.Foreground())
+			}
+		}
+	}
+	if count == 0 {
+		debugf("on-desktop parking experiment: no parked card sources found")
+		return
+	}
+	debugf("on-desktop parking experiment: %d sources moved to their desktop positions without activation/z-order changes for 5 seconds; observe card and Win+Tab", count)
+	a.thumbnailTestTimer = after(5*time.Second, func() {
+		a.park.Lower()
+		a.thumbnailTestTimer = nil
+		debugf("on-desktop parking experiment: lowered all lifted windows back to their parking spots")
+		a.refreshSoon()
+	})
+}
+
+// testParkedVisibility hides parked card sources briefly, then shows them
+// again without activation while leaving their off-screen coordinates intact.
+// It restores each source's original visibility state at the end.
+func (a *App) testParkedVisibility() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("parked visibility experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	var targets []winapi.HWND
+	seen := map[winapi.HWND]bool{}
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				if !winapi.IsWindowVisible(h) {
+					debugf("parked visibility experiment: skip initially hidden hwnd=%x", h)
+					continue
+				}
+				targets = append(targets, h)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		debugf("parked visibility experiment: no visible parked card sources found")
+		return
+	}
+	for _, h := range targets {
+		winapi.Hide(h)
+		debugf("parked visibility experiment: hid hwnd=%x rect=%v", h, winapi.WindowRect(h))
+	}
+	debugf("parked visibility experiment: hid %d off-screen sources for 2.5 seconds; then will show without activation for 2.5 seconds", len(targets))
+	a.thumbnailTestTimer = after(2500*time.Millisecond, func() {
+		for _, h := range targets {
+			if winapi.IsWindow(h) {
+				winapi.ShowNoActivate(h)
+				debugf("parked visibility experiment: shown without activation hwnd=%x rect=%v foreground=%x",
+					h, winapi.WindowRect(h), winapi.Foreground())
+			}
+		}
+		a.thumbnailTestTimer = after(2500*time.Millisecond, func() {
+			for _, h := range targets {
+				if winapi.IsWindow(h) && !winapi.IsWindowVisible(h) {
+					winapi.ShowNoActivate(h)
+				}
+			}
+			a.thumbnailTestTimer = nil
+			debugf("parked visibility experiment: finished; original visible state restored for %d sources", len(targets))
+			a.refreshSoon()
+		})
 	})
 }

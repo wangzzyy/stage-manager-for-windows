@@ -42,6 +42,8 @@ func (a *App) trayMenu() *mygo.Menu {
 
 		{Label: "DWM thumbnail registration test: re-register parked thumbnails once", Click: func(*mygo.MenuItem, *mygo.Window) { a.testThumbnailRegistration(false) }},
 		{Label: "DWM thumbnail registration test: re-register every second for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testThumbnailRegistration(true) }},
+		{Label: "Parking test: allow redraw while off-screen for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedMoveFlags(false) }},
+		{Label: "Parking test: synchronous move with redraw suppressed for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedMoveFlags(true) }},
 		{Label: "DWM thumbnail test: freeze representations for 2 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testFreezeThumbnailRepresentations() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
@@ -333,4 +335,71 @@ func (a *App) testParkedPrintWindow() {
 			}
 		}
 	}()
+}
+
+
+// testParkedMoveFlags changes exactly one parking move flag while keeping
+// each source window off-screen. A one-pixel offset makes SetWindowPos perform
+// a real position change; the original parking spot is restored after 5 sec.
+// asyncTest=false removes SWP_NOREDRAW but keeps asynchronous positioning.
+// asyncTest=true removes SWP_ASYNCWINDOWPOS but keeps SWP_NOREDRAW.
+func (a *App) testParkedMoveFlags(asyncTest bool) {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("parking flag experiment skipped: quitting=%v busy=%v peek=%x active=%v",
+			a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpNoOwnerZOrder)
+	name := "SWP_NOREDRAW removed; asynchronous positioning retained"
+	if !asyncTest {
+		flags |= winapi.SwpAsyncWindowPos
+	} else {
+		flags |= winapi.SwpNoRedraw
+		name = "SWP_ASYNCWINDOWPOS removed; SWP_NOREDRAW retained"
+	}
+	type target struct {
+		hwnd winapi.HWND
+		spot winapi.Point
+	}
+	var targets []target
+	seen := map[winapi.HWND]bool{}
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for _, card := range d.strip.line.cards {
+			for h := range card {
+				if h == 0 || seen[h] || !winapi.IsWindow(h) || !a.park.IsParked(h) {
+					continue
+				}
+				seen[h] = true
+				original, ok := a.park.MoveParkedForDiagnostic(h, 1, 0, flags)
+				if !ok {
+					debugf("parking flag experiment: %s hwnd=%x move FAILED rect=%v flags=0x%08x",
+						name, h, winapi.WindowRect(h), flags)
+					continue
+				}
+				targets = append(targets, target{hwnd: h, spot: original})
+				debugf("parking flag experiment: %s hwnd=%x shifted one pixel rect=%v flags=0x%08x",
+					name, h, winapi.WindowRect(h), flags)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		debugf("parking flag experiment: %s; no parked card thumbnail sources moved", name)
+		return
+	}
+	debugf("parking flag experiment: %s applied to %d parked windows for 5 seconds; observe StageManager and Win+Tab", name, len(targets))
+	a.thumbnailTestTimer = after(5*time.Second, func() {
+		for _, item := range targets {
+			if !a.park.RestoreParkedForDiagnostic(item.hwnd, item.spot) {
+				debugf("parking flag experiment: restore FAILED hwnd=%x original=%v", item.hwnd, item.spot)
+				continue
+			}
+			debugf("parking flag experiment: restored hwnd=%x rect=%v", item.hwnd, winapi.WindowRect(item.hwnd))
+		}
+		a.thumbnailTestTimer = nil
+		debugf("parking flag experiment: %s complete; original parking spots restored", name)
+		a.refreshSoon()
+	})
 }

@@ -38,6 +38,7 @@ func (a *App) trayMenu() *mygo.Menu {
 		{Label: tr.Rescue, Click: func(*mygo.MenuItem, *mygo.Window) { a.rescueOffscreen() }},
 		{Label: "DWM thumbnail test: show parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailUpdates() }},
 		{Label: "DWM thumbnail test: redraw parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedThumbnailRedraw() }},
+		{Label: "PrintWindow test: sample parked windows for 5 seconds", Click: func(*mygo.MenuItem, *mygo.Window) { a.testParkedPrintWindow() }},
 		{Label: tr.Settings, Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		mygo.Separator(),
 		// Relaunch quits as Quit does, putting every parked window back,
@@ -128,4 +129,71 @@ func (a *App) testParkedThumbnailRedraw() {
 	}
 	debugf("thumbnail redraw experiment: forcing repaint of %d parked windows every 500ms for 5 seconds; watch card and Win+Tab previews", len(parked))
 	repaint()
+}
+
+
+// testParkedPrintWindow samples parked windows with the legacy Win32
+// PrintWindow API. Captures run off the UI thread because PrintWindow is
+// synchronous and may wait for the target application's message loop.
+func (a *App) testParkedPrintWindow() {
+	if a.quitting || a.busy || a.peek != 0 || a.thumbnailTestTimer != nil {
+		debugf("PrintWindow experiment skipped: quitting=%v busy=%v peek=%x active=%v", a.quitting, a.busy, a.peek, a.thumbnailTestTimer != nil)
+		return
+	}
+	type target struct {
+		h winapi.HWND
+		title string
+	}
+	var targets []target
+	for _, w := range a.cat.Windows() {
+		if a.park.IsParked(w.HWND) && winapi.IsWindow(w.HWND) {
+			targets = append(targets, target{h: w.HWND, title: w.Title})
+			debugf("PrintWindow experiment: hwnd=%x title=%q rect=%v visible=%v iconic=%v cloaked=%v",
+				w.HWND, w.Title, winapi.WindowRect(w.HWND), winapi.IsWindowVisible(w.HWND),
+				winapi.IsIconic(w.HWND), winapi.IsCloaked(w.HWND))
+		}
+	}
+	if len(targets) == 0 {
+		debugf("PrintWindow experiment: no parked windows")
+		return
+	}
+
+	const duration = 5 * time.Second
+	deadline := time.Now().Add(duration)
+	a.thumbnailTestTimer = after(duration, func() {
+		a.thumbnailTestTimer = nil
+		debugf("PrintWindow experiment: five-second sampling window ended")
+	})
+	debugf("PrintWindow experiment: sampling %d parked windows every 500ms; no window will be moved", len(targets))
+
+	go func() {
+		previous := make(map[winapi.HWND]uint64, len(targets))
+		havePrevious := make(map[winapi.HWND]bool, len(targets))
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for round := 1; time.Now().Before(deadline); round++ {
+			for _, t := range targets {
+				if !winapi.IsWindow(t.h) {
+					debugf("PrintWindow experiment: round=%d hwnd=%x title=%q gone", round, t.h, t.title)
+					continue
+				}
+				started := time.Now()
+				hash, ok := winapi.PrintWindowHash(t.h)
+				elapsed := time.Since(started)
+				if !ok {
+					debugf("PrintWindow experiment: round=%d hwnd=%x title=%q capture=FAILED elapsed=%v rect=%v",
+						round, t.h, t.title, elapsed, winapi.WindowRect(t.h))
+					continue
+				}
+				changed := havePrevious[t.h] && previous[t.h] != hash
+				debugf("PrintWindow experiment: round=%d hwnd=%x title=%q capture=OK hash=%016x changed=%v elapsed=%v rect=%v",
+					round, t.h, t.title, hash, changed, elapsed, winapi.WindowRect(t.h))
+				previous[t.h], havePrevious[t.h] = hash, true
+			}
+			select {
+			case <-ticker.C:
+			default:
+			}
+		}
+	}()
 }

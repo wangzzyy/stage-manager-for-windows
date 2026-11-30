@@ -770,18 +770,22 @@ func (a *App) testParkedVisiblePixelAtCorner(corner string) {
 				}
 				monitor := winapi.MonitorInfo(winapi.MonitorFromRect(home)).Monitor
 				current := winapi.WindowRect(h)
+				visibleBefore := winapi.IsWindowVisible(h)
+				cloakedBefore := winapi.IsCloaked(h)
 				targetX := monitor.Left - home.W() + 1
 				targetY := monitor.Top - home.H() + 1
+				debugf("corner pixel-overlap experiment: before hwnd=%x visible=%v cloaked=%v rect=%v home=%v monitor=%v",
+					h, visibleBefore, cloakedBefore, current, home, monitor)
 				original, moved := a.park.MoveParkedForDiagnostic(h,
 					targetX-current.Left, targetY-current.Top, flags)
 				if !moved {
-					debugf("corner pixel-overlap experiment: 1x1 px %s hwnd=%x move FAILED home=%v monitor=%v",
-						corner, h, home, monitor)
+					debugf("corner pixel-overlap experiment: 1x1 px %s hwnd=%x move FAILED visible=%v cloaked=%v home=%v monitor=%v",
+						corner, h, visibleBefore, cloakedBefore, home, monitor)
 					continue
 				}
 				targets = append(targets, parkedVisibilityTarget{hwnd: h, spot: original})
-				debugf("corner pixel-overlap experiment: 1x1 px %s hwnd=%x home=%v monitor=%v target=%v",
-					corner, h, home, monitor, winapi.WindowRect(h))
+				debugf("corner pixel-overlap experiment: 1x1 px %s hwnd=%x visible=%v cloaked=%v target=%v home=%v monitor=%v",
+					corner, h, winapi.IsWindowVisible(h), winapi.IsCloaked(h), winapi.WindowRect(h), home, monitor)
 			}
 		}
 	}

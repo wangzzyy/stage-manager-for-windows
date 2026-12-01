@@ -136,18 +136,39 @@ func isParsecVDD(name string) bool {
 	}
 }
 
-// ParsecMonitor returns the active Parsec VDD monitor, if one is present.
-func ParsecMonitor() (Monitor, bool) {
+// ParsecMonitors returns every active Parsec VDD monitor. Display device
+// names are intentionally treated as transient: callers must not persist
+// them as identities across display re-enumeration.
+func ParsecMonitors() []Monitor {
+	var out []Monitor
 	for _, m := range AllMonitors() {
-		if isParsecVDD(m.Device) { return m, true }
+		if isParsecVDD(m.Device) {
+			out = append(out, m)
+		}
 	}
-	return Monitor{}, false
+	return out
 }
 
-// OnParsecMonitor reports whether a rectangle is inside the parking display.
+// ParsecMonitor preserves the original single-monitor API. When several
+// Parsec displays are active it returns the first one; pool-aware callers
+// should use ParsecMonitors instead.
+func ParsecMonitor() (Monitor, bool) {
+	mons := ParsecMonitors()
+	if len(mons) == 0 {
+		return Monitor{}, false
+	}
+	return mons[0], true
+}
+
+// OnParsecMonitor reports whether a rectangle intersects any Parsec VDD
+// monitor, including displays created by the configuration-specific pool.
 func OnParsecMonitor(r Rect) bool {
-	m, ok := ParsecMonitor()
-	return ok && m.Monitor.Intersects(r)
+	for _, m := range ParsecMonitors() {
+		if m.Monitor.Intersects(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func MonitorFromRect(r Rect) HMONITOR {

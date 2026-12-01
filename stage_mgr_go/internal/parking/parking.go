@@ -217,20 +217,24 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	}
 	home := onDesktop(root.Home)
 	shiftX, shiftY := home.Left-root.Home.Left, home.Top-root.Home.Top
+	var release []int
 	for w, p := range s.parked {
 		if w == h || p.Owner == h {
 			delete(s.parked, w)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
-			s.pool.release(p.VDDIndex)
+			release = append(release, p.VDDIndex)
 		}
 	}
 	// A dialog opened while its owner was parked was placed next to the
-	// parked window: bring it along by the same distance.
+	// parked window: bring it along before any now-unused VDD is removed.
 	dx, dy := home.Left-root.Spot.X, home.Top-root.Spot.Y
 	for _, o := range catalog.OwnedWindows(h) {
 		if r := winapi.WindowRect(o); winapi.MostlyOffscreen(r) {
 			s.sendHome(o, reachable(r.Offset(dx, dy)))
 		}
+	}
+	for _, index := range release {
+		s.pool.release(index)
 	}
 	return true
 }

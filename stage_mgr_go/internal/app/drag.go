@@ -298,7 +298,11 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		}
 		parked := false
 		if a.settings.HideInactive {
-			parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+			if d := a.displayByHandle(winapi.MonitorFromRect(home)); d != nil && a.managed(d) {
+				parked = a.park.ParkImmediateFromOnEdge(w.HWND, parkFrom, d.mon.Monitor, a.right(d))
+			} else {
+				parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+			}
 			if parked {
 				a.park.Rehome(w.HWND, home)
 			}

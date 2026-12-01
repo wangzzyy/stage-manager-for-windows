@@ -47,13 +47,15 @@ const (
 type parked struct {
 	Home  winapi.Rect  // the window rectangle it had on the desktop
 	Spot  winapi.Point // where it waits
-	Owner winapi.HWND  // the window it went with, for a dialog
-	At    time.Time
+	Owner    winapi.HWND // the window it went with, for a dialog
+	VDDIndex int         // Parsec driver index used by this window
+	At       time.Time
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
 	vdd     *vdd.Service
+	pool    *displayPool
 	vddErr  error
 	parked  map[winapi.HWND]parked
 	journal string
@@ -78,8 +80,8 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	driver, err := vdd.Open()
-	return &Service{vdd: driver, vddErr: err, parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	driver, err := vdd.OpenPool()
+	return &Service{vdd: driver, pool: newDisplayPool(driver), vddErr: err, parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // Close stops the VDD keep-alive and removes its virtual monitor after all
@@ -123,11 +125,18 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 		return false
 	}
 	home := onDesktop(from)
-	spot := spotFor(home)
-	if !moveImmediate(h, spot) {
+	source := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+	slot, err := s.pool.acquire(source)
+	if err != nil {
+		s.logf("park %x %q refused: no matching Parsec display: %v", h, winapi.Title(h), err)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, At: time.Now()}
+	spot := spotForMonitor(home, slot.Monitor)
+	if !moveImmediate(h, spot) {
+		s.pool.release(slot.Index)
+		return false
+	}
+	s.parked[h] = parked{Home: home, Spot: spot, VDDIndex: slot.Index, At: time.Now()}
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
 	dx, dy := spot.X-from.Left, spot.Y-from.Top
 	shiftX, shiftY := home.Left-from.Left, home.Top-from.Top
@@ -210,6 +219,7 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	for w, p := range s.parked {
 		if w == h || p.Owner == h {
 			delete(s.parked, w)
+			s.pool.release(p.VDDIndex)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
 		}
 	}
@@ -388,8 +398,20 @@ func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
 	dx, dy := home.Left-p.Home.Left, home.Top-p.Home.Top
 	var sx, sy int32
 	if winapi.MonitorFromRect(home) != winapi.MonitorFromRect(p.Home) {
-		spot := spotFor(home)
-		sx, sy = spot.X-p.Spot.X, spot.Y-p.Spot.Y
+		source := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+		if slot, err := s.pool.acquire(source); err == nil {
+			spot := spotForMonitor(home, slot.Monitor)
+			sx, sy = spot.X-p.Spot.X, spot.Y-p.Spot.Y
+			for w, q := range s.parked {
+				if w == h || q.Owner == h {
+					s.pool.release(q.VDDIndex)
+					q.VDDIndex = slot.Index
+					s.parked[w] = q
+				}
+			}
+		} else {
+			s.logf("rehome %x: cannot acquire matching Parsec display: %v", h, err)
+		}
 	}
 	for w, q := range s.parked {
 		if w == h || q.Owner == h {
@@ -452,6 +474,9 @@ func (s *Service) RestoreAll() {
 			winapi.Redraw(h)
 		}
 	}
+	for _, p := range s.parked {
+		s.pool.release(p.VDDIndex)
+	}
 	s.parked = map[winapi.HWND]parked{}
 	clear(s.lifted)
 	s.save()
@@ -465,6 +490,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 	for h, p := range s.parked {
 		if !winapi.IsWindow(h) {
 			delete(s.parked, h)
+			s.pool.release(p.VDDIndex)
 			changed = true
 			continue
 		}
@@ -487,6 +513,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 		}
 		s.logf("parked %x %q escaped to %v", h, winapi.Title(h), r)
 		delete(s.parked, h)
+		s.pool.release(p.VDDIndex)
 		changed = true
 		if p.Owner == 0 && winapi.OnAnyMonitor(r) {
 			escaped = append(escaped, h)
@@ -575,7 +602,7 @@ func (s *Service) parkOne(h, owner winapi.HWND, place func(r winapi.Rect) (home 
 }
 
 func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (home winapi.Rect, spot winapi.Point), mover func(winapi.HWND, winapi.Point) bool) bool {
-	if s.vdd == nil || !hasVDDMonitor() || !winapi.IsWindow(h) || winapi.IsIconic(h) {
+	if s.vdd == nil || s.pool == nil || !winapi.IsWindow(h) || winapi.IsIconic(h) {
 		s.logf("park %x %q refused: minimized or gone", h, winapi.Title(h))
 		return false
 	}
@@ -586,11 +613,19 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 		s.logf("park %x %q refused: off the desktop at %v", h, winapi.Title(h), r)
 		return false
 	}
-	home, spot := place(r)
-	if !mover(h, spot) {
+	home, _ := place(r)
+	source := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+	slot, err := s.pool.acquire(source)
+	if err != nil {
+		s.logf("park %x %q refused: no matching Parsec display: %v", h, winapi.Title(h), err)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, At: time.Now()}
+	spot := spotForMonitor(home, slot.Monitor)
+	if !mover(h, spot) {
+		s.pool.release(slot.Index)
+		return false
+	}
+	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, VDDIndex: slot.Index, At: time.Now()}
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), r, home, spot, owner)
 	return true
 }
@@ -599,19 +634,12 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 // as one that stopped at the edge the last time it was parked, comes back
 // where they show it whole.
 func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
-	home := onDesktop(r)
-	return home, spotFor(home)
+	return onDesktop(r), winapi.Point{}
 }
 
-// spotFor maps a window onto the Parsec monitor, retaining its relative
-// position within its source monitor where the virtual display permits.
-func hasVDDMonitor() bool { _, ok := winapi.ParsecMonitor(); return ok }
-
-func spotFor(home winapi.Rect) winapi.Point {
-	// Place the window inside Parsec's virtual monitor, preserving its
-	// offset within its original physical monitor. Never use off-screen space.
-	vddMonitor, ok := winapi.ParsecMonitor()
-	if !ok { return winapi.Point{} }
+// spotForMonitor preserves the window's offset within its source monitor,
+// fitting it inside the configuration-matched Parsec virtual monitor.
+func spotForMonitor(home winapi.Rect, vddMonitor winapi.Monitor) winapi.Point {
 	homeMonitor := winapi.MonitorInfo(winapi.MonitorFromRect(home))
 	x := vddMonitor.Work.Left + home.Left - homeMonitor.Work.Left
 	y := vddMonitor.Work.Top + home.Top - homeMonitor.Work.Top

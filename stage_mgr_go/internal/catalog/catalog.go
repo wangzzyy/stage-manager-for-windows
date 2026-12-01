@@ -133,16 +133,25 @@ func (c *Catalog) Movable() []winapi.HWND {
 // is visible, in which case that popup represents the cluster. APPWINDOW
 // explicitly opts a window out of its owner relationship.
 func altTabRepresentative(h winapi.HWND, exStyle uint32) bool {
+	return altTabRepresentativeBy(h, exStyle, winapi.RootOwner, winapi.LastActivePopup, winapi.IsWindowVisible)
+}
+
+func altTabRepresentativeBy(
+	h winapi.HWND,
+	exStyle uint32,
+	rootOwner, lastActivePopup func(winapi.HWND) winapi.HWND,
+	visible func(winapi.HWND) bool,
+) bool {
 	if exStyle&winapi.WsExAppWindow != 0 {
 		return true
 	}
-	walk := winapi.RootOwner(h)
+	walk := rootOwner(h)
 	if walk == 0 {
 		walk = h
 	}
 	for i := 0; i < 64; i++ {
-		popup := winapi.LastActivePopup(walk)
-		if popup == 0 || popup == walk || winapi.IsWindowVisible(popup) {
+		popup := lastActivePopup(walk)
+		if popup == 0 || popup == walk || visible(popup) {
 			break
 		}
 		walk = popup

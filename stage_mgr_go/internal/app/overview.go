@@ -465,10 +465,8 @@ func (o *overview) begin(ws []catalog.Window) {
 	})
 }
 
-// takeOff exposes parked thumbnail sources while the overview is showing
-// them. Moving them off-desktop can stop apps painting, so live DWM previews
-// would otherwise fall back to stale frames. The overview itself covers the
-// source windows; closing parks the windows that return to cards.
+// takeOff parks the windows the overview covers once it shows them where
+// they are, blanks the strip's cards, which it shows too, and sets off.
 func (o *overview) takeOff() {
 	a, d := o.a, o.d
 	if o.flying || d == nil || a.quitting {
@@ -476,8 +474,8 @@ func (o *overview) takeOff() {
 	}
 	o.flying = true
 	for _, t := range o.tiles {
-		if !t.parks && a.park.IsParked(t.w.HWND) {
-			a.park.Lift(t.w.HWND)
+		if t.parks {
+			a.park.Park(t.w.HWND)
 		}
 	}
 	d.inOverview = true

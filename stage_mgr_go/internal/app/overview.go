@@ -475,7 +475,7 @@ func (o *overview) takeOff() {
 	o.flying = true
 	for _, t := range o.tiles {
 		if t.parks {
-			a.park.Park(t.w.HWND)
+			a.parkWindow(t.w.HWND, false)
 		}
 	}
 	d.inOverview = true

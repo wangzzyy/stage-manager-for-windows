@@ -17,7 +17,7 @@ const (
 	wmDestroy=0x0002; wmPaint=0x000F; wmClose=0x0010; wmTimer=0x0113; wmKeyDown=0x0100; wmCreate=0x0001
 	wsOverlappedWindow=0x00CF0000; wsVisible=0x10000000
 	swShow=5; swHide=0; swMinimize=6; swRestore=9
-	dwmwaCloak=13; dwmwaFreeze=14
+	dwmwaCloak=13; dwmwaFreeze=15
 	thumbnailFlags=0x1|0x2|0x4|0x8|0x10
 )
 var (

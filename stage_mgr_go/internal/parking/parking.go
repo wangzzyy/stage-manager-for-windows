@@ -50,6 +50,7 @@ type parked struct {
 	Owner    winapi.HWND // the window it went with, for a dialog
 	VDDIndex int         // Parsec driver index used by this window
 	At       time.Time
+	Topmost  bool // original WS_EX_TOPMOST state
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
@@ -105,6 +106,10 @@ func (s *Service) EnforceExclusive() {
 		return
 	}
 	s.lastExclusiveSweep = time.Now()
+	// Reassert the topmost band if another application raised a window above it.
+	for h := range s.parked {
+		if !s.lifted[h] && winapi.IsWindow(h) && winapi.IsWindowVisible(h) { keepParkedAbove(h) }
+	}
 	vdds := winapi.ParsecMonitors()
 	if len(vdds) == 0 {
 		return
@@ -176,6 +181,21 @@ func nearestPhysicalMonitor(r winapi.Rect) winapi.Monitor {
 	return best
 }
 
+
+// keepParkedAbove raises a parked window to the topmost z-order band.
+// Its original topmost state is restored when the window leaves the VDD.
+func keepParkedAbove(h winapi.HWND) {
+	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate | winapi.SwpNoRedraw
+	winapi.SetWindowPos(h, winapi.HwndTopmost, 0, 0, 0, 0, flags)
+}
+
+func restoreTopmost(h winapi.HWND, wasTopmost bool) {
+	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate | winapi.SwpNoRedraw
+	after := winapi.HwndNoTopmost
+	if wasTopmost { after = winapi.HwndTopmost }
+	winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags)
+}
+
 // IsParked reports whether a window is parked.
 func (s *Service) IsParked(h winapi.HWND) bool { _, ok := s.parked[h]; return ok }
 
@@ -217,7 +237,8 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 		s.pool.release(slot.Index)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, VDDIndex: slot.Index, At: time.Now()}
+	s.parked[h] = parked{Home: home, Spot: spot, VDDIndex: slot.Index, At: time.Now(), Topmost: winapi.ExStyle(h)&winapi.WsExTopmost != 0}
+	keepParkedAbove(h)
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
 	dx, dy := spot.X-from.Left, spot.Y-from.Top
 	shiftX, shiftY := home.Left-from.Left, home.Top-from.Top
@@ -301,6 +322,7 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	for w, p := range s.parked {
 		if w == h || p.Owner == h {
 			delete(s.parked, w)
+			restoreTopmost(w, p.Topmost)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
 			release = append(release, p.VDDIndex)
 		}
@@ -515,6 +537,7 @@ func (s *Service) Lift(h winapi.HWND) {
 	dx, dy := home.Left-root.Home.Left, home.Top-root.Home.Top
 	for w, p := range s.parked {
 		if (w == h || p.Owner == h) && !s.lifted[w] {
+			restoreTopmost(w, p.Topmost)
 			land(w, winapi.Point{X: p.Home.Left + dx, Y: p.Home.Top + dy})
 			p.At = time.Now()
 			s.parked[w] = p
@@ -528,6 +551,7 @@ func (s *Service) Lower() {
 	for w := range s.lifted {
 		if p, ok := s.parked[w]; ok {
 			move(w, p.Spot)
+			keepParkedAbove(w)
 			p.At = time.Now()
 			s.parked[w] = p
 		}
@@ -539,6 +563,7 @@ func (s *Service) Lower() {
 func (s *Service) RestoreAll() {
 	for h, p := range s.parked {
 		if winapi.IsWindow(h) {
+			restoreTopmost(h, p.Topmost)
 			home := onDesktop(p.Home)
 			s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
 			winapi.Redraw(h)
@@ -599,6 +624,7 @@ type entry struct {
 	Handle       uint64
 	HomeX, HomeY int32
 	SpotX, SpotY int32
+	Topmost bool `json:"topmost,omitempty"`
 }
 
 // Recover brings back the windows a previous run left parked.
@@ -635,6 +661,7 @@ func restoreJournal(path string) int {
 			continue
 		}
 		home := onDesktop(winapi.Rect{Left: e.HomeX, Top: e.HomeY, Right: e.HomeX + r.W(), Bottom: e.HomeY + r.H()})
+		restoreTopmost(h, e.Topmost)
 		place(h, winapi.Point{X: home.Left, Y: home.Top})
 		winapi.Redraw(h)
 		n++
@@ -695,7 +722,8 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 		s.pool.release(slot.Index)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, VDDIndex: slot.Index, At: time.Now()}
+	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, VDDIndex: slot.Index, At: time.Now(), Topmost: winapi.ExStyle(h)&winapi.WsExTopmost != 0}
+	keepParkedAbove(h)
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), r, home, spot, owner)
 	return true
 }
@@ -740,7 +768,7 @@ func (s *Service) save() {
 	}
 	entries := make([]entry, 0, len(s.parked))
 	for h, p := range s.parked {
-		entries = append(entries, entry{uint64(h), p.Home.Left, p.Home.Top, p.Spot.X, p.Spot.Y})
+		entries = append(entries, entry{Handle:uint64(h), HomeX:p.Home.Left, HomeY:p.Home.Top, SpotX:p.Spot.X, SpotY:p.Spot.Y, Topmost:p.Topmost})
 	}
 	data, _ := json.Marshal(entries)
 	// Parking still works without the journal; only recovery is lost.

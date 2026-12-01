@@ -101,6 +101,7 @@ type ovTile struct {
 	// closing is set once its close button asked the window to close: the
 	// tile fades out and takes the pointer no more.
 	closing bool
+	hovered bool // hover scale currently applied to this tile
 }
 
 // at is where t shows e of the way, eased, how opaque and with what shadow.
@@ -120,8 +121,14 @@ func (t *ovTile) at(e float64) (pose, float32, shade) {
 // does, and what closes one closes them all.
 type overview struct {
 	a      *App
-	win    *mygo.Window
-	hwnd   winapi.HWND
+	win      *mygo.Window
+	hwnd     winapi.HWND
+	thumbWin *mygo.Window // DWM thumbnail host above the desktop dimmer
+	thumbHWND winapi.HWND
+	dimWin   *mygo.Window // translucent black layer below live DWM thumbnails
+	dimHWND  winapi.HWND
+	thumbs   map[winapi.HWND]winapi.Thumbnail
+	thumbVisible map[winapi.HWND]bool
 	d      *display // the display it shows, until it hides
 	groups []*group // that display's apps as it opened
 	rect   winapi.Rect
@@ -151,6 +158,23 @@ func newOverview(a *App) *overview {
 	// user going elsewhere.
 	o.win = mygo.NewFlyout(mygo.FlyoutOptions{Tray: a.tray, Hidden: true, Focusable: true, Width: 400, Height: 400, Content: ui.View(o.view)})
 	o.hwnd = winapi.HWND(o.win.NativeHandle())
+	o.thumbWin = mygo.NewFlyout(mygo.FlyoutOptions{
+		Tray: a.tray, Hidden: true, Width: 400, Height: 400,
+		Content: ui.View(func(c *ui.Context) { c.Root().Background(ui.Transparent) }),
+	})
+	o.thumbHWND = winapi.HWND(o.thumbWin.NativeHandle())
+	o.dimWin = mygo.NewFlyout(mygo.FlyoutOptions{
+		Tray: a.tray, Hidden: true, Width: 400, Height: 400,
+		Content: ui.View(func(c *ui.Context) { c.Root().Background(ui.RGB(0, 0, 0)) }),
+	})
+	o.dimHWND = winapi.HWND(o.dimWin.NativeHandle())
+	winapi.SetLayered(o.dimHWND)
+	winapi.SetLayeredAlpha(o.dimHWND, 0)
+	winapi.SetExStyleBits(o.dimHWND, winapi.WsExTransparent, 0)
+	winapi.SetTransitionsDisabled(o.dimHWND, true)
+	winapi.SetLayered(o.thumbHWND)
+	winapi.SetExStyleBits(o.thumbHWND, winapi.WsExTransparent, 0)
+	winapi.SetTransitionsDisabled(o.thumbHWND, true)
 	o.win.OnClose(func(e *mygo.CloseEvent) {
 		if a.quitting {
 			return
@@ -417,10 +441,13 @@ func (o *overview) begin(ws []catalog.Window) {
 	debugf("overview %s: %d windows over %v", d.mon.Device, len(o.tiles), area)
 	place := func() {
 		winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, area.Left, area.Top, area.W(), area.H(), winapi.SwpNoActivate)
+		winapi.SetWindowPos(o.thumbHWND, o.hwnd, area.Left, area.Top, area.W(), area.H(), winapi.SwpNoActivate)
+		winapi.SetWindowPos(o.dimHWND, o.thumbHWND, area.Left, area.Top, area.W(), area.H(), winapi.SwpNoActivate)
 	}
-	// Placed again once shown: moving onto a display of another scale,
-	// the window is resized for it.
+	// Keep the dimmer below live DWM thumbnails and the interactive UI.
 	place()
+	o.dimWin.ShowInactive()
+	o.thumbWin.ShowInactive()
 	o.win.Show()
 	place()
 	if winapi.Foreground() != o.hwnd {
@@ -582,6 +609,7 @@ func (o *overview) close(pick *ovTile) {
 		}
 	}
 	o.phase, o.start = ovClosing, time.Time{}
+	o.hideThumbnails()
 	if d.strip != nil {
 		d.strip.setOverviewClosing(true)
 	}
@@ -650,6 +678,9 @@ func (o *overview) land() {
 		if o.gen != gen {
 			return
 		}
+		o.hideThumbnails()
+		o.thumbWin.Hide()
+		o.dimWin.Hide()
 		o.phase, o.d, o.tiles, o.badges = ovHidden, nil, nil, nil
 		// Keep the strip in its overview-only rendering mode until the
 		// landing animation and handoff are complete. Restoring normal cards
@@ -681,6 +712,9 @@ func (o *overview) abort() {
 		// Nothing left the desktop yet, nor the strip: it only goes, and
 		// the keyboard back where it was.
 		o.gen++
+		o.hideThumbnails()
+		o.thumbWin.Hide()
+		o.dimWin.Hide()
 		o.phase, o.d, o.tiles = ovHidden, nil, nil
 		if winapi.Foreground() == o.hwnd && o.prev != 0 && winapi.IsWindow(o.prev) {
 			winapi.Activate(o.prev)
@@ -763,14 +797,19 @@ func (o *overview) view(c *ui.Context) {
 			post(o.land)
 		}
 	}
+	if o.phase == ovOpen { o.syncThumbnails() }
 	e := o.eased(now)
 	spread := o.spread(e)
+	// The dimmer is a separate layered HWND below the DWM thumbnail host.
+	// Its global alpha darkens the desktop without darkening live thumbnails.
+	dimAlpha := uint8(max(0, min(255, int(255*overviewDim*spread))))
+	winapi.SetLayeredAlpha(o.dimHWND, dimAlpha)
 	live := o.flying && (o.phase == ovOpening || o.phase == ovOpen)
 	if live && c.Shortcut(0, ui.KeyEscape) {
 		post(func() { o.a.closeOverviews(nil) })
 	}
 	w, h := c.Size()
-	bg := ui.Box(c.Key("dim")).Absolute().Left(0).Top(0).Size(w, h).Background(ui.RGBA(0, 0, 0, overviewDim*spread))
+	bg := ui.Box(c.Key("dim")).Absolute().Left(0).Top(0).Size(w, h).Background(ui.Transparent)
 	if live && bg.Clicked() {
 		post(func() { o.a.closeOverviews(nil) })
 	}
@@ -800,6 +839,59 @@ func (o *overview) view(c *ui.Context) {
 	}
 }
 
+// syncThumbnails places live DWM window images into the flat, fully-open
+// overview. The opening and closing flights retain their captured stills.
+func (o *overview) syncThumbnails() {
+	if o.phase != ovOpen || o.d == nil || o.thumbHWND == 0 {
+		o.hideThumbnails()
+		o.thumbVisible = nil
+		return
+	}
+	o.thumbVisible = make(map[winapi.HWND]bool, len(o.tiles))
+	if o.thumbs == nil { o.thumbs = make(map[winapi.HWND]winapi.Thumbnail) }
+	want := make(map[winapi.HWND]bool, len(o.tiles))
+	for i := range o.tiles {
+		t := &o.tiles[i]
+		h := t.w.HWND
+		if h == 0 || !winapi.IsWindow(h) || t.closing {
+			if th := o.thumbs[h]; th != 0 { th.Hide() }
+			continue
+		}
+		want[h] = true
+		th := o.thumbs[h]
+		if th == 0 {
+			var ok bool
+			th, ok = winapi.RegisterThumbnail(o.thumbHWND, h)
+			if !ok { continue }
+			o.thumbs[h] = th
+		}
+		frame, window := winapi.FrameBounds(h), winapi.WindowRect(h)
+		if frame.Empty() || window.Empty() { th.Hide(); continue }
+		source := winapi.Rect{Left: frame.Left-window.Left, Top: frame.Top-window.Top, Right: frame.Right-window.Left, Bottom: frame.Bottom-window.Top}
+		p := t.slot
+		scale := float32(1)
+		if t.hovered {
+			scale = 1.025
+		}
+		sw, sh := p.w*scale, p.h*scale
+		dest := winapi.Rect{
+			Left: int32(p.x+(p.w-sw)/2)-o.rect.Left,
+			Top: int32(p.y+(p.h-sh)/2)-o.rect.Top,
+			Right: int32(p.x+(p.w+sw)/2)-o.rect.Left,
+			Bottom: int32(p.y+(p.h+sh)/2)-o.rect.Top,
+		}
+		if dest.Empty() || source.Empty() { th.Hide(); continue }
+		th.Show(dest, source, 1)
+		o.thumbVisible[h] = true
+	}
+	for h, th := range o.thumbs { if !want[h] { th.Hide() } }
+}
+
+// hideThumbnails hides all overview thumbnails while preserving registrations.
+func (o *overview) hideThumbnails() {
+	for _, th := range o.thumbs { th.Hide() }
+}
+
 // overlaps reports whether two screen-space poses share any area.
 func overlaps(a, b pose) bool {
 	return a.x < b.x+b.w && b.x < a.x+a.w && a.y < b.y+b.h && b.y < a.y+a.h
@@ -820,6 +912,7 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 			post(func() { o.a.closeOverviews(t) })
 		}
 	}
+	t.hovered = hovered
 	ring, lift := float32(0), float32(1)
 	if hovered {
 		ring, lift = 1, 1.025
@@ -839,8 +932,11 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 	radius := max(min(h*0.03, 10), 3)
 	iconSize := min(max(h*0.2, 26), 48)
 	el.Children(func() {
+		drawPane := o.phase != ovOpen || t.closing || !o.thumbVisible[t.w.HWND]
 		var pane ui.Element
-		if t.still != nil {
+		if !drawPane {
+			// Live DWM content is behind the overview UI.
+		} else if t.still != nil {
 			pane = ui.Image(c.Key("still"), t.still).Absolute().Left(0).Top(0).Size(w, h).Fit(ui.FillBox).Radius(radius)
 		} else {
 			// No still: a frosted pane with the app's icon, as its card shows it.
@@ -859,7 +955,9 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 		if perspective <= 0 {
 			originY, perspective = 0.5, cardPerspective
 		}
-		sh.cast(pane).TransformOrigin(originX, originY).RotateY(at.tilt).Perspective(perspective).Opacity(op)
+		if drawPane {
+			sh.cast(pane).TransformOrigin(originX, originY).RotateY(at.tilt).Perspective(perspective).Opacity(op)
+		}
 		if ring > 0.01 {
 			ui.Box(c.Key("ring")).Absolute().Left(-3).Top(-3).Size(w+6, h+6).Radius(radius+3).
 				Border(3, ringColor).Opacity(ring * op)
@@ -869,7 +967,7 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 		}
 		// The app's icon sits on the bottom edge of its windows spread out,
 		// and its title shows under the one the pointer is on.
-		if t.icon != nil && t.still != nil {
+		if t.icon != nil && (t.still != nil || o.thumbVisible[t.w.HWND]) {
 			ui.Image(c.Key("icon"), t.icon).Absolute().Left((w-iconSize)/2).Top(h-iconSize*0.6).
 				Size(iconSize, iconSize).Opacity(spread * op)
 		}

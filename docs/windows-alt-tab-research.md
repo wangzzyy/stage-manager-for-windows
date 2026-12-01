@@ -1,16 +1,16 @@
 # Windows Alt+Tab 与 DWM 窗口预览研究
 
-> 状态：第一轮资料研究（2026-12-01）。这是 API/架构层面的结论，尚未代表已在本项目目标 Windows 版本上完成实验。
+> 状态：第二轮资料研究（2026-12-02）。这是公开 API 文档层面的结论；目标 Windows 10/11 build 上的源窗口状态矩阵仍待实测。
 >
 > 约束：不使用 Windows Graphics Capture（WGC）；不通过移动窗口位置来刷新预览。
 
 ## 结论先行
 
-1. **Windows 经典 Alt+Tab 的实时缩略图与 DWM thumbnail 机制直接相关。** Microsoft 的 DWM Thumbnail Overview 明确把任务栏 hover 和 Alt+Tab 列为动态缩略图的使用场景，并将缩略图描述为源窗口到目标窗口的动态、持续连接，而不是一次性截图。
+1. **DWM 的动态 thumbnail 关系确实是系统窗口预览技术的一部分。** Microsoft 的 DWM Thumbnail Overview 将任务栏 hover 与 Windows Vista Flip（Alt+Tab）列为示例，并将 thumbnail 描述为源窗口到目标窗口的动态持续连接。但该页面的 Alt+Tab 插图明确是 Vista Flip；它不能单独证明 Windows 10/11 当前 Shell 的全部内部实现。
 2. **DwmRegisterThumbnail / DwmUpdateThumbnailProperties 负责建立和配置显示关系，不负责让源窗口重新绘制。** 注册关系成功不等于源窗口此刻有新帧可供 DWM 合成。
 3. **最小化窗口是另一条路径。** 对设置了 DWMWA_HAS_ICONIC_BITMAP 的窗口，DWM 可通过 WM_DWMSENDICONICTHUMBNAIL 请求静态缩略图，应用再用 DwmSetIconicThumbnail 提供位图；Alt+Tab 聚焦时的放大预览也可能通过 WM_DWMSENDICONICLIVEPREVIEWBITMAP / DwmSetIconicLivePreviewBitmap 提供静态预览。这不是持续视频流。
 4. **目前没有查到公开 Win32 API 能命令 Windows Shell 的 Alt+Tab 为另一个进程的任意窗口持续生成帧。** Shell 自己的任务切换器实现细节不是公开 API 契约；公开给应用的 DWM thumbnail API 才是可依赖的接口。
-5. 因此，Windows Alt+Tab 能实时显示普通未最小化窗口，并不能证明 DWM 会持续刷新被 Stage Manager 停放到屏幕外的源窗口。若源窗口没有继续提交新画面，重复调用 DwmUpdateThumbnailProperties 也不会制造新内容。
+5. **屏幕外源窗口是否继续更新 DWM thumbnail，公开文档没有给出明确保证或禁止。** DwmRegisterThumbnail 的文档要求 source 是顶层窗口，但没有列出必须可见、必须在虚拟屏幕内的条件。因此“停放到屏幕外必然停止 DWM 更新”目前只能是待验证假设，不能当作已证实根因。重复调用 DwmUpdateThumbnailProperties 仍不会命令源应用绘制新帧。
 
 ## 公开机制拆解
 
@@ -27,7 +27,7 @@
 关键边界：
 - DwmRegisterThumbnail 只建立关系，不会立即修改桌面合成。
 - DwmUpdateThumbnailProperties 更新的是缩略图显示属性，不是源窗口的绘制请求。
-- DWM 文档把这种关系描述为动态持续连接，但没有承诺窗口被移到可见桌面之外、被 cloak 或以其他方式停止合成后，仍会持续产生新帧。
+- DWM 文档把这种关系描述为动态持续连接；但没有说明 source HWND 在屏幕外、不可见、最小化或被 cloak 时，关系是否保持更新，也没有给出这些状态下的帧率/保活承诺。
 
 ### B. Iconic thumbnail（最小化/图标化表示）
 
@@ -42,14 +42,14 @@
 
 WM_DWMSENDICONICLIVEPREVIEWBITMAP 与 DwmSetIconicLivePreviewBitmap 用于提供窗口或 tab 的全尺寸预览。Microsoft 文档明确说明，Alt+Tab 窗口获得焦点时也可能显示此预览。
 
-注意命名中的 Live 容易误解：此 API 设置的是 bitmap；文档允许它是 snapshot 或 iconic representation，并非连续视频流。并且只有预览正在被查看时，设置的 bitmap 才会被使用。
+注意命名中的 Live 容易误解：此 API 设置的是 bitmap；文档明确允许它是 snapshot 或 iconic representation，并非连续视频流。DWM 只在预览正在被查看时使用该 bitmap；若应用在未预览时调用，函数仍可能返回成功，但 bitmap 会被丢弃。并且 DWM 只在已请求 live preview、窗口设置 DWMWA_HAS_ICONIC_BITMAP、且 iconic representation 是该窗口唯一表示时，才发送该消息。
 
 ## 与 Stage Manager 当前实现对照
 
 | 场景 | 当前项目行为 | 对预览的影响 |
 |---|---|---|
 | 当前舞台窗口 | 窗口留在桌面可见区域 | DWM 有机会持续获得正常合成帧 |
-| 非当前舞台窗口 | parking.Service.Park 把窗口移到桌面外；停车 flags 含 SWP_NOREDRAW | 源窗口可能不再产生新的可见合成内容，DWM thumbnail 可能停留在旧帧 |
+| 非当前舞台窗口 | parking.Service.Park 把窗口移到桌面外；停车 flags 含 SWP_NOREDRAW | 对 DWM source surface 是否继续更新未知；这是本轮要实测的核心，不可仅凭 flags 推断 |
 | 侧边栏卡片 | 使用离开舞台时拍摄的 PrintWindow 静帧 | 设计上不是实时预览 |
 | 舞台窗口列表 / Overview | 对源 HWND 注册 DWM thumbnail | 目标端正确注册并更新属性，仍依赖源窗口内容本身继续更新 |
 | 最小化窗口 | 项目通常将其排除出舞台管理 | 不能简单借用 iconic thumbnail 机制替代普通 parked-window 的实时内容 |
@@ -67,6 +67,39 @@ Alt+Tab 是一个由 Windows Shell 拥有的系统 UI。它可以使用 DWM 提�
 
 因此不应从“Alt+Tab 看起来可以显示后台窗口”直接推导出“第三方应用可以让任意被移出桌面的 HWND 永远实时更新”。Alt+Tab 通常切换的是仍由系统正常管理的顶层窗口；Stage Manager 的 parked window 则处于不同的窗口位置/绘制生命周期状态。
 
+## 第二轮关键澄清：SWP_NOREDRAW 不等于关闭源窗口渲染
+
+仓库的 parking flags 包含 SWP_NOREDRAW。Microsoft 对 SWP_NOREDRAW 的定义是：在此次 SetWindowPos 操作中不重绘窗口客户区、非客户区以及因移动而露出的父窗口区域，调用方需自行使需要重绘的区域失效/重绘。
+
+这**不能直接等价为**“从此禁止应用继续绘制”或“DWM 停止接收该窗口的新 surface”。应用之后仍可能因自身动画、定时器、显式 InvalidateRect/RedrawWindow、DirectComposition/DirectX present 等原因提交内容。反过来，某些应用可能因不再可见/不再收到有效绘制机会而停帧。结果取决于窗口状态、渲染技术和系统策略。
+
+因此需要修正第一轮的因果链：
+- 已知事实：Stage Manager 把非当前窗口移到屏幕外，并在位置变更时使用 SWP_NOREDRAW。
+- 未知事实：该状态是否让特定应用停止提交 DWM 可见内容；DWM thumbnail 是否因此冻结。
+- 不能声称：SWP_NOREDRAW 本身关闭了窗口后续绘制。
+
+Microsoft 的 SWP_NOREDRAW 说明见 [WINDOWPOS / SWP_NOREDRAW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowpos)。
+
+## DWM thumbnail 对 source HWND 的公开约束
+
+DwmRegisterThumbnail 文档明确要求 destination 与 source 都是顶层窗口；destination 必须是桌面窗口或调用进程拥有的窗口。文档没有列出 source 必须属于调用进程，也没有列出 source 必须当前可见、非最小化或位于虚拟屏幕范围内。
+
+这表示：
+- Stage Manager 把第三方顶层 HWND 作为 source 是 API 设计允许的用法。
+- API 成功注册并不代表 source 在当前状态下持续提交新帧。
+- 对屏幕外、隐藏、最小化、cloaked source 的行为，必须区分“注册能否成功”“缩略图是否可见”“内容是否持续变化”三个独立结果。
+
+## 预览路径的进一步区分
+
+| 用户看到的 UI | 公开机制 / 说明 | 是否实时流 |
+|---|---|---|
+| 普通 DWM thumbnail | DwmRegisterThumbnail + DwmUpdateThumbnailProperties；动态 source-to-destination 关系 | 动态关系；帧更新仍依赖 source 内容 |
+| 任务栏缩略图 / Vista Flip 预览 | DWM Thumbnail Overview 将其列为 DWM thumbnails 的场景 | 文档描述为动态连接 |
+| Alt+Tab 选中窗口的大图 Peek | WM_DWMSENDICONICLIVEPREVIEWBITMAP + DwmSetIconicLivePreviewBitmap | 否；静态 bitmap，可以是 snapshot |
+| Iconic thumbnail | WM_DWMSENDICONICTHUMBNAIL + DwmSetIconicThumbnail | 否；按需静态 bitmap |
+
+注：微软的 DWM Thumbnail Overview 对 Alt+Tab 的示例标注为 Windows Vista Flip。不要将该历史示例扩大解释成现代 Windows 11 Alt+Tab 所有视觉层的实现说明。
+
 ## 下一轮需要做的验证（不先改产品行为）
 
 建议在独立实验程序中，对同一个测试窗口建立 DWM thumbnail，并记录每种状态下缩略图是否继续变化：
@@ -78,10 +111,10 @@ Alt+Tab 是一个由 Windows Shell 拥有的系统 UI。它可以使用 DWM 提�
 5. 窗口位于另一个 Windows 虚拟桌面。
 6. 窗口恢复正常显示。
 
-测试窗口每 100ms 更新一个可识别帧计数器；destination 端只保持一次 thumbnail 注册，不周期性重复设置 properties。这样可以区分“源帧没有更新”和“thumbnail 属性没有刷新”。
+测试窗口每 100ms 更新一个可识别帧计数器（分别用普通 GDI 重绘和 DirectComposition/DirectX 路径）；destination 端只保持一次 thumbnail 注册，不周期性重复设置 properties。每种状态分别记录：注册 HRESULT、DwmQueryThumbnailSourceSize、thumbnail 可见性、帧计数变化。这样可以区分“注册失败”“源帧没有更新”和“thumbnail 属性没有刷新”。
 
 同时记录：
-- Windows build、DWM 状态、窗口 HWND / owner / visibility / iconic / cloaked 状态；
+- Windows build、DWM 状态、窗口 HWND / owner / IsWindowVisible / IsIconic / DWMWA_CLOAKED 状态与 GetWindowRect；
 - DWM thumbnail 是否仍可见、帧计数是否前进；
 - 恢复显示后是否自动恢复实时更新；
 - 不同渲染路径（GDI、DirectComposition、DirectX）是否有差异。
@@ -90,11 +123,11 @@ Alt+Tab 是一个由 Windows Shell 拥有的系统 UI。它可以使用 DWM 提�
 
 在“不使用 WGC、不移动窗口位置”的限制下：
 
-- **继续调整 DWM thumbnail properties：** 不能解决源窗口不提交新帧的问题。
+- **继续调整 DWM thumbnail properties：** 只能改变目标端显示属性；若实验确认 source surface 已停止变化，它不能凭空生成新帧。
 - **调用 DwmFlush：** 只能等待 DWM 合成，不会命令源应用绘制。
 - **Iconic thumbnail API：** 只能提供静态位图，且需要目标窗口自身响应 DWM 消息；不能替第三方窗口生成实时帧。
 - **PrintWindow：** 可作为静态捕获路径，但不是 Alt+Tab 使用的连续 DWM thumbnail，也不保证所有应用支持。
-- **最值得先做的事：** 完成上述状态矩阵实验，尤其验证“被移出屏幕”与“被 cloak”对 DWM 源帧的影响，再决定是否存在不改变位置的窗口状态方案。没有实验结果前，不建议继续提交猜测性的 DWM ABI 或刷新调用改动。
+- **最值得先做的事：** 完成上述状态矩阵实验，特别把“屏幕外”与“隐藏 / 最小化 / cloak”分开测。没有实验结果前，不应认定 parked window 停帧就是 DWM 不支持屏幕外 source，也不建议继续提交猜测性的 DWM ABI 或刷新调用改动。
 
 ## 参考资料
 
@@ -103,5 +136,5 @@ Alt+Tab 是一个由 Windows Shell 拥有的系统 UI。它可以使用 DWM 提�
 3. Microsoft Learn — [WM_DWMSENDICONICTHUMBNAIL](https://learn.microsoft.com/en-us/windows/win32/dwm/wm-dwmsendiconicthumbnail)：DWM 请求应用提供静态 iconic thumbnail 的条件和流程。
 4. Microsoft Learn — [DwmSetIconicThumbnail](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmseticonicthumbnail)：设置静态 iconic thumbnail。
 5. Microsoft Learn — [DwmSetIconicLivePreviewBitmap](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmseticoniclivepreviewbitmap)：设置任务栏/Alt+Tab 可用的静态全尺寸预览。
-6. Microsoft Learn — [DWM Messages](https://learn.microsoft.com/en-us/windows/win32/dwm/dwm-messages)：DWM 消息列表。
+6. Microsoft Learn — [DWM Messages](https://learn.microsoft.com/en-us/windows/win32/dwm/dwm-messages)：DWM 消息列表。\n8. Microsoft Learn — [WINDOWPOS / SWP_NOREDRAW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowpos)：SWP_NOREDRAW 只规定此次窗口位置操作的重绘行为。
 7. 研究线索（非 Microsoft 契约）— [dumb-alt-tab research](https://github.com/skeeto/dumb-alt-tab/blob/master/docs/alt-tab-research.md)：第三方 Alt+Tab 替代实现对窗口枚举、foreground hook、DWM thumbnail 与 PrintWindow 的拆解；只作交叉参考，不视为 Windows Shell 内部实现的权威说明。

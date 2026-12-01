@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	gap = 160
 	// No redraw: Windows does not paint windows off the desktop, so one
 	// coming back would erase and repaint everything, and apps that paint
 	// asynchronously would flash blank. Without it the window keeps the
@@ -106,7 +105,7 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 // Count is how many windows are parked.
 func (s *Service) Count() int { return len(s.parked) }
 
-// Park moves a window, and the dialogs it owns, off the desktop asynchronously.
+// Park moves a window and its owned dialogs onto the Parsec parking display.
 func (s *Service) Park(h winapi.HWND) bool { return s.vdd != nil && s.park(h, move) }
 
 // ParkImmediate parks synchronously. Use when a window is being converted
@@ -458,9 +457,8 @@ func (s *Service) RestoreAll() {
 	s.save()
 }
 
-// CollectEscaped forgets windows that closed and returns the parked
-// windows something else moved back onto the desktop, as Windows does when
-// it re-maximizes windows after the work area changes.
+// CollectEscaped forgets closed windows and returns parked windows that
+// have been moved back onto a physical display by another component.
 func (s *Service) CollectEscaped() []winapi.HWND {
 	var escaped []winapi.HWND
 	changed := false
@@ -605,8 +603,8 @@ func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
 	return home, spotFor(home)
 }
 
-// spotFor picks a place off the desktop whose nearest display is still
-// the window's own, so that apps aware of per-monitor DPI never rescale.
+// spotFor maps a window onto the Parsec monitor, retaining its relative
+// position within its source monitor where the virtual display permits.
 func hasVDDMonitor() bool { _, ok := winapi.ParsecMonitor(); return ok }
 
 func spotFor(home winapi.Rect) winapi.Point {

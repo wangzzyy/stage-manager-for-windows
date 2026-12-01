@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -114,6 +115,7 @@ func registerClass(name string,cb uintptr)error{
 	r,_,e:=registerClassEx.Call(uintptr(unsafe.Pointer(&wc)));if r==0{return fmt.Errorf("RegisterClassExW(%s): %v",name,e)};return nil
 }
 func main(){
+	runtime.LockOSThread()
 	cb:=syscall.NewCallback(wndProc)
 	if err:=registerClass("DWMThumbLabMain",cb);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
 	if err:=registerClass("DWMThumbLabSource",cb);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}

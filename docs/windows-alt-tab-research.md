@@ -225,3 +225,43 @@ Microsoft 的 DWMWINDOWATTRIBUTE 文档列出 DWMWA_FREEZE_REPRESENTATION：设�
 10. Microsoft Learn — [IVirtualDesktopManager](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ivirtualdesktopmanager)：公开虚拟桌面查询接口。
 11. 研究线索（非 Microsoft 契约）— [Win32 API Reference: Implementing a Classic-Style Alt-Tab Switcher on Windows 10/11](https://github.com/skeeto/dumb-alt-tab/blob/master/docs/alt-tab-research.md)：窗口枚举、MRU、cloaking 与 DWM thumbnail 的组合实践。
 12. Microsoft Learn — [DWM Thumbnail Overview](https://learn.microsoft.com/en-us/windows/win32/dwm/thumbnail-ovw)：动态 thumbnail 关系及 Alt+Tab 历史说明。
+
+
+## 第四轮：独立 DWM 实验程序
+
+已新增一个只作用于自身测试窗口的最小实验程序：
+
+- 源码：`stage_mgr_go/cmd/dwmthumb-lab/main_windows.go`
+- 使用说明：`stage_mgr_go/cmd/dwmthumb-lab/README.md`
+- 运行：在 Windows 上进入 `stage_mgr_go`，执行 `go run ./cmd/dwmthumb-lab`。
+
+程序创建一个 GDI 源窗口，每 100ms 递增帧编号并改变背景颜色；另一个目标窗口只注册一次 DWM thumbnail。没有 WGC，也没有定时重复调用 DwmUpdateThumbnailProperties。快捷键可分别测试 SW_HIDE、最小化、DWMWA_CLOAK，以及 DWMWA_FREEZE_REPRESENTATION 开关。
+
+### 重要的安全边界
+
+实验程序只对自己创建的 source HWND 调用隐藏、最小化、cloak 和 freeze；不会枚举、移动、隐藏、最小化或 cloak 其他进程的窗口。按照“不动窗口位置”的约束，本版没有实现屏幕外移动测试。遮挡测试要求用户手动用另一个窗口盖住实验 source，不需要程序移动 source。
+
+### 属性编号核对
+
+Microsoft 当前 DWMWINDOWATTRIBUTE 枚举顺序为：
+- DWMWA_CLOAK = 13
+- DWMWA_CLOAKED = 14（只读）
+- DWMWA_FREEZE_REPRESENTATION = 15
+
+**注意：** 枚举从 DWMWA_NCRENDERING_ENABLED = 1 开始计数，不能直接把 C 枚举从 0 开始的数组下标当作属性值。实验程序应使用真正的属性数值 13 和 15。请以目标 Windows SDK 头文件和 Microsoft Learn 为准。
+
+### 当前实验程序的覆盖范围
+
+第一版只测 GDI 定时重绘，不代表 DirectComposition / DirectX 的 present 行为。实验结果必须同时观察源窗口本身的帧编号和 DWM thumbnail：源窗口画面不变时，不能据此断定 DWM 缩略图传输冻结。后续若 GDI 测试确认有差异，再扩展 DirectComposition/DirectX source。
+
+### 运行记录模板
+
+每次测试记录：
+- Windows edition、版本、OS build、DPI、显示器数量；
+- 测试按键与 source 状态（visible / hidden / iconic / cloaked / freeze）；
+- source 窗口帧编号是否继续变化；
+- thumbnail 帧编号是否继续变化；
+- 恢复后是否自动恢复；
+- 是否重启过实验程序，以及 DWM 是否重新注册 thumbnail。
+
+程序本身不自动判断“冻结”，避免将系统动画、窗口未重绘或实验窗口被遮挡误判成 DWM 缩略图故障。

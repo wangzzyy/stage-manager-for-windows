@@ -50,7 +50,6 @@ type parked struct {
 	Owner    winapi.HWND // the window it went with, for a dialog
 	VDDIndex int         // Parsec driver index used by this window
 	At       time.Time
-	Topmost  bool // original WS_EX_TOPMOST state
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
@@ -106,10 +105,6 @@ func (s *Service) EnforceExclusive() {
 		return
 	}
 	s.lastExclusiveSweep = time.Now()
-	// Reassert the topmost band if another application raised a window above it.
-	for h := range s.parked {
-		if !s.lifted[h] && winapi.IsWindow(h) && winapi.IsWindowVisible(h) { keepParkedAbove(h) }
-	}
 	vdds := winapi.ParsecMonitors()
 	if len(vdds) == 0 {
 		return
@@ -182,20 +177,6 @@ func nearestPhysicalMonitor(r winapi.Rect) winapi.Monitor {
 }
 
 
-// keepParkedAbove raises a parked window to the topmost z-order band.
-// Its original topmost state is restored when the window leaves the VDD.
-func keepParkedAbove(h winapi.HWND) {
-	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate | winapi.SwpNoRedraw
-	winapi.SetWindowPos(h, winapi.HwndTopmost, 0, 0, 0, 0, flags)
-}
-
-func restoreTopmost(h winapi.HWND, wasTopmost bool) {
-	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate | winapi.SwpNoRedraw
-	after := winapi.HwndNoTopmost
-	if wasTopmost { after = winapi.HwndTopmost }
-	winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags)
-}
-
 // IsParked reports whether a window is parked.
 func (s *Service) IsParked(h winapi.HWND) bool { _, ok := s.parked[h]; return ok }
 
@@ -232,13 +213,12 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 		s.logf("park %x %q refused: no matching Parsec display: %v", h, winapi.Title(h), err)
 		return false
 	}
-	spot := spotForMonitor(home, slot.Monitor)
+	spot := s.spotForMonitor(home, slot.Monitor, slot.Index)
 	if !moveImmediate(h, spot) {
 		s.pool.release(slot.Index)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, VDDIndex: slot.Index, At: time.Now(), Topmost: winapi.ExStyle(h)&winapi.WsExTopmost != 0}
-	keepParkedAbove(h)
+	s.parked[h] = parked{Home: home, Spot: spot, VDDIndex: slot.Index, At: time.Now()}
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
 	dx, dy := spot.X-from.Left, spot.Y-from.Top
 	shiftX, shiftY := home.Left-from.Left, home.Top-from.Top
@@ -322,7 +302,6 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	for w, p := range s.parked {
 		if w == h || p.Owner == h {
 			delete(s.parked, w)
-			restoreTopmost(w, p.Topmost)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
 			release = append(release, p.VDDIndex)
 		}
@@ -537,7 +516,6 @@ func (s *Service) Lift(h winapi.HWND) {
 	dx, dy := home.Left-root.Home.Left, home.Top-root.Home.Top
 	for w, p := range s.parked {
 		if (w == h || p.Owner == h) && !s.lifted[w] {
-			restoreTopmost(w, p.Topmost)
 			land(w, winapi.Point{X: p.Home.Left + dx, Y: p.Home.Top + dy})
 			p.At = time.Now()
 			s.parked[w] = p
@@ -551,7 +529,6 @@ func (s *Service) Lower() {
 	for w := range s.lifted {
 		if p, ok := s.parked[w]; ok {
 			move(w, p.Spot)
-			keepParkedAbove(w)
 			p.At = time.Now()
 			s.parked[w] = p
 		}
@@ -563,7 +540,6 @@ func (s *Service) Lower() {
 func (s *Service) RestoreAll() {
 	for h, p := range s.parked {
 		if winapi.IsWindow(h) {
-			restoreTopmost(h, p.Topmost)
 			home := onDesktop(p.Home)
 			s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
 			winapi.Redraw(h)
@@ -624,7 +600,6 @@ type entry struct {
 	Handle       uint64
 	HomeX, HomeY int32
 	SpotX, SpotY int32
-	Topmost bool `json:"topmost,omitempty"`
 }
 
 // Recover brings back the windows a previous run left parked.
@@ -661,7 +636,6 @@ func restoreJournal(path string) int {
 			continue
 		}
 		home := onDesktop(winapi.Rect{Left: e.HomeX, Top: e.HomeY, Right: e.HomeX + r.W(), Bottom: e.HomeY + r.H()})
-		restoreTopmost(h, e.Topmost)
 		place(h, winapi.Point{X: home.Left, Y: home.Top})
 		winapi.Redraw(h)
 		n++
@@ -717,13 +691,12 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 		s.logf("park %x %q refused: no matching Parsec display: %v", h, winapi.Title(h), err)
 		return false
 	}
-	spot := spotForMonitor(home, slot.Monitor)
+	spot := s.spotForMonitor(home, slot.Monitor, slot.Index)
 	if !mover(h, spot) {
 		s.pool.release(slot.Index)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, VDDIndex: slot.Index, At: time.Now(), Topmost: winapi.ExStyle(h)&winapi.WsExTopmost != 0}
-	keepParkedAbove(h)
+	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, VDDIndex: slot.Index, At: time.Now()}
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), r, home, spot, owner)
 	return true
 }
@@ -737,13 +710,66 @@ func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
 
 // spotForMonitor preserves the window's offset within its source monitor,
 // fitting it inside the configuration-matched Parsec virtual monitor.
-func spotForMonitor(home winapi.Rect, vddMonitor winapi.Monitor) winapi.Point {
+func (s *Service) spotForMonitor(home winapi.Rect, vddMonitor winapi.Monitor, vddIndex int) winapi.Point {
 	homeMonitor := winapi.MonitorInfo(winapi.MonitorFromRect(home))
 	x := vddMonitor.Work.Left + home.Left - homeMonitor.Work.Left
 	y := vddMonitor.Work.Top + home.Top - homeMonitor.Work.Top
-	r := winapi.Rect{Left:x, Top:y, Right:x+home.W(), Bottom:y+home.H()}
-	fitted := winapi.FitInto(r, vddMonitor.Handle)
-	return winapi.Point{X:fitted.Left, Y:fitted.Top}
+	base := winapi.Rect{Left:x, Top:y, Right:x+home.W(), Bottom:y+home.H()}
+	base = winapi.FitInto(base, vddMonitor.Handle)
+	return s.spreadSpot(base, home.W(), home.H(), vddIndex, vddMonitor)
+}
+
+// spreadSpot searches the virtual work area for a position that avoids
+// complete overlap with any other parked window. It keeps each window's
+// original size and prefers the source-relative position when available.
+func (s *Service) spreadSpot(base winapi.Rect, width, height int32, vddIndex int, monitor winapi.Monitor) winapi.Point {
+	work := monitor.Work
+	maxX, maxY := work.Right-width, work.Bottom-height
+	if maxX < work.Left { maxX = work.Left }
+	if maxY < work.Top { maxY = work.Top }
+	clamp := func(v, lo, hi int32) int32 { return min(max(v, lo), hi) }
+	baseX, baseY := clamp(base.Left, work.Left, maxX), clamp(base.Top, work.Top, maxY)
+	const step int32 = 64
+	xs, ys := []int32{baseX}, []int32{baseY}
+	for x := work.Left; x <= maxX; x += step { if x != baseX { xs = append(xs, x) } }
+	if xs[len(xs)-1] != maxX { xs = append(xs, maxX) }
+	for y := work.Top; y <= maxY; y += step { if y != baseY { ys = append(ys, y) } }
+	if ys[len(ys)-1] != maxY { ys = append(ys, maxY) }
+
+	occupied := make([]winapi.Rect, 0, len(s.parked))
+	for h, p := range s.parked {
+		if p.VDDIndex != vddIndex || !winapi.IsWindow(h) { continue }
+		r := at(h)
+		if !r.Empty() { occupied = append(occupied, r) }
+	}
+	best := winapi.Point{X:baseX, Y:baseY}
+	bestContainment, bestOverlap, bestDistance := int64(1<<60), int64(1<<60), int64(1<<60)
+	for _, y := range ys {
+		for _, x := range xs {
+			candidate := winapi.Rect{Left:x, Top:y, Right:x+width, Bottom:y+height}
+			var containment, overlap int64
+			for _, other := range occupied {
+				if containsRect(candidate, other) || containsRect(other, candidate) { containment++ }
+				if candidate.Intersects(other) {
+					left, top := max(candidate.Left, other.Left), max(candidate.Top, other.Top)
+					right, bottom := min(candidate.Right, other.Right), min(candidate.Bottom, other.Bottom)
+					overlap += int64(right-left) * int64(bottom-top)
+				}
+			}
+			dx, dy := int64(x-baseX), int64(y-baseY)
+			distance := dx*dx + dy*dy
+			if containment < bestContainment || containment == bestContainment && (overlap < bestOverlap || overlap == bestOverlap && distance < bestDistance) {
+				best = winapi.Point{X:x, Y:y}
+				bestContainment, bestOverlap, bestDistance = containment, overlap, distance
+				if containment == 0 && overlap == 0 { return best }
+			}
+		}
+	}
+	return best
+}
+
+func containsRect(outer, inner winapi.Rect) bool {
+	return outer.Left <= inner.Left && outer.Top <= inner.Top && outer.Right >= inner.Right && outer.Bottom >= inner.Bottom
 }
 
 // move takes a window to p, keeping its place in the z-order.
@@ -768,7 +794,7 @@ func (s *Service) save() {
 	}
 	entries := make([]entry, 0, len(s.parked))
 	for h, p := range s.parked {
-		entries = append(entries, entry{Handle:uint64(h), HomeX:p.Home.Left, HomeY:p.Home.Top, SpotX:p.Spot.X, SpotY:p.Spot.Y, Topmost:p.Topmost})
+		entries = append(entries, entry{Handle:uint64(h), HomeX:p.Home.Left, HomeY:p.Home.Top, SpotX:p.Spot.X, SpotY:p.Spot.Y})
 	}
 	data, _ := json.Marshal(entries)
 	// Parking still works without the journal; only recovery is lost.

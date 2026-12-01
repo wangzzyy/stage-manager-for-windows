@@ -66,14 +66,19 @@ func PlanVirtualDisplayCoverage(virtualScreen winapi.Rect, displays []winapi.Rec
 	if !validCoverageRect(virtualScreen) {
 		return CoveragePlan{}, errors.New("virtual screen is empty")
 	}
+	for i, display := range displays {
+		if !validCoverageRect(display) {
+			return CoveragePlan{}, fmt.Errorf("active display %d has an invalid rectangle", i)
+		}
+	}
 	if len(windows) == 0 {
 		return CoveragePlan{}, errors.New("no parked windows to cover")
 	}
 
 	var union winapi.Rect
 	for i, window := range windows {
-		if window.Rect.Empty() {
-			return CoveragePlan{}, fmt.Errorf("window %x has an empty rectangle", window.HWND)
+		if !validCoverageRect(window.Rect) {
+			return CoveragePlan{}, fmt.Errorf("window %x has an invalid rectangle", window.HWND)
 		}
 		for _, display := range displays {
 			if display.Intersects(window.Rect) {
@@ -97,7 +102,7 @@ func PlanVirtualDisplayCoverage(virtualScreen winapi.Rect, displays []winapi.Rec
 	}
 	var candidates []candidate
 	add := func(side string, r winapi.Rect) {
-		if r.Empty() {
+		if !validCoverageRect(r) {
 			return
 		}
 		// Reject a proposal that would cover any currently active display.

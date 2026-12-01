@@ -117,7 +117,7 @@ func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.vdd != nil && s.p
 // rectangle as it exits; sampling WindowRect afterwards would then both add
 // latency before moving the window and record the wrong place as its home.
 func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
-	if s.vdd == nil || s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
+	if s.vdd == nil || !hasVDDMonitor() || s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
 		from.Empty() || !winapi.OnAnyMonitor(from) {
 		return false
 	}
@@ -575,7 +575,7 @@ func (s *Service) parkOne(h, owner winapi.HWND, place func(r winapi.Rect) (home 
 }
 
 func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (home winapi.Rect, spot winapi.Point), mover func(winapi.HWND, winapi.Point) bool) bool {
-	if !winapi.IsWindow(h) || winapi.IsIconic(h) {
+	if s.vdd == nil || !hasVDDMonitor() || !winapi.IsWindow(h) || winapi.IsIconic(h) {
 		s.logf("park %x %q refused: minimized or gone", h, winapi.Title(h))
 		return false
 	}
@@ -605,6 +605,8 @@ func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
 
 // spotFor picks a place off the desktop whose nearest display is still
 // the window's own, so that apps aware of per-monitor DPI never rescale.
+func hasVDDMonitor() bool { _, ok := winapi.ParsecMonitor(); return ok }
+
 func spotFor(home winapi.Rect) winapi.Point {
 	// Place the window inside Parsec's virtual monitor, preserving its
 	// offset within its original physical monitor. Never use off-screen space.

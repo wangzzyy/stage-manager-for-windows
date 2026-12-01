@@ -96,7 +96,7 @@ func (c *Catalog) Windows() []Window {
 	var out []Window
 	seen := map[uint32]bool{}
 	winapi.EnumWindows(func(h winapi.HWND) bool {
-		if w, ok := c.inspect(h, fg, false); ok {
+		if w, ok := c.inspect(h, fg, false); ok && altTabRepresentative(h, winapi.ExStyle(h)) {
 			out = append(out, w)
 			seen[w.PID] = true
 		}
@@ -107,18 +107,10 @@ func (c *Catalog) Windows() []Window {
 			delete(c.apps, pid)
 		}
 	}
-	listed := make(map[winapi.HWND]bool, len(out))
-	for _, w := range out {
-		listed[w.HWND] = true
+	for i := range out {
+		out[i].Z = i
 	}
-	kept := out[:0]
-	for _, w := range out {
-		if !ownedByListed(w.HWND, listed) {
-			w.Z = len(kept)
-			kept = append(kept, w)
-		}
-	}
-	return kept
+	return out
 }
 
 // Movable lists the windows a person moves around: those Windows lists, the
@@ -136,15 +128,57 @@ func (c *Catalog) Movable() []winapi.HWND {
 	return out
 }
 
-func ownedByListed(h winapi.HWND, listed map[winapi.HWND]bool) bool {
-	o := winapi.Owner(h)
-	for i := 0; o != 0 && i < 16; i++ {
-		if listed[o] {
-			return true
-		}
-		o = winapi.Owner(o)
+// altTabRepresentative follows the shell's representative-window rule:
+// an owner cluster contributes its root owner, unless its last active popup
+// is visible, in which case that popup represents the cluster. APPWINDOW
+// explicitly opts a window out of its owner relationship.
+func altTabRepresentative(h winapi.HWND, exStyle uint32) bool {
+	return altTabRepresentativeBy(h, exStyle, winapi.RootOwner, winapi.LastActivePopup, winapi.IsWindowVisible)
+}
+
+func altTabRepresentativeBy(
+	h winapi.HWND,
+	exStyle uint32,
+	rootOwner, lastActivePopup func(winapi.HWND) winapi.HWND,
+	visible func(winapi.HWND) bool,
+) bool {
+	if exStyle&winapi.WsExAppWindow != 0 {
+		return true
 	}
-	return false
+
+	root := rootOwner(h)
+	if root == 0 {
+		root = h
+	}
+
+	// Follow the complete last-active-popup chain. The current walk
+	// window remains the representative when its popup is visible;
+	// only hidden popups advance the walk to the next owner in the chain.
+	// A visited set and a hard limit protect enumeration from stale or
+	// cyclic HWND relationships.
+	walk := root
+	visited := map[winapi.HWND]struct{}{walk: {}}
+	for steps := 0; steps < 64; steps++ {
+		popup := lastActivePopup(walk)
+		if popup == 0 || popup == walk {
+			break
+		}
+		if visible(popup) {
+			break
+		}
+		if _, ok := visited[popup]; ok {
+			// A malformed cycle has no reliable popup representative;
+			// fall back to the root owner deterministically.
+			walk = root
+			break
+		}
+		visited[popup] = struct{}{}
+		walk = popup
+		if steps == 63 {
+			walk = root
+		}
+	}
+	return walk == h
 }
 
 // inspect tells whether a window is an application window, and floating

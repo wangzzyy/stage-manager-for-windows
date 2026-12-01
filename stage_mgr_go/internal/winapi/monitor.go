@@ -121,7 +121,18 @@ func isParsecVDD(name string) bool {
 		if !strings.EqualFold(syscall.UTF16ToString(d.DeviceName[:]), name) { continue }
 		id := strings.ToUpper(syscall.UTF16ToString(d.DeviceID[:]))
 		desc := strings.ToUpper(syscall.UTF16ToString(d.DeviceString[:]))
-		return strings.Contains(id, "ROOT\\PARSEC\\VDA") || strings.Contains(desc, "PARSEC VIRTUAL DISPLAY ADAPTER")
+		if strings.Contains(id, "ROOT\\PARSEC\\VDA") || strings.Contains(desc, "PARSEC VIRTUAL DISPLAY ADAPTER") {
+			return true
+		}
+		// Some Windows builds expose the adapter ID only on its child monitor.
+		child := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ = procEnumDisplayDevices.Call(uintptr(unsafe.Pointer(&d.DeviceName[0])), 0, uintptr(unsafe.Pointer(&child)), 0)
+		if ok != 0 {
+			monitorID := strings.ToUpper(syscall.UTF16ToString(child.DeviceID[:]))
+			monitorName := strings.ToUpper(syscall.UTF16ToString(child.DeviceString[:]))
+			return strings.Contains(monitorID, "PSCCDD0") || strings.Contains(monitorName, "PARSECVDA")
+		}
+		return false
 	}
 }
 

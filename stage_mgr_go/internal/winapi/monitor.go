@@ -172,6 +172,9 @@ func parsecMonitorIndex(name string) (int, bool) {
 		ok, _, _ = procEnumDisplayDevices.Call(uintptr(unsafe.Pointer(&adapter.DeviceName[0])), 0, uintptr(unsafe.Pointer(&child)), 1)
 		if ok == 0 { return 0, false }
 		id := strings.ToUpper(syscall.UTF16ToString(child.DeviceID[:]))
+		if !strings.Contains(id, "UID") {
+			id = strings.ToUpper(syscall.UTF16ToString(child.DeviceKey[:]))
+		}
 		pos := strings.Index(id, "UID")
 		if pos < 0 { return 0, false }
 		value := strings.TrimLeft(id[pos+3:], "_-")

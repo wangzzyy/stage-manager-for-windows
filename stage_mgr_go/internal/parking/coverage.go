@@ -52,12 +52,18 @@ func (s *Service) SnapshotCoverage() CoverageSnapshot {
 	return snapshot
 }
 
+// validCoverageRect checks dimensions in int64: winapi.Rect.Empty uses int32
+// subtraction, which can overflow for malformed or extreme input coordinates.
+func validCoverageRect(r winapi.Rect) bool {
+	return int64(r.Right)-int64(r.Left) > 0 && int64(r.Bottom)-int64(r.Top) > 0
+}
+
 // PlanVirtualDisplayCoverage proposes one rectangular display attached to
 // the current virtual-screen edge that contains every supplied parked HWND.
 // It supports windows parked on one common side only. The result is a
 // geometric proposal, not proof that Windows/IddCx accepts the topology.
 func PlanVirtualDisplayCoverage(virtualScreen winapi.Rect, displays []winapi.Rect, windows []CoverageWindow) (CoveragePlan, error) {
-	if virtualScreen.Empty() {
+	if !validCoverageRect(virtualScreen) {
 		return CoveragePlan{}, errors.New("virtual screen is empty")
 	}
 	if len(windows) == 0 {

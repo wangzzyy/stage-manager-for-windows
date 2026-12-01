@@ -58,26 +58,24 @@ func (p *displayPool) acquire(source winapi.Monitor) (*pooledDisplay, error) {
 		return nil, fmt.Errorf("Parsec VDD pool limit (%d displays) reached", maxPooledDisplays)
 	}
 
-	before := map[string]bool{}
-	for _, m := range winapi.ParsecMonitors() { before[m.Device] = true }
-	indices := p.driver.DisplayIndices()
 	idx, err := p.driver.AddDisplay()
 	if err != nil { return nil, err }
-	// Windows enumerates the child monitor asynchronously after IOCTL_ADD.
+	// Resolve by the Parsec driver index encoded in the Windows monitor UID,
+	// never by DISPLAYn or by whichever monitor happened to appear last.
 	var target winapi.Monitor
 	deadline := time.Now().Add(5*time.Second)
 	for time.Now().Before(deadline) {
-		for _, m := range winapi.ParsecMonitors() {
-			if !before[m.Device] { target = m; break }
+		if m, ok := winapi.ParsecMonitorForIndex(idx); ok {
+			target = m
+			break
 		}
-		if target.Device != "" { break }
 		time.Sleep(50*time.Millisecond)
 	}
-	_ = indices
 	if target.Device == "" {
 		_ = p.driver.RemoveDisplay(idx)
-		return nil, fmt.Errorf("Parsec VDD display %d was created but Windows did not enumerate its monitor", idx)
+		return nil, fmt.Errorf("Parsec VDD display %d was created but its Windows monitor UID could not be resolved", idx)
 	}
+
 	mode := winapi.DisplayMode{Width:key.Width, Height:key.Height, Frequency:key.Frequency, Orientation:key.Orientation}
 	if err := winapi.SetDisplayMode(target.Device, mode); err != nil {
 		_ = p.driver.RemoveDisplay(idx)

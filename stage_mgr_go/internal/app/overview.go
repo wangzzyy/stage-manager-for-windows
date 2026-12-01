@@ -885,7 +885,7 @@ func (o *overview) syncThumbnails() {
 		if t.hovered {
 			scale = 1.025
 		}
-		sw, sh := p.w*scale, p.h*scale
+		sw, sh := p.w*float64(scale), p.h*float64(scale)
 		dest := winapi.Rect{
 			Left: int32(p.x+(p.w-sw)/2)-o.rect.Left,
 			Top: int32(p.y+(p.h-sh)/2)-o.rect.Top,

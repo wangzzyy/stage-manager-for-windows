@@ -32,7 +32,7 @@ func TestPlanVirtualDisplayCoverageRejectsMixedSides(t *testing.T) {
 		{HWND: 1, Rect: winapi.Rect{Left: 2700, Top: 0, Right: 3000, Bottom: 400}},
 		{HWND: 2, Rect: winapi.Rect{Left: -400, Top: 0, Right: -100, Bottom: 400}},
 	}
-	if _, err := PlanVirtualDisplayCoverage(virtual, windows); err == nil {
+	if _, err := PlanVirtualDisplayCoverage(virtual, []winapi.Rect{{Left: 0, Top: 0, Right: 2560, Bottom: 1440}}, windows); err == nil {
 		t.Fatal("expected mixed-side layout to be rejected")
 	}
 }

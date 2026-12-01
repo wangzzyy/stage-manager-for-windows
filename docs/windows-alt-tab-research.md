@@ -139,3 +139,89 @@ DwmRegisterThumbnail 文档明确要求 destination 与 source 都是顶层窗�
 5. Microsoft Learn — [DwmSetIconicLivePreviewBitmap](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmseticoniclivepreviewbitmap)：设置任务栏/Alt+Tab 可用的静态全尺寸预览。
 6. Microsoft Learn — [DWM Messages](https://learn.microsoft.com/en-us/windows/win32/dwm/dwm-messages)：DWM 消息列表。\n8. Microsoft Learn — [WINDOWPOS / SWP_NOREDRAW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowpos)：SWP_NOREDRAW 只规定此次窗口位置操作的重绘行为。
 8. 研究线索（非 Microsoft 契约）— [dumb-alt-tab research](https://github.com/skeeto/dumb-alt-tab/blob/master/docs/alt-tab-research.md)：第三方 Alt+Tab 替代实现对窗口枚举、foreground hook、DWM thumbnail 与 PrintWindow 的拆解；只作交叉参考，不视为 Windows Shell 内部实现的权威说明。
+
+## 第三轮：Alt+Tab 的窗口集合、预览来源与冻结表示
+
+### 1. Alt+Tab 至少包含两个不同子系统
+
+应将“哪些窗口出现在 Alt+Tab”与“选中窗口时显示什么画面”分开：
+
+- **窗口集合 / MRU / 激活**：决定候选窗口、顺序、前台切换与恢复行为。
+- **预览呈现**：决定缩略图和选中项的大图从哪里来、是否动态更新。
+
+第三方经典 Alt+Tab 替代实现的研究给出一套可行的近似枚举流程：EnumWindows；结合 WS_EX_TOOLWINDOW / WS_EX_APPWINDOW；沿 GA_ROOTOWNER 与 GetLastActivePopup 处理 owner/弹出窗口；检查 DWMWA_CLOAKED；通过 EVENT_SYSTEM_FOREGROUND 维护 MRU；最后用 DwmRegisterThumbnail 显示实时预览。该研究是有价值的 Windows 10/11 实作观察，但不是 Shell 的官方算法说明，也不能证明现代系统 Alt+Tab 内部完全采用同样流程。
+
+对 Stage Manager 的启发：如果要对照 Alt+Tab，不能只看 DWM thumbnail。还要记录窗口是否会被 Shell 视为可切换窗口，以及它是否被 cloak / 位于非当前虚拟桌面。窗口被过滤出 Alt+Tab 列表，与它的 DWM thumbnail 是否仍能更新，是两个不同问题。
+
+### 2. 虚拟桌面与 cloak 是独立维度
+
+DWMWA_CLOAKED 可报告窗口被应用、Shell 或 owner 继承方式 cloak。Cloak 不是简单的“移到屏幕外”，也不等同于最小化。Shell 可用 cloak 表达窗口在当前桌面不可见等状态。
+
+公开 IVirtualDesktopManager 提供 IsWindowOnCurrentVirtualDesktop 查询；更深入的虚拟桌面内部 COM（例如 Immersive Shell 的 IVirtualDesktopManagerInternal）属于未公开接口，IID/ABI 会随 Windows build 改变，不应作为稳定修复依赖。
+
+因此实验矩阵应同时记录：
+- GetWindowRect 是否在虚拟屏幕边界内；
+- IsWindowVisible / IsIconic；
+- DWMWA_CLOAKED 的值；
+- IVirtualDesktopManager::IsWindowOnCurrentVirtualDesktop；
+- DWM thumbnail 中帧计数是否继续变化。
+
+不能把“Alt+Tab 不显示该窗口”直接解释为“DWM 不再更新该窗口”。
+
+### 3. 新发现：DWMWA_FREEZE_REPRESENTATION
+
+Microsoft 的 DWMWINDOWATTRIBUTE 文档列出 DWMWA_FREEZE_REPRESENTATION：设置后冻结窗口当前 thumbnail image，不再让 thumbnail 随窗口内容更新。
+
+这与本项目的故障表象高度相关，值得作为实验变量，但当前代码搜索没有发现项目设置该属性的调用。因此：
+- 目前没有证据表明 Stage Manager 主动冻结了 source representation；
+- 应在独立实验中显式比较该属性 FALSE / TRUE / FALSE；
+- 每轮实验都要确保属性状态可读回或由测试程序记录，避免把冻结状态误判为窗口停绘；
+- 不应在产品代码里贸然设置该属性；它的语义是冻结，不是刷新。
+
+### 4. 对现有代码注释的准确性提醒
+
+当前 `stage_mgr_go/internal/winapi/thumbnail.go` 的 Thumbnail 注释写着“live ... even while the window is off the desktop”。这句话超出了公开 API 文档能够保证的范围。DWM thumbnail 文档说明它是动态关系，但没有承诺 source HWND 位于屏幕外时仍持续收到新帧。
+
+这只是注释准确性问题，不构成已确认的运行时 bug。本轮按“只继续研究 .md”的要求，不修改程序代码；后续如改注释，应改成“DWM 合成的动态窗口预览；source 的更新行为取决于窗口状态与系统行为”，避免把屏幕外实时更新写成保证。
+
+### 5. 更新后的最小实验设计
+
+使用自有测试窗口（每 100ms 绘制递增帧编号），目标端只注册一次 DWM thumbnail，不周期性调用 DwmUpdateThumbnailProperties。测试程序至少提供两种 source 渲染路径：GDI 定时重绘，以及 DirectComposition / DirectX present。
+
+按以下顺序测试，每项恢复到正常显示后再进入下一项：
+
+| 变量 | 操作 | 必须记录 |
+|---|---|---|
+| 基线 | 正常可见 | 帧编号、thumbnail 画面 |
+| 遮挡 | 被另一个不透明窗口完全覆盖 | 帧编号、thumbnail 画面 |
+| 屏幕外 | 移出虚拟屏幕范围 | 坐标、帧编号、thumbnail 画面 |
+| 隐藏 | SW_HIDE | IsWindowVisible、帧编号、thumbnail 画面 |
+| 最小化 | SW_MINIMIZE | IsIconic、帧编号、thumbnail 画面 |
+| Cloak | DWMWA_CLOAK | DWMWA_CLOAKED、帧编号、thumbnail 画面 |
+| 虚拟桌面 | 切换到另一桌面 | IsWindowOnCurrentVirtualDesktop、cloaked 状态、帧编号 |
+| 冻结表示 | DWMWA_FREEZE_REPRESENTATION TRUE/FALSE | 属性值、帧编号、thumbnail 画面 |
+
+每个状态要重复多轮，并分别对 GDI 与 DirectComposition/DirectX 测试。记录 Windows edition/build、DWM、显示器数量、DPI、源窗口样式、owner/root-owner、注册 HRESULT 和恢复后是否自动恢复动态更新。
+
+**判读规则：**
+- 帧编号本身停止增长：源应用/渲染路径没有继续提交新内容，不能归因于 thumbnail 属性更新。
+- 帧编号增长而 DWM thumbnail 冻结：重点检查 DWM 表示冻结、cloaking、source 可见性及系统合成策略。
+- 只有屏幕外状态冻结，而隐藏/最小化/cloak 结果不同：说明“屏幕外”是独立影响因素，不能用 SW_HIDE 或最小化实验代替。
+- 所有状态都动态更新：回到 Stage Manager 实际窗口样式、owner、parking 坐标、SWP_NOREDRAW、渲染框架与属性设置逐项对照。
+- 恢复可见后仍不恢复：进一步检查测试程序是否因状态转换漏掉重绘 / present，而不是先假设 DWM thumbnail 关系损坏。
+
+### 6. 本轮结论
+
+目前最有价值的研究结论不是“Alt+Tab 有一个可调用的隐藏实时预览 API”，而是：
+1. Alt+Tab 的候选窗口管理和 thumbnail 呈现是两个问题；
+2. cloak / 虚拟桌面状态不能与屏幕外位置混为一谈；
+3. DWMWA_FREEZE_REPRESENTATION 是一个应排除的冻结因素，但本项目尚无调用证据；
+4. DWM thumbnail 动态关系并不等于公开承诺所有 source 状态下都持续刷新；
+5. 下一步应运行可复现的状态矩阵，而不是再加 DwmUpdateThumbnailProperties / DwmFlush 调用。
+
+## 第三轮新增参考资料
+
+9. Microsoft Learn — [DWMWINDOWATTRIBUTE](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)：DWMWA_CLOAKED 与 DWMWA_FREEZE_REPRESENTATION 的定义。
+10. Microsoft Learn — [IVirtualDesktopManager](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ivirtualdesktopmanager)：公开虚拟桌面查询接口。
+11. 研究线索（非 Microsoft 契约）— [Win32 API Reference: Implementing a Classic-Style Alt-Tab Switcher on Windows 10/11](https://github.com/skeeto/dumb-alt-tab/blob/master/docs/alt-tab-research.md)：窗口枚举、MRU、cloaking 与 DWM thumbnail 的组合实践。
+12. Microsoft Learn — [DWM Thumbnail Overview](https://learn.microsoft.com/en-us/windows/win32/dwm/thumbnail-ovw)：动态 thumbnail 关系及 Alt+Tab 历史说明。

@@ -134,3 +134,20 @@ func TestPlanVirtualDisplayCoverageRejectsOverflowedInvertedWindowRect(t *testin
 		t.Fatal("expected inverted rectangle to be rejected")
 	}
 }
+
+func TestPlanVirtualDisplayCoverageRejectsOverflowedVirtualScreen(t *testing.T) {
+	virtual := winapi.Rect{Left: 2147483640, Top: 0, Right: -2147483640, Bottom: 1080}
+	windows := []CoverageWindow{{HWND: 1, Rect: winapi.Rect{Left: 3000, Top: 0, Right: 3400, Bottom: 400}}}
+	if _, err := PlanVirtualDisplayCoverage(virtual, nil, windows); err == nil {
+		t.Fatal("expected overflowed virtual-screen rectangle to be rejected")
+	}
+}
+
+func TestPlanVirtualDisplayCoverageRejectsInvalidActiveDisplay(t *testing.T) {
+	virtual := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	displays := []winapi.Rect{{Left: 100, Top: 0, Right: -100, Bottom: 1080}}
+	windows := []CoverageWindow{{HWND: 1, Rect: winapi.Rect{Left: 2200, Top: 0, Right: 2600, Bottom: 400}}}
+	if _, err := PlanVirtualDisplayCoverage(virtual, displays, windows); err == nil {
+		t.Fatal("expected invalid active-display rectangle to be rejected")
+	}
+}

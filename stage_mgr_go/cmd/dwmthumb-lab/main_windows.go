@@ -22,7 +22,8 @@ const (
 	thumbnailFlags=0x1|0x2|0x4|0x8|0x10
 )
 var (
-	user32=syscall.NewLazyDLL("user32.dll"); gdi32=syscall.NewLazyDLL("gdi32.dll"); dwmapi=syscall.NewLazyDLL("dwmapi.dll")
+	user32=syscall.NewLazyDLL("user32.dll"); gdi32=syscall.NewLazyDLL("gdi32.dll"); dwmapi=syscall.NewLazyDLL("dwmapi.dll"); kernel32=syscall.NewLazyDLL("kernel32.dll")
+	getModuleHandle=kernel32.NewProc("GetModuleHandleW")
 	registerClassEx=user32.NewProc("RegisterClassExW"); createWindowEx=user32.NewProc("CreateWindowExW")
 	defWindowProc=user32.NewProc("DefWindowProcW"); getMessage=user32.NewProc("GetMessageW")
 	translateMsg=user32.NewProc("TranslateMessage"); dispatchMsg=user32.NewProc("DispatchMessageW")
@@ -41,7 +42,7 @@ type rect struct{ Left,Top,Right,Bottom int32 }
 type paintStruct struct{ DC uintptr; Erase int32; Paint rect; Restore,IncUpdate int32; Reserved [32]byte }
 type wndClassEx struct{ Size,Style uint32; WndProc uintptr; ClsExtra,WndExtra int32; Instance,Icon,Cursor,Background uintptr; MenuName,ClassName *uint16; IconSmall uintptr }
 type thumbnailProperties [45]byte
-var mainHWND,sourceHWND,thumbnail uintptr
+var mainHWND,sourceHWND,thumbnail,moduleInstance uintptr
 var frame uint32
 var frozen,cloaked bool
 
@@ -78,7 +79,7 @@ func wndProc(hwnd uintptr,m uint32,w,l uintptr)uintptr{
 	case wmCreate:
 		if mainHWND==0{
 			mainHWND=hwnd
-			sourceHWND,_,_=createWindowEx.Call(0,uintptr(unsafe.Pointer(u16("DWMThumbLabSource"))),uintptr(unsafe.Pointer(u16("DWM Lab Source — frame counter"))),wsOverlappedWindow|wsVisible,120,120,656,459,0,0,0,0)
+			sourceHWND,_,_=createWindowEx.Call(0,uintptr(unsafe.Pointer(u16("DWMThumbLabSource"))),uintptr(unsafe.Pointer(u16("DWM Lab Source — frame counter"))),wsOverlappedWindow|wsVisible,120,120,656,459,0,0,moduleInstance,0)
 			if sourceHWND==0{title("Source CreateWindowExW failed");return 0}
 			setTimer.Call(sourceHWND,1,100,0)
 			hr,_,_:=dwmRegister.Call(mainHWND,sourceHWND,uintptr(unsafe.Pointer(&thumbnail)))
@@ -111,15 +112,16 @@ func wndProc(hwnd uintptr,m uint32,w,l uintptr)uintptr{
 	r,_,_:=defWindowProc.Call(hwnd,uintptr(m),w,l);return r
 }
 func registerClass(name string,cb uintptr)error{
-	n:=u16(name); wc:=wndClassEx{Size:uint32(unsafe.Sizeof(wndClassEx{})),WndProc:cb,ClassName:n}
+	n:=u16(name); wc:=wndClassEx{Size:uint32(unsafe.Sizeof(wndClassEx{})),WndProc:cb,Instance:moduleInstance,ClassName:n}
 	r,_,e:=registerClassEx.Call(uintptr(unsafe.Pointer(&wc)));if r==0{return fmt.Errorf("RegisterClassExW(%s): %v",name,e)};return nil
 }
 func main(){
 	runtime.LockOSThread()
+	moduleInstance,_,_=getModuleHandle.Call(0)
 	cb:=syscall.NewCallback(wndProc)
 	if err:=registerClass("DWMThumbLabMain",cb);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
 	if err:=registerClass("DWMThumbLabSource",cb);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
-	h,_,_:=createWindowEx.Call(0,uintptr(unsafe.Pointer(u16("DWMThumbLabMain"))),uintptr(unsafe.Pointer(u16("DWM Thumbnail Lab"))),wsOverlappedWindow|wsVisible,80,80,880,680,0,0,0,0)
+	h,_,_:=createWindowEx.Call(0,uintptr(unsafe.Pointer(u16("DWMThumbLabMain"))),uintptr(unsafe.Pointer(u16("DWM Thumbnail Lab"))),wsOverlappedWindow|wsVisible,80,80,880,680,0,0,moduleInstance,0)
 	if h==0{fmt.Fprintln(os.Stderr,"CreateWindowExW failed");os.Exit(1)}
 	var m msg
 	for{r,_,_:=getMessage.Call(uintptr(unsafe.Pointer(&m)),0,0,0);if int32(r)<=0{break};translateMsg.Call(uintptr(unsafe.Pointer(&m)));dispatchMsg.Call(uintptr(unsafe.Pointer(&m)))}

@@ -55,7 +55,7 @@ var adapterGUID = guid{0x00b41627, 0x04c4, 0x429e, [8]byte{0xa2, 0x6e, 0x02, 0x6
 type Service struct {
 	mu sync.Mutex
 	handle uintptr
-	index int
+	indexes []int
 	stop chan struct{}
 	done chan struct{}
 	closed bool
@@ -66,20 +66,64 @@ type Service struct {
 func Open() (*Service, error) {
 	h, err := openDevice()
 	if err != nil { return nil, err }
-	s := &Service{handle:h, index:-1, stop:make(chan struct{}), done:make(chan struct{})}
+	s := &Service{handle:h, stop:make(chan struct{}), done:make(chan struct{})}
 	if _, err = s.ioctl(ioctlVersion, nil); err != nil {
 		s.closeHandle()
 		return nil, fmt.Errorf("query Parsec VDD: %w", err)
 	}
-	idx, err := s.ioctl(ioctlAdd, nil)
-	if err != nil || idx < 0 || idx >= 16 {
+	if _, err = s.AddDisplay(); err != nil {
 		s.closeHandle()
-		if err == nil { err = fmt.Errorf("driver returned invalid display index %d", idx) }
-		return nil, fmt.Errorf("add Parsec virtual display: %w", err)
+		return nil, err
 	}
-	s.index = idx
 	go s.keepAlive()
 	return s, nil
+}
+
+// AddDisplay creates another monitor on the existing adapter connection.
+// The Parsec driver supports multiple monitor indices per connection; its
+// keep-alive thread is shared by all of them.
+func (s *Service) AddDisplay() (int, error) {
+	idx, err := s.ioctl(ioctlAdd, nil)
+	if err != nil { return -1, fmt.Errorf("add Parsec virtual display: %w", err) }
+	if idx < 0 || idx >= 16 {
+		return -1, fmt.Errorf("Parsec VDD returned invalid display index %d", idx)
+	}
+	s.mu.Lock()
+	for _, existing := range s.indexes {
+		if existing == idx { s.mu.Unlock(); return -1, fmt.Errorf("Parsec VDD returned duplicate display index %d", idx) }
+	}
+	s.indexes = append(s.indexes, idx)
+	s.mu.Unlock()
+	return idx, nil
+}
+
+// RemoveDisplay removes one monitor while keeping the adapter connection
+// and the other virtual displays alive.
+func (s *Service) RemoveDisplay(idx int) error {
+	s.mu.Lock()
+	found := false
+	for i, existing := range s.indexes {
+		if existing == idx {
+			s.indexes = append(s.indexes[:i], s.indexes[i+1:]...)
+			found = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if !found { return fmt.Errorf("Parsec VDD display index %d is not managed", idx) }
+	payload := []byte{byte(idx >> 8), byte(idx)}
+	if _, err := s.ioctl(ioctlRemove, payload); err != nil {
+		s.mu.Lock(); s.indexes = append(s.indexes, idx); s.mu.Unlock()
+		return fmt.Errorf("remove Parsec virtual display %d: %w", idx, err)
+	}
+	return nil
+}
+
+// DisplayIndices returns a snapshot of the display indices owned by the service.
+func (s *Service) DisplayIndices() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]int(nil), s.indexes...)
 }
 
 func utf16PtrToString(p *uint16) string {
@@ -157,25 +201,29 @@ func (s *Service) keepAlive() {
 	}
 }
 
-// Close removes the virtual display before closing the driver handle.
+// Close removes every virtual display before closing the driver handle.
 func (s *Service) Close() error {
 	if s == nil { return nil }
 	s.mu.Lock()
 	if s.closed { s.mu.Unlock(); return nil }
 	s.closed = true
 	close(s.stop)
-	h, idx := s.handle, s.index
+	indices := append([]int(nil), s.indexes...)
+	s.indexes = nil
 	s.mu.Unlock()
 	<-s.done
-	var err error
-	if h != 0 && idx >= 0 {
-		payload := []byte{byte(idx >> 8), byte(idx)} // reference API uses a 16-bit big-endian index
+	var errs []error
+	for i := len(indices)-1; i >= 0; i-- {
+		idx := indices[i]
+		payload := []byte{byte(idx >> 8), byte(idx)} // 16-bit big-endian index
 		s.mu.Lock(); s.closed = false; s.mu.Unlock()
-		_, err = s.ioctl(ioctlRemove, payload)
+		if _, err := s.ioctl(ioctlRemove, payload); err != nil {
+			errs = append(errs, fmt.Errorf("remove Parsec virtual display %d: %w", idx, err))
+		}
 		s.mu.Lock(); s.closed = true; s.mu.Unlock()
 	}
 	s.closeHandle()
-	return err
+	return errors.Join(errs...)
 }
 
 func (s *Service) closeHandle() {

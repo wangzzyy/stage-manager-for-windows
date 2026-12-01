@@ -295,6 +295,23 @@ func (a *App) right(d *display) bool {
 	return a.settings.SideOf(d.mon.Device) == settings.Right
 }
 
+// parkWindow parks an inactive window at the edge used by its display's
+// sidebar, leaving two physical pixels visible. Windows without a managed
+// display retain the parking service's legacy fallback.
+func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	d := a.displayByHandle(winapi.MonitorFromWindow(h))
+	if d == nil || !a.managed(d) {
+		if immediate {
+			return a.park.ParkImmediate(h)
+		}
+		return a.park.Park(h)
+	}
+	if immediate {
+		return a.park.ParkImmediateOnEdge(h, d.mon.Monitor, a.right(d))
+	}
+	return a.park.ParkOnEdge(h, d.mon.Monitor, a.right(d))
+}
+
 func (a *App) displayByDevice(dev string) *display {
 	for _, d := range a.displays {
 		if d.mon.Device == dev {
@@ -655,7 +672,7 @@ func (a *App) initStage() {
 	}
 	a.media.capture(leaving, false, false, 1500*time.Millisecond, func() {
 		for _, h := range leaving {
-			a.park.Park(h)
+			a.parkWindow(h, false)
 		}
 		a.ready = true
 		a.refresh()
@@ -841,7 +858,7 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 	a.media.capture(strays, false, false, time.Second, func() {
 		for _, h := range strays {
 			if fg := catalog.RootOwner(winapi.Foreground()); fg != h {
-				a.park.Park(h)
+				a.parkWindow(h, false)
 			}
 		}
 		a.refreshSoon()
@@ -859,7 +876,7 @@ func (a *App) reparkEscaped() {
 		}
 		w := a.windows[i]
 		if d := a.displayOf(w); d != nil && a.managed(d) && !d.model.OnStage(a.groupKey(w)) {
-			a.park.Park(h)
+			a.parkWindow(h, false)
 		}
 	}
 }

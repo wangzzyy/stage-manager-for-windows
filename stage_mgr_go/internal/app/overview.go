@@ -465,8 +465,10 @@ func (o *overview) begin(ws []catalog.Window) {
 	})
 }
 
-// takeOff parks the windows the overview covers once it shows them where
-// they are, blanks the strip's cards, which it shows too, and sets off.
+// takeOff exposes parked thumbnail sources while the overview is showing
+// them. Moving them off-desktop can stop apps painting, so live DWM previews
+// would otherwise fall back to stale frames. The overview itself covers the
+// source windows; closing parks the windows that return to cards.
 func (o *overview) takeOff() {
 	a, d := o.a, o.d
 	if o.flying || d == nil || a.quitting {
@@ -474,8 +476,8 @@ func (o *overview) takeOff() {
 	}
 	o.flying = true
 	for _, t := range o.tiles {
-		if t.parks {
-			a.park.Park(t.w.HWND)
+		if !t.parks && a.park.IsParked(t.w.HWND) {
+			a.park.Lift(t.w.HWND)
 		}
 	}
 	d.inOverview = true
@@ -552,6 +554,16 @@ func (o *overview) close(pick *ovTile) {
 		t.home = !a.settings.HideInactive || d.model.OnStage(a.groupKey(t.w))
 		if !t.home {
 			into = append(into, t.w)
+		}
+	}
+	// The static flight frames take over before sources go off-desktop.
+	// Lifted card windows return to their parking spots; desktop windows
+	// that will land in cards are parked now, while windows landing on the
+	// desktop stay composed underneath the overview.
+	a.park.Lower()
+	for _, t := range o.tiles {
+		if !t.home && !t.closing && winapi.IsWindow(t.w.HWND) {
+			a.park.Park(t.w.HWND)
 		}
 	}
 	if len(into) > 0 && d.strip != nil {

@@ -220,8 +220,8 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	for w, p := range s.parked {
 		if w == h || p.Owner == h {
 			delete(s.parked, w)
-			s.pool.release(p.VDDIndex)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
+			s.pool.release(p.VDDIndex)
 		}
 	}
 	// A dialog opened while its owner was parked was placed next to the
@@ -405,12 +405,14 @@ func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
 			continue
 		}
 		spot := spotForMonitor(q.Home, slot.Monitor)
-		s.pool.release(q.VDDIndex)
+		oldIndex := q.VDDIndex
 		q.VDDIndex = slot.Index
 		q.Spot = spot
 		q.At = time.Now()
 		s.parked[w] = q
 		if !s.lifted[w] { move(w, q.Spot) }
+		// Keep the old monitor alive until the window has moved to the new one.
+		s.pool.release(oldIndex)
 	}
 	s.logf("rehome %x %q to %v", h, winapi.Title(h), home)
 	s.save()

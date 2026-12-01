@@ -5,6 +5,7 @@ package winapi
 import (
 	"sync"
 	"syscall"
+	"strings"
 	"unsafe"
 )
 
@@ -65,6 +66,7 @@ func MonitorInfo(h HMONITOR) Monitor {
 }
 
 var monMu sync.Mutex
+var procEnumDisplayDevices = syscall.NewLazyDLL("user32.dll").NewProc("EnumDisplayDevicesW")
 var monList []HMONITOR
 var monCallback = syscall.NewCallback(func(h, _, _, _ uintptr) uintptr {
 	monList = append(monList, HMONITOR(h))
@@ -73,6 +75,14 @@ var monCallback = syscall.NewCallback(func(h, _, _, _ uintptr) uintptr {
 
 // Monitors lists the connected displays, the primary one first.
 func Monitors() []Monitor {
+	all := AllMonitors()
+	out := make([]Monitor, 0, len(all))
+	for _, m := range all { if !isParsecVDD(m.Device) { out = append(out, m) } }
+	return out
+}
+
+// AllMonitors includes auxiliary virtual monitors managed by Stage Manager.
+func AllMonitors() []Monitor {
 	monMu.Lock()
 	monList = nil
 	procEnumDisplayMonitors.Call(0, 0, monCallback, 0)
@@ -89,6 +99,38 @@ func Monitors() []Monitor {
 		}
 	}
 	return out
+}
+
+
+type displayDevice struct {
+	Size uint32
+	DeviceName [32]uint16
+	DeviceString [128]uint16
+	StateFlags uint32
+	DeviceID [128]uint16
+	DeviceKey [128]uint16
+}
+
+// isParsecVDD identifies the adapter by its hardware ID, not by a display
+// number, which Windows may change when monitors are re-enumerated.
+func isParsecVDD(name string) bool {
+	for i:=uint32(0); ; i++ {
+		d := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ := procEnumDisplayDevices.Call(0, uintptr(i), uintptr(unsafe.Pointer(&d)), 0)
+		if ok == 0 { return false }
+		if !strings.EqualFold(syscall.UTF16ToString(d.DeviceName[:]), name) { continue }
+		id := strings.ToUpper(syscall.UTF16ToString(d.DeviceID[:]))
+		desc := strings.ToUpper(syscall.UTF16ToString(d.DeviceString[:]))
+		return strings.Contains(id, "ROOT\\PARSEC\\VDA") || strings.Contains(desc, "PARSEC VIRTUAL DISPLAY ADAPTER")
+	}
+}
+
+// ParsecMonitor returns the active Parsec VDD monitor, if one is present.
+func ParsecMonitor() (Monitor, bool) {
+	for _, m := range AllMonitors() {
+		if isParsecVDD(m.Device) { return m, true }
+	}
+	return Monitor{}, false
 }
 
 func MonitorFromRect(r Rect) HMONITOR {

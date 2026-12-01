@@ -182,6 +182,11 @@ func parsecMonitorIndex(name string) (int, bool) {
 		base := 10
 		if strings.HasPrefix(raw, "0X") { base = 0 } else if strings.ContainsAny(raw, "ABCDEF") { base = 16 }
 		uid, err := strconv.ParseUint(raw, base, 32)
+		// Some monitor instance IDs format the UID as hexadecimal without
+		// a 0x prefix; retry that form when decimal is outside the VDD range.
+		if (err != nil || uid < 0x100 || uid >= 0x110) && base == 10 {
+			uid, err = strconv.ParseUint(raw, 16, 32)
+		}
 		if err != nil || uid < 0x100 || uid >= 0x110 { return 0, false }
 		return int(uid - 0x100), true
 	}

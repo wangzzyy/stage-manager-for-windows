@@ -64,7 +64,13 @@ type Service struct {
 
 // Open connects to an already-installed and running Parsec VDD adapter and
 // creates one virtual monitor. It never installs or enables a driver.
-func Open() (*Service, error) {
+func Open() (*Service, error) { return open(true) }
+
+// OpenPool opens one adapter connection without creating a default display.
+// The parking configuration pool owns every monitor it adds through AddDisplay.
+func OpenPool() (*Service, error) { return open(false) }
+
+func open(createInitial bool) (*Service, error) {
 	h, err := openDevice()
 	if err != nil { return nil, err }
 	s := &Service{handle:h, stop:make(chan struct{}), done:make(chan struct{})}
@@ -72,9 +78,11 @@ func Open() (*Service, error) {
 		s.closeHandle()
 		return nil, fmt.Errorf("query Parsec VDD: %w", err)
 	}
-	if _, err = s.AddDisplay(); err != nil {
-		s.closeHandle()
-		return nil, err
+	if createInitial {
+		if _, err = s.AddDisplay(); err != nil {
+			s.closeHandle()
+			return nil, err
+		}
 	}
 	go s.keepAlive()
 	return s, nil

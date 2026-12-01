@@ -70,3 +70,54 @@ func TestPlanVirtualDisplayCoverageRejectsCandidateOverlappingDisplay(t *testing
 		t.Fatal("expected candidate overlapping an active display to be rejected")
 	}
 }
+
+func TestPlanVirtualDisplayCoverageNegativeCoordinatesLeft(t *testing.T) {
+	virtual := winapi.Rect{Left: -1920, Top: -200, Right: 2560, Bottom: 1440}
+	displays := []winapi.Rect{
+		{Left: -1920, Top: -200, Right: 0, Bottom: 880},
+		{Left: 0, Top: 0, Right: 2560, Bottom: 1440},
+	}
+	windows := []CoverageWindow{
+		{HWND: 1, Rect: winapi.Rect{Left: -2400, Top: -100, Right: -2000, Bottom: 300}},
+	}
+	got, err := PlanVirtualDisplayCoverage(virtual, displays, windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := winapi.Rect{Left: -2400, Top: -200, Right: -1920, Bottom: 1440}
+	if got.Side != "left" || got.Monitor != want {
+		t.Fatalf("plan = %+v, want left %+v", got, want)
+	}
+}
+
+func TestPlanVirtualDisplayCoverageBottom(t *testing.T) {
+	virtual := winapi.Rect{Left: -1280, Top: -720, Right: 1920, Bottom: 1080}
+	displays := []winapi.Rect{{Left: -1280, Top: -720, Right: 1920, Bottom: 1080}}
+	windows := []CoverageWindow{
+		{HWND: 1, Rect: winapi.Rect{Left: -100, Top: 1200, Right: 500, Bottom: 1600}},
+	}
+	got, err := PlanVirtualDisplayCoverage(virtual, displays, windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := winapi.Rect{Left: -1280, Top: 1080, Right: 1920, Bottom: 1600}
+	if got.Side != "bottom" || got.Monitor != want {
+		t.Fatalf("plan = %+v, want bottom %+v", got, want)
+	}
+}
+
+func TestPlanVirtualDisplayCoverageTop(t *testing.T) {
+	virtual := winapi.Rect{Left: -1280, Top: -720, Right: 1920, Bottom: 1080}
+	displays := []winapi.Rect{{Left: -1280, Top: -720, Right: 1920, Bottom: 1080}}
+	windows := []CoverageWindow{
+		{HWND: 1, Rect: winapi.Rect{Left: 100, Top: -1400, Right: 700, Bottom: -1200}},
+	}
+	got, err := PlanVirtualDisplayCoverage(virtual, displays, windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := winapi.Rect{Left: -1280, Top: -1400, Right: 1920, Bottom: -720}
+	if got.Side != "top" || got.Monitor != want {
+		t.Fatalf("plan = %+v, want top %+v", got, want)
+	}
+}

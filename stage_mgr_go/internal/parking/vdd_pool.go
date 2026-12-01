@@ -54,7 +54,10 @@ func (p *displayPool) acquire(source winapi.Monitor) (*pooledDisplay, error) {
 		d.Users++
 		return d, nil
 	}
-	if len(p.byIndex) >= maxPooledDisplays {
+	if p.driver == nil {
+		return nil, fmt.Errorf("Parsec VDD connection is unavailable")
+	}
+	if len(p.driver.DisplayIndices()) >= maxPooledDisplays {
 		return nil, fmt.Errorf("Parsec VDD pool limit (%d displays) reached", maxPooledDisplays)
 	}
 

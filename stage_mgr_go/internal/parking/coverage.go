@@ -35,21 +35,31 @@ type CoverageSnapshot struct {
 	Windows       []CoverageWindow
 }
 
-func (s *Service) SnapshotCoverage() CoverageSnapshot {
+func (s *Service) SnapshotCoverage() (CoverageSnapshot, error) {
 	snapshot := CoverageSnapshot{VirtualScreen: winapi.VirtualScreen()}
-	for _, monitor := range winapi.Monitors() {
+	if !validCoverageRect(snapshot.VirtualScreen) {
+		return CoverageSnapshot{}, errors.New("virtual screen is unavailable or invalid")
+	}
+	for i, monitor := range winapi.Monitors() {
+		if !validCoverageRect(monitor.Monitor) {
+			return CoverageSnapshot{}, fmt.Errorf("active display %d has an invalid rectangle", i)
+		}
 		snapshot.Displays = append(snapshot.Displays, monitor.Monitor)
+	}
+	if len(snapshot.Displays) == 0 {
+		return CoverageSnapshot{}, errors.New("no active displays were enumerated")
 	}
 	for hwnd := range s.parked {
 		if !winapi.IsWindow(hwnd) {
 			continue
 		}
 		r := winapi.WindowRect(hwnd)
-		if !r.Empty() {
-			snapshot.Windows = append(snapshot.Windows, CoverageWindow{HWND: hwnd, Rect: r})
+		if !validCoverageRect(r) {
+			return CoverageSnapshot{}, fmt.Errorf("parked window %x has an unavailable or invalid rectangle", hwnd)
 		}
+		snapshot.Windows = append(snapshot.Windows, CoverageWindow{HWND: hwnd, Rect: r})
 	}
-	return snapshot
+	return snapshot, nil
 }
 
 // validCoverageRect checks dimensions in int64: winapi.Rect.Empty uses int32

@@ -258,6 +258,7 @@ func Start(o Options) *App {
 	// Windows a crashed run left off the desktop come back first.
 	logToFile(o.DataDir)
 	a.park.Logf = debugf
+	if err := a.park.DriverError(); err != nil { debugf("Parsec VDD unavailable; inactive windows will remain on physical displays: %v", err) }
 	a.park.Recover()
 	watchMainThread(o.DataDir)
 	a.setUpTray()

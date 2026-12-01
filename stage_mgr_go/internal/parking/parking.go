@@ -85,8 +85,10 @@ func New(dir string) *Service {
 
 // Close stops the VDD keep-alive and removes its virtual monitor after all
 // parked windows have been restored.
+func (s *Service) DriverError() error { return s.vddErr }
+
 func (s *Service) Close() error {
-	if s.vdd == nil { return s.vddErr }
+	if s.vdd == nil { return nil }
 	err := s.vdd.Close()
 	s.vdd = nil
 	return err

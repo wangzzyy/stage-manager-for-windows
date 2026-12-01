@@ -674,6 +674,11 @@ func (a *App) refresh() {
 		// The end of the peek went unseen.
 		a.peekEnd()
 	}
+	// Keep the Parsec displays exclusive to Stage Manager's parked windows.
+	// This is a periodic best-effort sweep, not an OS-level access control.
+	if !a.quitting {
+		a.park.EnforceExclusive()
+	}
 	// Windows sent home are followed until they get there, whatever else
 	// goes on.
 	if !a.quitting {

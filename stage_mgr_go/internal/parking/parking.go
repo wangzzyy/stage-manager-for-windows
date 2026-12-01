@@ -17,6 +17,7 @@ import (
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+	"github.com/e1roy/stage_manager_for_windows/internal/vdd"
 )
 
 const (
@@ -53,6 +54,8 @@ type parked struct {
 
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
+	vdd     *vdd.Service
+	vddErr  error
 	parked  map[winapi.HWND]parked
 	journal string
 	lifted  map[winapi.HWND]bool // parked windows home for a moment, see Lift
@@ -76,7 +79,17 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	driver, err := vdd.Open()
+	return &Service{vdd: driver, vddErr: err, parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+}
+
+// Close stops the VDD keep-alive and removes its virtual monitor after all
+// parked windows have been restored.
+func (s *Service) Close() error {
+	if s.vdd == nil { return s.vddErr }
+	err := s.vdd.Close()
+	s.vdd = nil
+	return err
 }
 
 // IsParked reports whether a window is parked.
@@ -92,19 +105,19 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 func (s *Service) Count() int { return len(s.parked) }
 
 // Park moves a window, and the dialogs it owns, off the desktop asynchronously.
-func (s *Service) Park(h winapi.HWND) bool { return s.park(h, move) }
+func (s *Service) Park(h winapi.HWND) bool { return s.vdd != nil && s.park(h, move) }
 
 // ParkImmediate parks synchronously. Use when a window is being converted
 // from a native drag: async positioning can race with the drag loop and leave
 // the real window visible at its former position after the card has landed.
-func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.park(h, moveImmediate) }
+func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.vdd != nil && s.park(h, moveImmediate) }
 
 // ParkImmediateFrom parks synchronously using the window rectangle sampled
 // before a native move loop is cancelled. That loop can restore its starting
 // rectangle as it exits; sampling WindowRect afterwards would then both add
 // latency before moving the window and record the wrong place as its home.
 func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
-	if s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
+	if s.vdd == nil || s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
 		from.Empty() || !winapi.OnAnyMonitor(from) {
 		return false
 	}
@@ -133,7 +146,7 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 }
 
 func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool) bool {
-	if s.IsParked(h) {
+	if s.vdd == nil || s.IsParked(h) {
 		return false
 	}
 	from := winapi.WindowRect(h)
@@ -593,20 +606,16 @@ func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
 // spotFor picks a place off the desktop whose nearest display is still
 // the window's own, so that apps aware of per-monitor DPI never rescale.
 func spotFor(home winapi.Rect) winapi.Point {
-	desk := winapi.VirtualScreen()
-	mon := winapi.MonitorFromRect(home)
-	candidates := []winapi.Point{
-		{X: desk.Right + gap, Y: home.Top},
-		{X: desk.Left - home.W() - gap, Y: home.Top},
-		{X: home.Left, Y: desk.Bottom + gap},
-		{X: home.Left, Y: desk.Top - home.H() - gap},
-	}
-	for _, p := range candidates {
-		if winapi.MonitorFromRect(winapi.Rect{Left: p.X, Top: p.Y, Right: p.X + home.W(), Bottom: p.Y + home.H()}) == mon {
-			return p
-		}
-	}
-	return candidates[0]
+	// Place the window inside Parsec's virtual monitor, preserving its
+	// offset within its original physical monitor. Never use off-screen space.
+	vddMonitor, ok := winapi.ParsecMonitor()
+	if !ok { return winapi.Point{} }
+	homeMonitor := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+	x := vddMonitor.Work.Left + home.Left - homeMonitor.Work.Left
+	y := vddMonitor.Work.Top + home.Top - homeMonitor.Work.Top
+	r := winapi.Rect{Left:x, Top:y, Right:x+home.W(), Bottom:y+home.H()}
+	fitted := winapi.FitInto(r, vddMonitor.Handle)
+	return winapi.Point{X:fitted.Left, Y:fitted.Top}
 }
 
 // move takes a window to p, keeping its place in the z-order.

@@ -96,7 +96,7 @@ func (c *Catalog) Windows() []Window {
 	var out []Window
 	seen := map[uint32]bool{}
 	winapi.EnumWindows(func(h winapi.HWND) bool {
-		if w, ok := c.inspect(h, fg, false); ok {
+		if w, ok := c.inspect(h, fg, false); ok && altTabRepresentative(h, winapi.ExStyle(h)) {
 			out = append(out, w)
 			seen[w.PID] = true
 		}
@@ -107,18 +107,10 @@ func (c *Catalog) Windows() []Window {
 			delete(c.apps, pid)
 		}
 	}
-	listed := make(map[winapi.HWND]bool, len(out))
-	for _, w := range out {
-		listed[w.HWND] = true
+	for i := range out {
+		out[i].Z = i
 	}
-	kept := out[:0]
-	for _, w := range out {
-		if !ownedByListed(w.HWND, listed) {
-			w.Z = len(kept)
-			kept = append(kept, w)
-		}
-	}
-	return kept
+	return out
 }
 
 // Movable lists the windows a person moves around: those Windows lists, the
@@ -136,15 +128,26 @@ func (c *Catalog) Movable() []winapi.HWND {
 	return out
 }
 
-func ownedByListed(h winapi.HWND, listed map[winapi.HWND]bool) bool {
-	o := winapi.Owner(h)
-	for i := 0; o != 0 && i < 16; i++ {
-		if listed[o] {
-			return true
-		}
-		o = winapi.Owner(o)
+// altTabRepresentative follows the shell's representative-window rule:
+// an owner cluster contributes its root owner, unless its last active popup
+// is visible, in which case that popup represents the cluster. APPWINDOW
+// explicitly opts a window out of its owner relationship.
+func altTabRepresentative(h winapi.HWND, exStyle uint32) bool {
+	if exStyle&winapi.WsExAppWindow != 0 {
+		return true
 	}
-	return false
+	walk := winapi.RootOwner(h)
+	if walk == 0 {
+		walk = h
+	}
+	for i := 0; i < 64; i++ {
+		popup := winapi.LastActivePopup(walk)
+		if popup == 0 || popup == walk || winapi.IsWindowVisible(popup) {
+			break
+		}
+		walk = popup
+	}
+	return walk == h
 }
 
 // inspect tells whether a window is an application window, and floating

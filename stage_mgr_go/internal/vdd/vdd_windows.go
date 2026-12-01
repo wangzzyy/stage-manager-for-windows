@@ -82,6 +82,17 @@ func Open() (*Service, error) {
 	return s, nil
 }
 
+func utf16PtrToString(p *uint16) string {
+	if p == nil {
+		return ""
+	}
+	var n uintptr
+	for *(*uint16)(unsafe.Pointer(uintptr(unsafe.Pointer(p)) + n*2)) != 0 {
+		n++
+	}
+	return syscall.UTF16ToString(unsafe.Slice(p, n))
+}
+
 func openDevice() (uintptr, error) {
 	class := adapterGUID
 	info, _, e := procGetClassDevs.Call(uintptr(unsafe.Pointer(&class)), 0, 0, digcfPresent|digcfDeviceInterface)
@@ -98,7 +109,7 @@ func openDevice() (uintptr, error) {
 		*(*uint32)(unsafe.Pointer(&buf[0])) = 8 // SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize on 64-bit Windows
 		ok, _, _ = procGetInterfaceDetail.Call(info, uintptr(unsafe.Pointer(&d)), uintptr(unsafe.Pointer(&buf[0])), uintptr(needed), uintptr(unsafe.Pointer(&needed)), 0)
 		if ok == 0 { continue }
-		path := syscall.UTF16PtrToString((*uint16)(unsafe.Pointer(&buf[4])))
+		path := utf16PtrToString((*uint16)(unsafe.Pointer(&buf[4])))
 		pathp, err := syscall.UTF16PtrFromString(path)
 		if err != nil { continue }
 		h, _, _ := procCreateFile.Call(uintptr(unsafe.Pointer(pathp)), genericRead|genericWrite, 3, 0, openExisting,

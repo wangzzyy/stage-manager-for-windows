@@ -6,6 +6,7 @@ import (
 	"sync"
 	"syscall"
 	"strings"
+	"strconv"
 	"unsafe"
 )
 
@@ -147,6 +148,43 @@ func ParsecMonitors() []Monitor {
 		}
 	}
 	return out
+}
+
+// ParsecMonitorForIndex resolves a driver index through the monitor's
+// Windows device-instance UID (UID = 0x100 + Parsec driver index). Unlike
+// DISPLAYn, this identity survives display-number reordering.
+func ParsecMonitorForIndex(index int) (Monitor, bool) {
+	for _, m := range ParsecMonitors() {
+		if got, ok := parsecMonitorIndex(m.Device); ok && got == index {
+			return m, true
+		}
+	}
+	return Monitor{}, false
+}
+
+func parsecMonitorIndex(name string) (int, bool) {
+	for i := uint32(0); ; i++ {
+		adapter := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ := procEnumDisplayDevices.Call(0, uintptr(i), uintptr(unsafe.Pointer(&adapter)), 0)
+		if ok == 0 { return 0, false }
+		if !strings.EqualFold(syscall.UTF16ToString(adapter.DeviceName[:]), name) { continue }
+		child := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ = procEnumDisplayDevices.Call(uintptr(unsafe.Pointer(&adapter.DeviceName[0])), 0, uintptr(unsafe.Pointer(&child)), 1)
+		if ok == 0 { return 0, false }
+		id := strings.ToUpper(syscall.UTF16ToString(child.DeviceID[:]))
+		pos := strings.Index(id, "UID")
+		if pos < 0 { return 0, false }
+		value := strings.TrimLeft(id[pos+3:], "_-")
+		end := 0
+		for end < len(value) && ((value[end] >= '0' && value[end] <= '9') || (value[end] >= 'A' && value[end] <= 'F') || value[end] == 'X') { end++ }
+		if end == 0 { return 0, false }
+		raw := value[:end]
+		base := 10
+		if strings.HasPrefix(raw, "0X") { base = 0 } else if strings.ContainsAny(raw, "ABCDEF") { base = 16 }
+		uid, err := strconv.ParseUint(raw, base, 32)
+		if err != nil || uid < 0x100 || uid >= 0x110 { return 0, false }
+		return int(uid - 0x100), true
+	}
 }
 
 // ParsecMonitor preserves the original single-monitor API. When several

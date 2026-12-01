@@ -145,16 +145,38 @@ func altTabRepresentativeBy(
 	if exStyle&winapi.WsExAppWindow != 0 {
 		return true
 	}
-	walk := rootOwner(h)
-	if walk == 0 {
-		walk = h
+
+	root := rootOwner(h)
+	if root == 0 {
+		root = h
 	}
-	// GetLastActivePopup returns the popup for the root-owner cluster.
-	// It represents the cluster only while it is visible; otherwise the
-	// root owner remains the representative.
-	popup := lastActivePopup(walk)
-	if popup != 0 && popup != walk && visible(popup) {
+
+	// Follow the complete last-active-popup chain. The current walk
+	// window remains the representative when its popup is visible;
+	// only hidden popups advance the walk to the next owner in the chain.
+	// A visited set and a hard limit protect enumeration from stale or
+	// cyclic HWND relationships.
+	walk := root
+	visited := map[winapi.HWND]struct{}{walk: {}}
+	for steps := 0; steps < 64; steps++ {
+		popup := lastActivePopup(walk)
+		if popup == 0 || popup == walk {
+			break
+		}
+		if visible(popup) {
+			break
+		}
+		if _, ok := visited[popup]; ok {
+			// A malformed cycle has no reliable popup representative;
+			// fall back to the root owner deterministically.
+			walk = root
+			break
+		}
+		visited[popup] = struct{}{}
 		walk = popup
+		if steps == 63 {
+			walk = root
+		}
 	}
 	return walk == h
 }

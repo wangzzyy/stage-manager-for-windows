@@ -149,11 +149,11 @@ func altTabRepresentativeBy(
 	if walk == 0 {
 		walk = h
 	}
-	for i := 0; i < 64; i++ {
-		popup := lastActivePopup(walk)
-		if popup == 0 || popup == walk || visible(popup) {
-			break
-		}
+	// GetLastActivePopup returns the popup for the root-owner cluster.
+	// It represents the cluster only while it is visible; otherwise the
+	// root owner remains the representative.
+	popup := lastActivePopup(walk)
+	if popup != 0 && popup != walk && visible(popup) {
 		walk = popup
 	}
 	return walk == h

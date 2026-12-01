@@ -121,3 +121,16 @@ func TestPlanVirtualDisplayCoverageTop(t *testing.T) {
 		t.Fatalf("plan = %+v, want top %+v", got, want)
 	}
 }
+
+func TestPlanVirtualDisplayCoverageRejectsOverflowedInvertedWindowRect(t *testing.T) {
+	virtual := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	// int32 subtraction in Rect.Empty wraps this inverted width to a
+	// positive value. The planner must validate the edges in int64 instead.
+	windows := []CoverageWindow{{
+		HWND: 1,
+		Rect: winapi.Rect{Left: 2147483640, Top: 0, Right: -2147483640, Bottom: 400},
+	}}
+	if _, err := PlanVirtualDisplayCoverage(virtual, []winapi.Rect{{Left: 0, Top: 0, Right: 1920, Bottom: 1080}}, windows); err == nil {
+		t.Fatal("expected inverted rectangle to be rejected")
+	}
+}

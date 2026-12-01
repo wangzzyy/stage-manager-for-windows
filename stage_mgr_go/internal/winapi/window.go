@@ -36,8 +36,9 @@ func (r Rect) Contains(p Point) bool {
 type Point struct{ X, Y int32 }
 
 const (
-	gaRoot     = 2
-	gwOwner    = 4
+	gaRoot      = 2
+	gaRootOwner = 3
+	gwOwner     = 4
 	gwlStyle   = -16
 	gwlExStyle = -20
 
@@ -230,6 +231,21 @@ func ProcessID(h HWND) (pid, tid uint32) {
 // Root returns the top-level window that contains h.
 func Root(h HWND) HWND {
 	r, _, _ := procGetAncestor.Call(uintptr(h), gaRoot)
+	return HWND(r)
+}
+
+// RootOwner returns the root of the window's owner chain, as the shell uses
+// when deciding which top-level window represents an application in Alt+Tab.
+func RootOwner(h HWND) HWND {
+	r, _, _ := procGetAncestor.Call(uintptr(h), gaRootOwner)
+	return HWND(r)
+}
+
+var procGetLastActivePopup = user32.NewProc("GetLastActivePopup")
+
+// LastActivePopup returns the most recently active popup in h's owner chain.
+func LastActivePopup(h HWND) HWND {
+	r, _, _ := procGetLastActivePopup.Call(uintptr(h))
 	return HWND(r)
 }
 

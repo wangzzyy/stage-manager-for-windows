@@ -53,6 +53,7 @@ type overlapped struct { Internal, InternalHigh uintptr; Offset, OffsetHigh uint
 var adapterGUID = guid{0x00b41627, 0x04c4, 0x429e, [8]byte{0xa2, 0x6e, 0x02, 0x65, 0xcf, 0x50, 0xc8, 0xfa}}
 
 type Service struct {
+	opMu sync.Mutex
 	mu sync.Mutex
 	handle uintptr
 	indexes []int
@@ -83,6 +84,8 @@ func Open() (*Service, error) {
 // The Parsec driver supports multiple monitor indices per connection; its
 // keep-alive thread is shared by all of them.
 func (s *Service) AddDisplay() (int, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	idx, err := s.ioctl(ioctlAdd, nil)
 	if err != nil { return -1, fmt.Errorf("add Parsec virtual display: %w", err) }
 	if idx < 0 || idx >= 16 {
@@ -100,6 +103,8 @@ func (s *Service) AddDisplay() (int, error) {
 // RemoveDisplay removes one monitor while keeping the adapter connection
 // and the other virtual displays alive.
 func (s *Service) RemoveDisplay(idx int) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	found := false
 	for i, existing := range s.indexes {
@@ -204,6 +209,8 @@ func (s *Service) keepAlive() {
 // Close removes every virtual display before closing the driver handle.
 func (s *Service) Close() error {
 	if s == nil { return nil }
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	if s.closed { s.mu.Unlock(); return nil }
 	s.closed = true

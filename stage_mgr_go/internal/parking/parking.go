@@ -61,6 +61,7 @@ type Service struct {
 	journal string
 	lifted  map[winapi.HWND]bool // parked windows home for a moment, see Lift
 	homing  map[winapi.HWND]homing
+	lastExclusiveSweep time.Time
 	// Logf, when set, is told where windows go, for debug runs.
 	Logf func(format string, args ...any)
 }
@@ -94,6 +95,85 @@ func (s *Service) Close() error {
 	err := s.vdd.Close()
 	s.vdd = nil
 	return err
+}
+
+// EnforceExclusive moves windows owned by other processes off every Parsec VDD.
+// Parked windows are explicitly whitelisted; merely being on a VDD is not
+// enough to be considered managed by Stage Manager.
+func (s *Service) EnforceExclusive() {
+	if s == nil || s.vdd == nil || time.Since(s.lastExclusiveSweep) < 750*time.Millisecond {
+		return
+	}
+	s.lastExclusiveSweep = time.Now()
+	vdds := winapi.ParsecMonitors()
+	if len(vdds) == 0 {
+		return
+	}
+	pid := uint32(os.Getpid())
+	winapi.EnumWindows(func(h winapi.HWND) bool {
+		if !winapi.IsWindow(h) || !winapi.IsWindowVisible(h) || s.IsParked(h) {
+			return true
+		}
+		ownerPID, _ := winapi.ProcessID(h)
+		if ownerPID == 0 || ownerPID == pid {
+			return true
+		}
+		r := at(h)
+		if r.Empty() {
+			return true
+		}
+		for _, m := range vdds {
+			if !m.Monitor.Intersects(r) {
+				continue
+			}
+			destination := nearestPhysicalMonitor(r)
+			if destination.Handle == 0 {
+				return true
+			}
+			fitted := winapi.FitInto(r, destination.Handle)
+			point := winapi.Point{X: fitted.Left, Y: fitted.Top}
+			if winapi.IsIconic(h) {
+				winapi.MoveRestored(h, point)
+			} else if !land(h, point) {
+				s.logf("exclusive: could not move foreign window %x pid %d from Parsec VDD", h, ownerPID)
+			} else {
+				s.logf("exclusive: moved foreign window %x pid %d off Parsec VDD to %v", h, ownerPID, point)
+			}
+			break
+		}
+		return true
+	})
+}
+
+// nearestPhysicalMonitor chooses the physical display nearest to r. It
+// deliberately does not use MonitorFromRect: Windows may choose the VDD
+// itself, which would send an unwanted window straight back to the VDD.
+func nearestPhysicalMonitor(r winapi.Rect) winapi.Monitor {
+	mons := winapi.Monitors()
+	if len(mons) == 0 {
+		return winapi.Monitor{}
+	}
+	cx, cy := int64(r.Left+r.Right)/2, int64(r.Top+r.Bottom)/2
+	best := mons[0]
+	var bestDistance int64 = -1
+	for _, m := range mons {
+		var dx, dy int64
+		if cx < int64(m.Monitor.Left) {
+			dx = int64(m.Monitor.Left) - cx
+		} else if cx >= int64(m.Monitor.Right) {
+			dx = cx - int64(m.Monitor.Right) + 1
+		}
+		if cy < int64(m.Monitor.Top) {
+			dy = int64(m.Monitor.Top) - cy
+		} else if cy >= int64(m.Monitor.Bottom) {
+			dy = cy - int64(m.Monitor.Bottom) + 1
+		}
+		distance := dx*dx + dy*dy
+		if bestDistance < 0 || distance < bestDistance {
+			best, bestDistance = m, distance
+		}
+	}
+	return best
 }
 
 // IsParked reports whether a window is parked.

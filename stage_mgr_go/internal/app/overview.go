@@ -554,16 +554,6 @@ func (o *overview) close(pick *ovTile) {
 			into = append(into, t.w)
 		}
 	}
-	// The static flight frames take over before sources go off-desktop.
-	// Lifted card windows return to their parking spots; desktop windows
-	// that will land in cards are parked now, while windows landing on the
-	// desktop stay composed underneath the overview.
-	a.park.Lower()
-	for _, t := range o.tiles {
-		if !t.home && !t.closing && winapi.IsWindow(t.w.HWND) {
-			a.park.Park(t.w.HWND)
-		}
-	}
 	if len(into) > 0 && d.strip != nil {
 		// A floating strip comes out for the windows to land in.
 		d.strip.holdOpen(1200 * time.Millisecond)

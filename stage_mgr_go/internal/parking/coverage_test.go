@@ -54,3 +54,19 @@ func TestPlanVirtualDisplayCoverageRejectsWindowStillOnDisplay(t *testing.T) {
 		t.Fatal("expected a window intersecting an active display to be rejected")
 	}
 }
+
+func TestPlanVirtualDisplayCoverageRejectsCandidateOverlappingDisplay(t *testing.T) {
+	virtual := winapi.Rect{Left: 0, Top: 0, Right: 2560, Bottom: 1440}
+	displays := []winapi.Rect{
+		{Left: 0, Top: 0, Right: 2560, Bottom: 1440},
+		// Deliberately inconsistent with virtualScreen to model stale or
+		// malformed topology data; the planner must still reject overlap.
+		{Left: 2500, Top: 0, Right: 3500, Bottom: 1440},
+	}
+	windows := []CoverageWindow{
+		{HWND: 1, Rect: winapi.Rect{Left: 3600, Top: 100, Right: 4000, Bottom: 500}},
+	}
+	if _, err := PlanVirtualDisplayCoverage(virtual, displays, windows); err == nil {
+		t.Fatal("expected candidate overlapping an active display to be rejected")
+	}
+}

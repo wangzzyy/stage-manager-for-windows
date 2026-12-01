@@ -133,6 +133,12 @@ func ParsecMonitor() (Monitor, bool) {
 	return Monitor{}, false
 }
 
+// OnParsecMonitor reports whether a rectangle is inside the parking display.
+func OnParsecMonitor(r Rect) bool {
+	m, ok := ParsecMonitor()
+	return ok && m.Monitor.Intersects(r)
+}
+
 func MonitorFromRect(r Rect) HMONITOR {
 	h, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&r)), monitorDefaultToNearest)
 	return HMONITOR(h)

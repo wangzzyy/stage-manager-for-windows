@@ -56,7 +56,7 @@ func (s *Service) SnapshotCoverage() CoverageSnapshot {
 // the current virtual-screen edge that contains every supplied parked HWND.
 // It supports windows parked on one common side only. The result is a
 // geometric proposal, not proof that Windows/IddCx accepts the topology.
-func PlanVirtualDisplayCoverage(virtualScreen winapi.Rect, windows []CoverageWindow) (CoveragePlan, error) {
+func PlanVirtualDisplayCoverage(virtualScreen winapi.Rect, displays []winapi.Rect, windows []CoverageWindow) (CoveragePlan, error) {
 	if virtualScreen.Empty() {
 		return CoveragePlan{}, errors.New("virtual screen is empty")
 	}
@@ -68,6 +68,11 @@ func PlanVirtualDisplayCoverage(virtualScreen winapi.Rect, windows []CoverageWin
 	for i, window := range windows {
 		if window.Rect.Empty() {
 			return CoveragePlan{}, fmt.Errorf("window %x has an empty rectangle", window.HWND)
+		}
+		for _, display := range displays {
+			if display.Intersects(window.Rect) {
+				return CoveragePlan{}, fmt.Errorf("window %x still intersects an active display", window.HWND)
+			}
 		}
 		if i == 0 {
 			union = window.Rect

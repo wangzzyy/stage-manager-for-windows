@@ -869,7 +869,7 @@ func (o *overview) syncThumbnails() {
 		if frame.Empty() || window.Empty() { th.Hide(); continue }
 		source := winapi.Rect{Left: frame.Left-window.Left, Top: frame.Top-window.Top, Right: frame.Right-window.Left, Bottom: frame.Bottom-window.Top}
 		p := t.slot
-		scale := float32(1)
+		scale := 1.0
 		if t.hovered {
 			scale = 1.025
 		}

@@ -195,9 +195,9 @@ type handover struct {
 func (h *handover) takeOff() {
 	for _, w := range h.departing {
 		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
-			h.a.park.ParkImmediate(w.HWND)
+			h.a.parkWindow(w.HWND, true)
 		} else {
-			h.a.park.Park(w.HWND)
+			h.a.parkWindow(w.HWND, false)
 		}
 		// A window dragged into the strip comes back where the drag began.
 		if r, ok := h.a.dropHomes[w.HWND]; ok {

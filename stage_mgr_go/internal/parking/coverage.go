@@ -94,6 +94,12 @@ func PlanVirtualDisplayCoverage(virtualScreen winapi.Rect, displays []winapi.Rec
 		if r.Empty() {
 			return
 		}
+		// Reject a proposal that would cover any currently active display.
+		for _, display := range displays {
+			if display.Intersects(r) {
+				return
+			}
+		}
 		w, h := int64(r.Right)-int64(r.Left), int64(r.Bottom)-int64(r.Top)
 		if w > 0 && h > 0 && w <= math.MaxInt32 && h <= math.MaxInt32 && w*h > 0 {
 			candidates = append(candidates, candidate{side: side, rect: r, area: w * h})

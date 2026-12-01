@@ -1,6 +1,6 @@
 //go:build windows
 
-// Package parking hides windows by moving them just outside the desktop.
+// Package parking moves inactive windows onto a dedicated Parsec virtual display.
 // Unlike minimizing, a parked window keeps its size and state and returns
 // at once, without the app laying it out again. Every move is written to a
 // journal, so that windows come back after Stage Manager ends unexpectedly.
@@ -133,7 +133,7 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 	dx, dy := spot.X-from.Left, spot.Y-from.Top
 	shiftX, shiftY := home.Left-from.Left, home.Top-from.Top
 	along := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
-		if at := r.Offset(dx, dy); !winapi.OnAnyMonitor(at) {
+		if at := r.Offset(dx, dy); !winapi.OnParsecMonitor(at) {
 			return r.Offset(shiftX, shiftY), winapi.Point{X: at.Left, Y: at.Top}
 		}
 		return alone(r)
@@ -161,7 +161,7 @@ func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool
 	dx, dy := root.Spot.X-from.Left, root.Spot.Y-from.Top
 	shiftX, shiftY := root.Home.Left-from.Left, root.Home.Top-from.Top
 	along := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
-		if at := r.Offset(dx, dy); !winapi.OnAnyMonitor(at) {
+		if at := r.Offset(dx, dy); !winapi.OnParsecMonitor(at) {
 			return r.Offset(shiftX, shiftY), winapi.Point{X: at.Left, Y: at.Top}
 		}
 		// Far enough from its owner to show there still, it waits apart.

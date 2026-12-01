@@ -91,13 +91,23 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 // Count is how many windows are parked.
 func (s *Service) Count() int { return len(s.parked) }
 
-// Park moves a window, and the dialogs it owns, off the desktop asynchronously.
+// Park moves a window and its owned dialogs to the legacy off-screen parking spot.
 func (s *Service) Park(h winapi.HWND) bool { return s.park(h, move) }
 
-// ParkImmediate parks synchronously. Use when a window is being converted
-// from a native drag: async positioning can race with the drag loop and leave
-// the real window visible at its former position after the card has landed.
+// ParkImmediate parks synchronously using the legacy off-screen parking spot.
 func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.park(h, moveImmediate) }
+
+// ParkOnEdge parks a window with two physical pixels visible at the selected
+// edge of its display. The saved home remains unchanged for Unpark and recovery.
+func (s *Service) ParkOnEdge(h winapi.HWND, display winapi.Rect, right bool) bool {
+	return s.parkAtEdge(h, display, right, move)
+}
+
+// ParkImmediateOnEdge is the synchronous variant used when a window is
+// converted from a native drag.
+func (s *Service) ParkImmediateOnEdge(h winapi.HWND, display winapi.Rect, right bool) bool {
+	return s.parkAtEdge(h, display, right, moveImmediate)
+}
 
 // ParkImmediateFrom parks synchronously using the window rectangle sampled
 // before a native move loop is cancelled. That loop can restore its starting
@@ -133,11 +143,26 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 }
 
 func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool) bool {
+	return s.parkUsing(h, alone, mover, false)
+}
+
+func (s *Service) parkAtEdge(h winapi.HWND, display winapi.Rect, right bool, mover func(winapi.HWND, winapi.Point) bool) bool {
+	if display.Empty() {
+		return false
+	}
+	place := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
+		home := onDesktop(r)
+		return home, edgeSpot(home, display, right)
+	}
+	return s.parkUsing(h, place, mover, true)
+}
+
+func (s *Service) parkUsing(h winapi.HWND, place func(winapi.Rect) (winapi.Rect, winapi.Point), mover func(winapi.HWND, winapi.Point) bool, edge bool) bool {
 	if s.IsParked(h) {
 		return false
 	}
 	from := winapi.WindowRect(h)
-	if !s.parkOneUsing(h, 0, alone, mover) {
+	if !s.parkOneUsing(h, 0, place, mover) {
 		return false
 	}
 	// The windows it owns, the shadow some apps draw it in among them, wait
@@ -146,6 +171,9 @@ func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool
 	dx, dy := root.Spot.X-from.Left, root.Spot.Y-from.Top
 	shiftX, shiftY := root.Home.Left-from.Left, root.Home.Top-from.Top
 	along := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
+		if edge {
+			return place(r)
+		}
 		if at := r.Offset(dx, dy); !winapi.OnAnyMonitor(at) {
 			return r.Offset(shiftX, shiftY), winapi.Point{X: at.Left, Y: at.Top}
 		}
@@ -588,6 +616,17 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
 	home := onDesktop(r)
 	return home, spotFor(home)
+}
+
+// edgeSpot places a window against one edge while leaving exactly two
+// physical pixels visible. Keeping the window on its original display avoids
+// per-monitor DPI changes while it is parked.
+func edgeSpot(home, display winapi.Rect, right bool) winapi.Point {
+	x := display.Left - home.W() + 2
+	if right {
+		x = display.Right - 2
+	}
+	return winapi.Point{X: x, Y: home.Top}
 }
 
 // spotFor picks a place off the desktop whose nearest display is still

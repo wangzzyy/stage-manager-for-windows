@@ -105,11 +105,12 @@ DwmRegisterThumbnail 文档明确要求 destination 与 source 都是顶层窗�
 建议在独立实验程序中，对同一个测试窗口建立 DWM thumbnail，并记录每种状态下缩略图是否继续变化：
 
 1. 窗口正常显示、被另一个窗口遮挡。
-2. 窗口移出虚拟屏幕边界（只在实验程序中测试，不改变 Stage Manager 行为）。
-3. 窗口最小化。
-4. 窗口通过 DWMWA_CLOAK cloak（若可控）。
-5. 窗口位于另一个 Windows 虚拟桌面。
-6. 窗口恢复正常显示。
+2. 窗口移出虚拟屏幕边界（只在独立实验程序中测试，不改变 Stage Manager 行为）。
+3. 窗口隐藏（ShowWindow(SW_HIDE)），与移出屏幕区分。
+4. 窗口最小化（ShowWindow(SW_MINIMIZE)）。
+5. 窗口通过 DWMWA_CLOAK cloak（若可控）。
+6. 窗口位于另一个 Windows 虚拟桌面。
+7. 窗口恢复正常显示。
 
 测试窗口每 100ms 更新一个可识别帧计数器（分别用普通 GDI 重绘和 DirectComposition/DirectX 路径）；destination 端只保持一次 thumbnail 注册，不周期性重复设置 properties。每种状态分别记录：注册 HRESULT、DwmQueryThumbnailSourceSize、thumbnail 可见性、帧计数变化。这样可以区分“注册失败”“源帧没有更新”和“thumbnail 属性没有刷新”。
 
@@ -137,4 +138,4 @@ DwmRegisterThumbnail 文档明确要求 destination 与 source 都是顶层窗�
 4. Microsoft Learn — [DwmSetIconicThumbnail](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmseticonicthumbnail)：设置静态 iconic thumbnail。
 5. Microsoft Learn — [DwmSetIconicLivePreviewBitmap](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmseticoniclivepreviewbitmap)：设置任务栏/Alt+Tab 可用的静态全尺寸预览。
 6. Microsoft Learn — [DWM Messages](https://learn.microsoft.com/en-us/windows/win32/dwm/dwm-messages)：DWM 消息列表。\n8. Microsoft Learn — [WINDOWPOS / SWP_NOREDRAW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowpos)：SWP_NOREDRAW 只规定此次窗口位置操作的重绘行为。
-7. 研究线索（非 Microsoft 契约）— [dumb-alt-tab research](https://github.com/skeeto/dumb-alt-tab/blob/master/docs/alt-tab-research.md)：第三方 Alt+Tab 替代实现对窗口枚举、foreground hook、DWM thumbnail 与 PrintWindow 的拆解；只作交叉参考，不视为 Windows Shell 内部实现的权威说明。
+8. 研究线索（非 Microsoft 契约）— [dumb-alt-tab research](https://github.com/skeeto/dumb-alt-tab/blob/master/docs/alt-tab-research.md)：第三方 Alt+Tab 替代实现对窗口枚举、foreground hook、DWM thumbnail 与 PrintWindow 的拆解；只作交叉参考，不视为 Windows Shell 内部实现的权威说明。

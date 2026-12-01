@@ -169,9 +169,16 @@ func openDevice() (uintptr, error) {
 }
 
 func (s *Service) ioctl(code uint32, input []byte) (int, error) {
+	return s.ioctlDuringClose(code, input, false)
+}
+
+// ioctlDuringClose permits only the teardown path to issue IOCTLs after the
+// service has stopped accepting new work. The caller still gets the same
+// handle serialization as ordinary IOCTLs.
+func (s *Service) ioctlDuringClose(code uint32, input []byte, allowClosed bool) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.handle == 0 { return -1, errors.New("Parsec VDD connection is closed") }
+	if (s.closed && !allowClosed) || s.handle == 0 { return -1, errors.New("Parsec VDD connection is closed") }
 	in := make([]byte, 32)
 	copy(in, input)
 	var out, transferred uint32
@@ -223,11 +230,9 @@ func (s *Service) Close() error {
 	for i := len(indices)-1; i >= 0; i-- {
 		idx := indices[i]
 		payload := []byte{byte(idx >> 8), byte(idx)} // 16-bit big-endian index
-		s.mu.Lock(); s.closed = false; s.mu.Unlock()
-		if _, err := s.ioctl(ioctlRemove, payload); err != nil {
+		if _, err := s.ioctlDuringClose(ioctlRemove, payload, true); err != nil {
 			errs = append(errs, fmt.Errorf("remove Parsec virtual display %d: %w", idx, err))
 		}
-		s.mu.Lock(); s.closed = true; s.mu.Unlock()
 	}
 	s.closeHandle()
 	return errors.Join(errs...)

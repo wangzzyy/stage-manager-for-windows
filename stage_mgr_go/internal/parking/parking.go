@@ -21,11 +21,11 @@ import (
 
 const (
 	gap = 160
-	// No redraw: Windows does not paint windows off the desktop, so one
-	// coming back would erase and repaint everything, and apps that paint
-	// asynchronously would flash blank. Without it the window keeps the
-	// picture it already had.
-	moveFlags = winapi.SwpNoRedraw | winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate |
+	// Do not suppress redraw while parking. DWM thumbnails are registered
+	// against these real HWNDs and need the source redirection surface to
+	// keep receiving paints while the window is outside the virtual screen.
+	// Preserve size, z-order and activation; only its position changes.
+	moveFlags = winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate |
 		winapi.SwpNoOwnerZOrder | winapi.SwpAsyncWindowPos
 	// A window coming home must process its position change before it is
 	// redrawn. Reusing moveFlags here is unsafe: SWP_ASYNCWINDOWPOS returns
@@ -316,9 +316,8 @@ func place(h winapi.HWND, p winapi.Point) {
 		return
 	}
 	land(h, p)
-	// Parking uses SWP_NOREDRAW to preserve the last composed frame while
-	// windows are off-screen. Invalidate on return so apps that discarded
-	// their surface while hidden repaint without waiting for pointer input.
+	// Invalidate on return so apps that discarded their surface while
+	// off-screen repaint without waiting for pointer input.
 	winapi.Redraw(h)
 }
 

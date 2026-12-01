@@ -109,6 +109,32 @@ func (s *Service) ParkImmediateOnEdge(h winapi.HWND, display winapi.Rect, right 
 	return s.parkAtEdge(h, display, right, moveImmediate)
 }
 
+// ParkImmediateFromOnEdge uses a rectangle sampled before a native move loop
+// is cancelled, while parking at the selected display edge.
+func (s *Service) ParkImmediateFromOnEdge(h winapi.HWND, from, display winapi.Rect, right bool) bool {
+	if s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
+		from.Empty() || !winapi.OnAnyMonitor(from) || display.Empty() {
+		return false
+	}
+	place := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
+		home := onDesktop(r)
+		return home, edgeSpot(home, display, right)
+	}
+	home, spot := place(from)
+	if !moveImmediate(h, spot) {
+		return false
+	}
+	s.parked[h] = parked{Home: home, Spot: spot, At: time.Now()}
+	s.logf("park %x %q from %v home %v edge spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
+	for _, owned := range catalog.OwnedWindows(h) {
+		if !s.IsParked(owned) {
+			s.parkOneUsing(owned, h, place, moveImmediate)
+		}
+	}
+	s.save()
+	return true
+}
+
 // ParkImmediateFrom parks synchronously using the window rectangle sampled
 // before a native move loop is cancelled. That loop can restore its starting
 // rectangle as it exits; sampling WindowRect afterwards would then both add

@@ -1,9 +1,10 @@
 //go:build windows
 
-// Package parking hides windows by moving them just outside the desktop.
-// Unlike minimizing, a parked window keeps its size and state and returns
-// at once, without the app laying it out again. Every move is written to a
-// journal, so that windows come back after Stage Manager ends unexpectedly.
+// Package parking keeps inactive windows out of the working area by parking
+// them at the edge of their display. Unlike minimizing, a parked window keeps
+// its size and state and returns at once, without the app laying it out again.
+// Every move is written to a journal, so windows come back after Stage Manager
+// ends unexpectedly.
 package parking
 
 import (

@@ -1040,6 +1040,7 @@ func (a *App) shutdown() {
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(600 * time.Millisecond)
+	if err := a.park.Close(); err != nil { debugf("close Parsec VDD: %v", err) }
 	for _, d := range a.displays {
 		if d.strip != nil {
 			d.strip.bar.Remove()

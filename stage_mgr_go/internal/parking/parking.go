@@ -90,6 +90,7 @@ func (s *Service) DriverError() error { return s.vddErr }
 
 func (s *Service) Close() error {
 	if s.vdd == nil { return nil }
+	if s.pool != nil { _ = s.pool.close() }
 	err := s.vdd.Close()
 	s.vdd = nil
 	return err
@@ -120,7 +121,7 @@ func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.vdd != nil && s.p
 // rectangle as it exits; sampling WindowRect afterwards would then both add
 // latency before moving the window and record the wrong place as its home.
 func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
-	if s.vdd == nil || !hasVDDMonitor() || s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
+	if s.vdd == nil || s.pool == nil || s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
 		from.Empty() || !winapi.OnAnyMonitor(from) {
 		return false
 	}
@@ -390,43 +391,26 @@ func raise(hs []winapi.HWND) {
 // to wait by that one instead, so that it takes that display's DPI while
 // out of sight rather than rescale as it lands.
 func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
-	p, ok := s.parked[h]
-	if !ok {
-		return
-	}
+	root, ok := s.parked[h]
+	if !ok { return }
 	home = onDesktop(home)
-	dx, dy := home.Left-p.Home.Left, home.Top-p.Home.Top
-	var sx, sy int32
-	if winapi.MonitorFromRect(home) != winapi.MonitorFromRect(p.Home) {
-		source := winapi.MonitorInfo(winapi.MonitorFromRect(home))
-		if slot, err := s.pool.acquire(source); err == nil {
-			spot := spotForMonitor(home, slot.Monitor)
-			sx, sy = spot.X-p.Spot.X, spot.Y-p.Spot.Y
-			for w, q := range s.parked {
-				if w == h || q.Owner == h {
-					s.pool.release(q.VDDIndex)
-					q.VDDIndex = slot.Index
-					s.parked[w] = q
-				}
-			}
-		} else {
-			s.logf("rehome %x: cannot acquire matching Parsec display: %v", h, err)
-		}
-	}
+	dx, dy := home.Left-root.Home.Left, home.Top-root.Home.Top
 	for w, q := range s.parked {
-		if w == h || q.Owner == h {
-			q.Home = q.Home.Offset(dx, dy)
-			if sx != 0 || sy != 0 {
-				q.Spot = winapi.Point{X: q.Spot.X + sx, Y: q.Spot.Y + sy}
-				q.At = time.Now()
-				// One home for a peek goes to its new spot as it is
-				// lowered.
-				if !s.lifted[w] {
-					move(w, q.Spot)
-				}
-			}
-			s.parked[w] = q
+		if w != h && q.Owner != h { continue }
+		q.Home = q.Home.Offset(dx, dy)
+		source := winapi.MonitorInfo(winapi.MonitorFromRect(q.Home))
+		slot, err := s.pool.acquire(source)
+		if err != nil {
+			s.logf("rehome %x: cannot acquire matching Parsec display: %v", w, err)
+			continue
 		}
+		spot := spotForMonitor(q.Home, slot.Monitor)
+		s.pool.release(q.VDDIndex)
+		q.VDDIndex = slot.Index
+		q.Spot = spot
+		q.At = time.Now()
+		s.parked[w] = q
+		if !s.lifted[w] { move(w, q.Spot) }
 	}
 	s.logf("rehome %x %q to %v", h, winapi.Title(h), home)
 	s.save()

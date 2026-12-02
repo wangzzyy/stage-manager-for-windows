@@ -48,6 +48,8 @@ var zhHant = Strings{
 	Tilt:         "向內旋轉",
 	TiltDesc:     "控制側邊欄向螢幕內旋轉的幅度：0 為不旋轉，數值越大，卡片旋轉越明顯、投影寬度越窄。",
 	TiltOff:      "無",
+	TiltAnimationSpeed: "卡片傾斜動畫速度",
+	TiltAnimationSpeedDesc: "控制卡片在靜止時的向內傾斜狀態與滑鼠懸停時的平鋪狀態之間切換的速度。數值越大，動畫越快。",
 	DefaultValue: "預設值：%s，按一下還原",
 
 	CardsAtTip:       "整列卡片的中心放在側邊欄從上到下的哪個位置。",

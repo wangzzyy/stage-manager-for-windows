@@ -150,7 +150,9 @@ func (s *Service) SetEdgeLayout(windows []EdgeWindow) {
 		if p.Spot != slot.spot {
 			p.Spot = slot.spot
 			p.At = time.Now()
-			move(h, slot.spot)
+			if !s.lifted[h] {
+				move(h, slot.spot)
+			}
 			changed = true
 		}
 		s.parked[h] = p
@@ -164,7 +166,9 @@ func (s *Service) SetEdgeLayout(windows []EdgeWindow) {
 		}
 		p.Spot.Y += dy
 		p.At = time.Now()
-		move(h, p.Spot)
+		if !s.lifted[h] {
+			move(h, p.Spot)
+		}
 		s.parked[h] = p
 		changed = true
 	}

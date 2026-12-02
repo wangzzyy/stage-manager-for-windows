@@ -63,11 +63,8 @@ type strip struct {
 	wasFullyCovered bool // the sidebar was fully covered on the previous poll
 	edgeSince    time.Time // when the pointer came to the strip's edge
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
-	// drawOrder caches the stable card order; it changes only when the layout or hover target changes.
-	drawOrder     []int
-	drawOrderBase []int
-	drawHover     int
-	drawOrderReady bool
+	// drawOrder is reused while it is rebuilt from the cards' rendered bounds each frame.
+	drawOrder []int
 	footerHit    ui.Rect   // the band the overview's button shows in, likewise
 	lineupHit    ui.Rect   // the list of the stage's windows, likewise
 	// previous is the first app of the set the stage last left, whose

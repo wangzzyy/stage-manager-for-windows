@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
@@ -275,7 +276,7 @@ func (s *Service) applyEdgeZOrder() {
 			// this Z band is the anchor, keeping active windows above parking.
 			var after winapi.HWND
 			winapi.EnumWindows(func(h winapi.HWND) bool {
-				if h == shell {
+				if h == shell || catalog.IsDesktop(h) {
 					return true
 				}
 				if _, isParked := parkedHandles[h]; isParked {

@@ -36,6 +36,7 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw := newStopwatch()
 	a.windows = a.cat.Windows()
+	a.updateParkingLayout()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
 	// The windows of a switch that was taken over are parked, and show on

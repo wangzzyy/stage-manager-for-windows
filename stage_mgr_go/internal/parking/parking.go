@@ -54,8 +54,9 @@ type parked struct {
 
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
-	parked  map[winapi.HWND]parked
-	journal string
+	parked     map[winapi.HWND]parked
+	edgeLayout map[winapi.HWND]edgeSlot
+	journal    string
 	lifted  map[winapi.HWND]bool // parked windows home for a moment, see Lift
 	homing  map[winapi.HWND]homing
 	// Logf, when set, is told where windows go, for debug runs.
@@ -77,7 +78,7 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	return &Service{parked: map[winapi.HWND]parked{}, edgeLayout: map[winapi.HWND]edgeSlot{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // IsParked reports whether a window is parked.
@@ -117,9 +118,19 @@ func (s *Service) ParkImmediateFromOnEdge(h winapi.HWND, from, display winapi.Re
 		from.Empty() || !winapi.OnAnyMonitor(from) || display.Empty() {
 		return false
 	}
+	var rootDeltaY int32
+	first := true
 	place := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
 		home := onDesktop(r)
-		return home, edgeSpot(home, display, right)
+		spot := edgeSpot(home, display, right)
+		if first {
+			first = false
+			spot = s.edgeSpotFor(h, home, display, right)
+			rootDeltaY = spot.Y - home.Top
+		} else {
+			spot.Y += rootDeltaY
+		}
+		return home, spot
 	}
 	home, spot := place(from)
 	if !moveImmediate(h, spot) {
@@ -132,6 +143,7 @@ func (s *Service) ParkImmediateFromOnEdge(h winapi.HWND, from, display winapi.Re
 			s.parkOneUsing(owned, h, place, moveImmediate)
 		}
 	}
+	s.applyEdgeZOrder()
 	s.save()
 	return true
 }
@@ -177,9 +189,19 @@ func (s *Service) parkAtEdge(h winapi.HWND, display winapi.Rect, right bool, mov
 	if display.Empty() {
 		return false
 	}
+	var rootDeltaY int32
+	first := true
 	place := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
 		home := onDesktop(r)
-		return home, edgeSpot(home, display, right)
+		spot := edgeSpot(home, display, right)
+		if first {
+			first = false
+			spot = s.edgeSpotFor(h, home, display, right)
+			rootDeltaY = spot.Y - home.Top
+		} else {
+			spot.Y += rootDeltaY
+		}
+		return home, spot
 	}
 	return s.parkUsing(h, place, mover, true)
 }
@@ -212,6 +234,7 @@ func (s *Service) parkUsing(h winapi.HWND, place func(winapi.Rect) (winapi.Rect,
 			s.parkOneUsing(o, h, along, mover)
 		}
 	}
+	s.applyEdgeZOrder()
 	s.save()
 	return true
 }

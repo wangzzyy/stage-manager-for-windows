@@ -7,26 +7,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestCardThumbnailBlendTargetNearFlatPose(t *testing.T) {
+func TestCardThumbnailBlendTargetUsesHoverDelayNotAngle(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		tilt     float32
-		restTilt float32
-		want     float32
+		name         string
+		restTilt     float32
+		delayElapsed bool
+		want         float32
 	}{
-		{name: "resting tilt", tilt: 10, restTilt: 10, want: 0},
-		{name: "outside fade threshold", tilt: 1.1, restTilt: 10, want: 0},
-		{name: "threshold", tilt: 1, restTilt: 10, want: 1},
-		{name: "flat", tilt: 0, restTilt: 10, want: 1},
-		{name: "negative threshold", tilt: -1, restTilt: 10, want: 1},
-		{name: "small configured tilt uses one-degree threshold", tilt: 1, restTilt: 2, want: 1},
-		{name: "small configured tilt outside threshold", tilt: 1.1, restTilt: 2, want: 0},
-		{name: "zero configured tilt", tilt: 0, restTilt: 0, want: 1},
-		{name: "moving away from flat", tilt: 3, restTilt: 10, want: 0},
+		{name: "tilted card waits", restTilt: 10, want: 0},
+		{name: "tilted card after delay", restTilt: 10, delayElapsed: true, want: 1},
+		{name: "flat card stays live", restTilt: 0, want: 1},
+		{name: "flat card stays live before delay", restTilt: 0, delayElapsed: false, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cardThumbnailBlendTarget(tc.tilt, tc.restTilt); got != tc.want {
-				t.Fatalf("cardThumbnailBlendTarget(%v, %v) = %v, want %v", tc.tilt, tc.restTilt, got, tc.want)
+			if got := cardThumbnailBlendTarget(tc.restTilt, tc.delayElapsed); got != tc.want {
+				t.Fatalf("cardThumbnailBlendTarget(%v, %v) = %v, want %v", tc.restTilt, tc.delayElapsed, got, tc.want)
 			}
 		})
 	}

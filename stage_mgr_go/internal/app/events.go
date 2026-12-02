@@ -113,6 +113,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
 		}
+		// A size change affects the title-bar stack; position-only moves do not.
+		if a.parkingSizeChanged(h) {
+			a.refreshSoon()
+		}
 		// Moves of parked windows are ours. Others only matter for whether
 		// a floating strip is covered.
 		if !a.park.IsParked(h) && a.settings.Mode == settings.Floating && a.coverTimer == nil && winapi.Root(h) == h {

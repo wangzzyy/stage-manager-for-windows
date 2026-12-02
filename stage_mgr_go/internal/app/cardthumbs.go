@@ -68,10 +68,10 @@ func cardThumbnailHoverDelayFor(speed float64) time.Duration {
 	return time.Duration(float64(cardThumbnailHoverDelay) / max(speed, settings.MinTiltSpeed))
 }
 
-// cardThumbnailBlendTarget enables the live DWM layer after the hover delay.
-// A card configured flat needs no angle transition and keeps its live image.
-func cardThumbnailBlendTarget(restTilt float32, hoverDelayElapsed bool) float32 {
-	if restTilt == 0 || hoverDelayElapsed {
+// cardThumbnailBlendTarget enables the live DWM layer only after the hover delay.
+// The same still-to-live transition is used at every tilt setting.
+func cardThumbnailBlendTarget(hoverDelayElapsed bool) float32 {
+	if hoverDelayElapsed {
 		return 1
 	}
 	return 0
@@ -104,7 +104,7 @@ func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 }
 
 func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
-	host := cardThumbnailHost(s.a.settings.Tilt, s.hwnd, s.thumbHWND)
+	host := s.hwnd
 	if host == 0 || !s.visible || !s.shown || opacity <= 0 || len(stack) != len(g.windows) {
 		s.hideCardThumbnails(g.key)
 		return false
@@ -264,11 +264,3 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 	}
 }
 
-// cardThumbnailHost keeps legacy nonzero-tilt behavior on the strip HWND,
-// but uses the dedicated below-UI host when the setting is explicitly zero.
-func cardThumbnailHost(tilt int, strip, host winapi.HWND) winapi.HWND {
-	if tilt == 0 && host != 0 {
-		return host
-	}
-	return strip
-}

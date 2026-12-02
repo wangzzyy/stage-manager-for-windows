@@ -54,9 +54,10 @@ type parked struct {
 
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
-	parked     map[winapi.HWND]parked
-	edgeLayout map[winapi.HWND]edgeSlot
-	journal    string
+	parked      map[winapi.HWND]parked
+	edgeLayout  map[winapi.HWND]edgeSlot
+	edgeZTokens map[winapi.HWND]*atomic.Uint64
+	journal     string
 	lifted  map[winapi.HWND]bool // parked windows home for a moment, see Lift
 	homing  map[winapi.HWND]homing
 	// Logf, when set, is told where windows go, for debug runs.
@@ -78,7 +79,7 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, edgeLayout: map[winapi.HWND]edgeSlot{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	return &Service{parked: map[winapi.HWND]parked{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // IsParked reports whether a window is parked.
@@ -510,6 +511,7 @@ func (s *Service) Lower() {
 // RestoreAll brings every parked window home. It is safe while quitting.
 func (s *Service) RestoreAll() {
 	for h, p := range s.parked {
+		s.invalidateEdgeZ(h)
 		if winapi.IsWindow(h) {
 			home := onDesktop(p.Home)
 			s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
@@ -529,6 +531,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 	changed := false
 	for h, p := range s.parked {
 		if !winapi.IsWindow(h) {
+			s.invalidateEdgeZ(h)
 			delete(s.parked, h)
 			changed = true
 			continue

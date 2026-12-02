@@ -156,8 +156,9 @@ type App struct {
 	seen     map[winapi.HWND]time.Time // when a window was first listed
 	lost     map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
 
-	parkingLayoutKey string
-	parkingSizes     map[winapi.HWND]winapi.Rect, unparked
+	parkingLayoutKey   string
+	parkingLayoutDirty bool
+	parkingSizes       map[winapi.HWND]winapi.Rect, unparked
 
 	ready    bool           // the first stage is set
 	busy     bool           // a switch is running
@@ -250,7 +251,8 @@ func Start(o Options) *App {
 		media:     newMedia(),
 		seen:           map[winapi.HWND]time.Time{},
 		lost:           map[winapi.HWND]time.Time{},
-		parkingSizes:   map[winapi.HWND]winapi.Rect{},
+		parkingLayoutDirty: true,
+		parkingSizes:       map[winapi.HWND]winapi.Rect{},
 		dropHomes:     map[winapi.HWND]winapi.Rect{},
 		handoffHidden: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
@@ -303,7 +305,7 @@ func (a *App) right(d *display) bool {
 // manageable window set, display assignment, or a window's dimensions change.
 // Ordinary stage switches therefore reuse exactly the same positions/ranks.
 func (a *App) updateParkingLayout() {
-	if a == nil || a.park == nil {
+	if a == nil || a.park == nil || !a.parkingLayoutDirty {
 		return
 	}
 	placements := make([]parking.EdgeWindow, 0, len(a.windows))
@@ -353,6 +355,7 @@ func (a *App) updateParkingLayout() {
 			p.Home.W(), p.Home.H(), p.Right)
 	}
 	a.parkingSizes = sizes
+	a.parkingLayoutDirty = false
 	nextKey := key.String()
 	if nextKey == a.parkingLayoutKey {
 		return
@@ -489,6 +492,7 @@ func (a *App) exclude(card *set, permanent bool) {
 	}
 	// Unpark brings the selected windows and their parked owned dialogs
 	// home, while leaving every unrelated parked window untouched.
+	a.parkingLayoutDirty = true
 	a.park.Unpark(hs...)
 	a.refresh()
 }
@@ -566,6 +570,7 @@ func (a *App) syncDisplays() {
 		}
 	}
 	a.displays = next
+	a.parkingLayoutDirty = true
 	for _, d := range a.displays {
 		if a.managed(d) {
 			if d.strip == nil {
@@ -1036,6 +1041,7 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	old := a.settings
 	a.settings = s.Clone()
+	a.parkingLayoutDirty = true
 	if err := a.store.Save(a.settings); err != nil {
 		log.Println("stagebar: saving settings:", err)
 	}

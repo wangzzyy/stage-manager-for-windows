@@ -866,7 +866,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			st.thumbDelayTimer = nil
 		}
 	}
-	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt, flatMode && st.thumbDelayReady)
+	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
+	if flatMode {
+		thumbTarget = cardThumbnailFlatBlendTarget(st.thumbDelayReady)
+	}
 	thumbFadeDuration := 600 * time.Millisecond
 	if thumbTarget == 0 {
 		thumbFadeDuration = 180 * time.Millisecond

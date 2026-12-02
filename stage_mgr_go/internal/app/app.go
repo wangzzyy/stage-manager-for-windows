@@ -158,7 +158,7 @@ type App struct {
 
 	parkingLayoutKey   string
 	parkingLayoutDirty bool
-	parkingSizes       map[winapi.HWND]winapi.Rect, unparked
+	parkingSizes       map[winapi.HWND]winapi.Rect
 
 	ready    bool           // the first stage is set
 	busy     bool           // a switch is running

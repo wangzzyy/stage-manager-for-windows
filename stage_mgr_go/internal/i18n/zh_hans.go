@@ -49,6 +49,8 @@ var zhHans = Strings{
 	TiltOff:      "无",
 	TiltAnimationSpeed: "卡片倾斜动画速度",
 	TiltAnimationSpeedDesc: "控制卡片在静止时的向内倾斜状态与鼠标悬停时的平铺状态之间切换的速度。数值越大，动画越快。",
+	DWMContinuousCorrection: "持续校正 DWM 缩略图位置",
+	DWMContinuousCorrectionDesc: "卡片交换或移动时，逐帧根据卡片当前显示位置修正实时缩略图，避免缩略图短暂跳到目标槽位再返回。关闭后使用布局目标位置。",
 	DefaultValue: "默认值：%s，点击恢复",
 
 	CardsAtTip:       "整列卡片的中心放在侧边栏从上到下的哪个位置。",

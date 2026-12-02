@@ -947,10 +947,20 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// inherit that transition. Use the same rendered pose for the native
 		// thumbnail instead of the new layout target, which can be several
 		// slots away during a reorder.
-		thumbCard := el.Bounds()
-		if thumbCard.W <= 0 || thumbCard.H <= 0 {
-			thumbCard = box
-		}
+ 		thumbCard := box
+ 		if a.settings.DWMContinuousCorrection {
+ 			// Bounds is the previous frame's transformed card rectangle. The
+ 			// UI element tree animates the still image, but DWM does not inherit
+ 			// that transition. Re-sample the rendered pose every frame so its
+ 			// native thumbnail follows the same path during card swaps.
+ 			thumbCard = el.Bounds()
+ 			if thumbCard.W <= 0 || thumbCard.H <= 0 {
+ 				thumbCard = box
+ 			}
+ 			if cardThumbnailNeedsContinuousCorrection(thumbCard, box) {
+ 				c.AnimationFrame()
+ 			}
+ 		}
 		thumbOriginY, _ := s.cardViewpoint(thumbCard, restTilt, a.settings.Tilt)
 		thumbVerticalCompensation := (0.5 - thumbOriginY) * thumbCard.H * (lift - 1)
 		s.showCardThumbnails(g, stack, thumbCard, originX, thumbOriginY, thumbVerticalCompensation,

@@ -128,6 +128,8 @@ type Settings struct {
 	TiltSpeed float64 `json:"tiltSpeed"`
 	// DWMContinuousCorrection updates live thumbnail destinations from each rendered card position.
 	DWMContinuousCorrection bool `json:"dwmContinuousCorrection"`
+	// EdgeParking keeps inactive windows 2 physical pixels visible at their display edge.
+	EdgeParking bool `json:"edgeParking"`
 	// CardsAt is where the middle of a strip's cards goes, as a share of the
 	// way down it: 0.5, the middle, as on macOS, or lower, nearer to the
 	// taskbar and the hand. Below the list of the stage's windows, it is a
@@ -248,6 +250,7 @@ func Default() Settings {
 		Tilt:               DefaultTilt,
 		TiltSpeed:          1,
 		DWMContinuousCorrection: true,
+		EdgeParking: true,
 		CardsAt:            0.5,
 		PanelWidth:         1,
 		PanelHeight:        38,

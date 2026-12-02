@@ -189,17 +189,19 @@ func (s *Service) applyEdgeZOrder() {
 	}
 	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
 		winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
-	for key, hs := range groups {
+	for _, hs := range groups {
 		slices.SortFunc(hs, func(a, b winapi.HWND) int {
 			return s.edgeLayout[a].rank - s.edgeLayout[b].rank
 		})
-		after := winapi.HwndBottom
-		for _, h := range hs {
+		// The lowest slot must be topmost: it covers the windows above
+		// it, while leaving each earlier window's first 5px exposed.
+		after := winapi.HwndTop
+		for i := len(hs) - 1; i >= 0; i-- {
+			h := hs[i]
 			if winapi.IsHung(h) || !winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags) {
 				winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 			}
 			after = h
 		}
-		_ = key
 	}
 }

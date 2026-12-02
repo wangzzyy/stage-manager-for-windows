@@ -676,21 +676,6 @@ func (a *App) reorder(d *display, s *set, at int) {
 	defer a.cardLanded()
 	debugf("reorder %q to slot %d on %s", s.title(), at, d.mon.Device)
 	now := time.Now()
-	// The UI's card layout transition is applied by the element tree, while
-	// DWM thumbnails are positioned independently in strip-client pixels.
-	// Keep the native layer hidden for that transition so it cannot race
-	// ahead of (or spring past) the still image; it fades back in at rest.
-	until := now.Add(cardThumbnailReorderSettle)
-	for _, card := range d.sets {
-		if card == nil {
-			continue
-		}
-		st := d.card(card.key)
-		st.dwmSuppressedUntil = until
-		if d.strip != nil {
-			d.strip.dropCardThumbnails(card.key)
-		}
-	}
 	d.model.Move(s.key, at)
 	a.arrange(d, a.groupsOf(d), now)
 	a.redraw()

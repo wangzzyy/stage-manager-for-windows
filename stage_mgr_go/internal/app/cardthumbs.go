@@ -57,19 +57,15 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 	return dest, source, true
 }
 
-// cardThumbnailBlendTarget enables the live DWM layer only when a card is
-// almost flat. The actual opacity transition is time-based in stripview.go,
-// so fading in and out always take the same amount of time regardless of the
-// card spring's direction or velocity.
-func cardThumbnailBlendTarget(tilt, restTilt float32) float32 {
-	if restTilt == 0 {
-		return 1
-	}
-	threshold := float32(math.Abs(float64(restTilt))) * 0.1
-	if threshold < 1 {
-		threshold = 1
-	}
-	if float32(math.Abs(float64(tilt))) <= threshold {
+// cardThumbnailHoverDelay is how long a card must remain hovered before
+// its live DWM image replaces the still. TiltSpeed scales this delay along
+// with the thumbnail fade, so the setting controls the whole transition.
+const cardThumbnailHoverDelay = 250 * time.Millisecond
+
+// cardThumbnailBlendTarget enables the live DWM layer after the hover delay.
+// A card configured flat needs no angle transition and keeps its live image.
+func cardThumbnailBlendTarget(restTilt float32, hoverDelayElapsed bool) float32 {
+	if restTilt == 0 || hoverDelayElapsed {
 		return 1
 	}
 	return 0

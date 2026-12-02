@@ -4,6 +4,8 @@ package parking
 
 import (
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
@@ -177,10 +179,43 @@ func (s *Service) edgeSpotFor(h winapi.HWND, home, display winapi.Rect, right bo
 	return edgeSpot(home, display, right)
 }
 
-// applyEdgeZOrder changes only parked root windows. Windows are ordered so
-// each lower title-bar slot is above the one immediately before it.
+// edgeZOrder serializes asynchronous z-order passes. Per-window tokens
+// cancel stale passes when a window is unparked or a newer layout is applied.
+var edgeZOrder sync.Mutex
+
+type edgeZItem struct {
+	handle winapi.HWND
+	token  *atomic.Uint64
+	gen    uint64
+	rank   int
+}
+
+type edgeZGroup struct {
+	items []edgeZItem
+}
+
+// edgeZToken returns the generation counter for a parked window.
+func (s *Service) edgeZToken(h winapi.HWND) *atomic.Uint64 {
+	if s.edgeZTokens == nil {
+		s.edgeZTokens = make(map[winapi.HWND]*atomic.Uint64)
+	}
+	if s.edgeZTokens[h] == nil {
+		s.edgeZTokens[h] = &atomic.Uint64{}
+	}
+	return s.edgeZTokens[h]
+}
+
+// invalidateEdgeZ cancels any pending order operation for h.
+func (s *Service) invalidateEdgeZ(h winapi.HWND) {
+	if token := s.edgeZTokens[h]; token != nil {
+		token.Add(1)
+	}
+}
+
+// applyEdgeZOrder changes only parked root windows. The work runs off the
+// UI thread because SetWindowPos can wait for another app's window thread.
 func (s *Service) applyEdgeZOrder() {
-	groups := make(map[edgeGroupKey][]winapi.HWND)
+	groups := make(map[edgeGroupKey][]edgeZItem)
 	for h, p := range s.parked {
 		if p.Owner != 0 || s.lifted[h] || !winapi.IsWindow(h) || winapi.IsIconic(h) {
 			continue
@@ -189,23 +224,39 @@ func (s *Service) applyEdgeZOrder() {
 		if !ok {
 			continue
 		}
-		groups[slot.group] = append(groups[slot.group], h)
-	}
-	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
-		winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
-	for _, hs := range groups {
-		slices.SortFunc(hs, func(a, b winapi.HWND) int {
-			return s.edgeLayout[a].rank - s.edgeLayout[b].rank
+		token := s.edgeZToken(h)
+		groups[slot.group] = append(groups[slot.group], edgeZItem{
+			handle: h, token: token, gen: token.Add(1), rank: slot.rank,
 		})
-		// The lowest slot must be topmost: it covers the windows above
-		// it, while leaving each earlier window's first 5px exposed.
-		after := winapi.HwndTop
-		for i := len(hs) - 1; i >= 0; i-- {
-			h := hs[i]
-			if winapi.IsHung(h) || !winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags) {
-				winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
-			}
-			after = h
-		}
 	}
+	ordered := make([]edgeZGroup, 0, len(groups))
+	for _, items := range groups {
+		slices.SortFunc(items, func(a, b edgeZItem) int { return a.rank - b.rank })
+		ordered = append(ordered, edgeZGroup{items: items})
+	}
+	if len(ordered) == 0 {
+		return
+	}
+
+	go func() {
+		edgeZOrder.Lock()
+		defer edgeZOrder.Unlock()
+		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
+			winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
+		for _, group := range ordered {
+			// The lowest slot must be topmost: it covers the windows above
+			// it, while leaving each earlier window's first 5px exposed.
+			after := winapi.HwndTop
+			for i := len(group.items) - 1; i >= 0; i-- {
+				item := group.items[i]
+				if item.token.Load() != item.gen || !winapi.IsWindow(item.handle) {
+					continue
+				}
+				if winapi.IsHung(item.handle) || !winapi.SetWindowPos(item.handle, after, 0, 0, 0, 0, flags) {
+					winapi.SetWindowPos(item.handle, after, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+				}
+				after = item.handle
+			}
+		}
+	}()
 }

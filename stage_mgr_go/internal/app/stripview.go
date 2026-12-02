@@ -1057,7 +1057,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			}
 			// The name follows the icons toward the stage.
 			label := ui.Text(c, g.title()).FontSize(12).Bold().TextColor(white).MaxLines(1).
-				Absolute().Top(ir.Y+ir.H-24).Background(pillColor).Padding(3, 9).Radius(11)
+				Absolute().Top(ir.Y+ir.H-30).Background(pillColor).Padding(3, 9).Radius(11)
 			if right {
 				label.Right(box.W - ir.X + 4).MaxWidth(max(ir.X, 60))
 			} else {

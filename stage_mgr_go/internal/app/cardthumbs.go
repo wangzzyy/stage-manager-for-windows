@@ -106,17 +106,17 @@ func cardThumbnailMergeTargetAllowed(drag *cardDrag, d *display, key string) boo
 	return drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == key
 }
 
- // cardThumbnailNeedsContinuousCorrection reports whether the rendered card center
- // is still moving toward its layout target. Comparing centers deliberately
- // ignores scale-only hover/lift transforms, which do not move the thumbnail slot.
- func cardThumbnailNeedsContinuousCorrection(rendered, target ui.Rect) bool {
- 	if rendered.W <= 0 || rendered.H <= 0 || target.W <= 0 || target.H <= 0 {
- 		return false
- 	}
- 	const tolerance = float32(0.5)
- 	dx := (rendered.X + rendered.W/2) - (target.X + target.W/2)
- 	dy := (rendered.Y + rendered.H/2) - (target.Y + target.H/2)
- 	return float32(math.Abs(float64(dx))) > tolerance || float32(math.Abs(float64(dy))) > tolerance
+// cardThumbnailNeedsContinuousCorrection reports whether the rendered card center
+// is still moving toward its layout target. Comparing centers deliberately
+// ignores scale-only hover/lift transforms, which do not move the thumbnail slot.
+func cardThumbnailNeedsContinuousCorrection(rendered, target ui.Rect) bool {
+	if rendered.W <= 0 || rendered.H <= 0 || target.W <= 0 || target.H <= 0 {
+		return false
+	}
+	const tolerance = float32(0.5)
+	dx := (rendered.X + rendered.W/2) - (target.X + target.W/2)
+	dy := (rendered.Y + rendered.H/2) - (target.Y + target.H/2)
+	return float32(math.Abs(float64(dx))) > tolerance || float32(math.Abs(float64(dy))) > tolerance
  }
 
 func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {

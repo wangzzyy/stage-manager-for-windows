@@ -82,13 +82,17 @@ func layoutEdgeWindows(windows []EdgeWindow) map[winapi.HWND]edgeSlot {
 
 		n := len(g.windows)
 		step := int32(5)
+		titleReveal := int32(1)
+		for _, w := range g.windows {
+			titleReveal = max(titleReveal, min(int32(5), w.Home.H()))
+		}
 		if n > 1 {
-			// Keep the full 5px title-bar reveal when there is room.
-			// On a crowded display, compress the spacing while keeping
-			// every top edge inside the display's vertical bounds.
-			maxTop := g.key.display.Bottom - min(int32(5), g.key.display.H())
-			available := maxTop - g.key.display.Top
+			// Keep 5px between title bars while the display has room.
+			// Once that space runs out, use every remaining physical pixel
+			// so each window still has a distinct, visible top edge.
+			available := g.key.display.H() - titleReveal
 			if int64(step)*int64(n-1) > int64(available) {
+				available = max(int32(0), g.key.display.H()-1)
 				step = max(int32(1), available/int32(n-1))
 			}
 		}

@@ -950,6 +950,18 @@ func (a *App) applySettings(s settings.Settings) {
 		a.ready = false
 		after(300*time.Millisecond, a.initStage)
 	}
+	if old.Tilt != s.Tilt && old.Tilt != 0 && s.Tilt != 0 {
+		// Preserve the original nonzero-tilt refresh behavior. Switching to
+		// or from flat mode keeps registrations because the DWM host is now
+		// the strip HWND in both modes.
+		for _, d := range a.displays {
+			if d.strip != nil {
+				for key := range d.strip.line.cards {
+					d.strip.dropCardThumbnails(key)
+				}
+			}
+		}
+	}
 	if old.Quality != s.Quality || old.LightFlights != s.LightFlights {
 		a.media.apply(s)
 	}

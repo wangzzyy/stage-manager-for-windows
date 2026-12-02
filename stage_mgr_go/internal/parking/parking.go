@@ -556,6 +556,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			continue
 		}
 		s.logf("parked %x %q escaped to %v", h, winapi.Title(h), r)
+		s.invalidateEdgeZ(h)
 		delete(s.parked, h)
 		changed = true
 		if p.Owner == 0 && winapi.OnAnyMonitor(r) {

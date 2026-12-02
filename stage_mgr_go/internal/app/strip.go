@@ -25,8 +25,6 @@ type strip struct {
 	d    *display
 	win  *mygo.Window
 	hwnd winapi.HWND
-	thumbWin *mygo.Window // DWM host below the strip UI
-	thumbHWND winapi.HWND
 	bar  winapi.AppBar
 
 	rect    winapi.Rect // where the window is
@@ -42,7 +40,6 @@ type strip struct {
 	lastInside   time.Time
 	holdUntil    time.Time
 	dragging     bool // a card is dragged
-	dragThumbRaised bool // DWM host temporarily raised while dragging a flat card
 	holding      bool // the button went down on a card and is still down
 	fullScreen     bool // a full-screen app is on the display
 	pointerOnStrip bool // the pointer is over the visible strip band
@@ -114,17 +111,6 @@ func newStrip(a *App, d *display) *strip {
 		Content: ui.View(s.view),
 	})
 	s.hwnd = winapi.HWND(s.win.NativeHandle())
-	// DWM composes thumbnails above their destination HWND. Host card
-	// thumbnails in a second transparent window, immediately below the strip,
-	// so the strip's own UI remains visible and interactive above them.
-	s.thumbWin = mygo.NewFlyout(mygo.FlyoutOptions{
-		Tray: a.tray, Hidden: true, Width: int(a.settings.Width), Height: 400,
-		Content: ui.View(func(ctx *ui.Context) { ctx.Root().Background(ui.Transparent) }),
-	})
-	s.thumbHWND = winapi.HWND(s.thumbWin.NativeHandle())
-	winapi.SetLayered(s.thumbHWND)
-	winapi.SetExStyleBits(s.thumbHWND, winapi.WsExTransparent, 0)
-	winapi.SetTransitionsDisabled(s.thumbHWND, true)
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		// Escape closes flyouts; the strip stays.
 		if !a.quitting {
@@ -197,7 +183,6 @@ func (s *strip) place() {
 	debugf("strip %s placed %+v scale=%.2f shown=%v", s.d.mon.Device, r, s.scale, s.shown)
 	if s.shown && !s.visible {
 		s.win.ShowInactive()
-		s.thumbWin.ShowInactive()
 		s.visible = true
 	}
 	s.applyBounds()
@@ -208,8 +193,6 @@ func (s *strip) applyBounds() {
 	r := s.rect
 	z := s.zOrder()
 	winapi.SetWindowPos(s.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
-	// Insert the DWM host immediately behind the strip, in the same z-order band.
-	winapi.SetWindowPos(s.thumbHWND, s.hwnd, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 }
 
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises
@@ -269,8 +252,6 @@ func (s *strip) syncZOrder() {
 	}
 	winapi.SetWindowPos(s.hwnd, z, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
-	winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0,
-		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
 }
 
 // raiseAboveFlight keeps the sidebar above the transparent flight layer.
@@ -280,8 +261,8 @@ func (s *strip) raiseAboveFlight(flight winapi.HWND) {
 	if flight == 0 || !winapi.IsWindow(flight) {
 		return
 	}
-	// Keep the flight layer behind the DWM host, with the strip UI above both.
-	winapi.SetWindowPos(flight, s.thumbHWND, 0, 0, 0, 0,
+	// Keep the flight layer immediately behind the strip.
+	winapi.SetWindowPos(flight, s.hwnd, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
 }
 
@@ -541,7 +522,6 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// whatever its speed.
 		if !s.shown && s.visible && s.away {
 			s.win.Hide()
-			s.thumbWin.Hide()
 			s.visible = false
 		}
 	}
@@ -699,8 +679,7 @@ func (s *strip) setShown(v bool) {
 	debugf("strip %s shown=%v groups=%d covered=%v", s.d.mon.Device, v, len(s.d.sets), s.d.covered)
 	if v && !s.visible {
 		s.win.ShowInactive()
-		s.thumbWin.ShowInactive()
-		s.visible = true
+			s.visible = true
 		s.applyBounds()
 	}
 	s.away = false
@@ -728,25 +707,8 @@ func (s *strip) setClickThrough(v bool) {
 }
 
 // setDragging keeps the strip out and taking the pointer while a card is
-// dragged.
-func (s *strip) setDragging(v bool) {
-	s.dragging = v
-	// At zero tilt, DWM normally lives in a host immediately below the
-	// strip UI. During a card drag, raise that host so the live image of
-	// the dragged card follows above the card's UI; put it back on release.
-	raise := v && s.a.settings.Tilt == 0
-	if raise == s.dragThumbRaised {
-		return
-	}
-	s.dragThumbRaised = raise
-	if raise {
-		winapi.SetWindowPos(s.thumbHWND, winapi.HwndTopmost, 0, 0, 0, 0,
-			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
-	} else {
-		winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0,
-			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
-	}
-}
+// dragged. DWM thumbnails share the strip HWND and therefore its z-order.
+func (s *strip) setDragging(v bool) { s.dragging = v }
 
 // edgeWakeAllowed excludes the top and bottom dead zones from edge activation.
 // The distance is in physical pixels, converted from DIPs by the caller.
@@ -810,6 +772,5 @@ func (s *strip) close() {
 	s.dropThumbs()
 	s.bar.Remove()
 	winapi.Unsubclass(s.hwnd)
-	s.thumbWin.Destroy()
 	s.win.Destroy()
 }

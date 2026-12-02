@@ -51,6 +51,8 @@ var ja = Strings{
 	TiltOff:      "なし",
 	TiltAnimationSpeed: "カードの傾きアニメーション速度",
 	TiltAnimationSpeedDesc: "カードの通常の内向きの傾きと、ポインターを重ねたときの平面状態との切り替え速度です。値が大きいほど速くなります。",
+	DWMContinuousCorrection: "DWM サムネイル位置を継続的に補正",
+	DWMContinuousCorrectionDesc: "カードの移動や入れ替え中、表示中のカード位置に合わせてライブ サムネイルの表示先を毎フレーム更新し、移動先へ一瞬飛んで戻る現象を防ぎます。オフにするとレイアウト上の目標位置を使います。",
 	DefaultValue: "デフォルト：%s。クリックで戻します。",
 
 	CardsAtTip:       "カードの列の中心を、サイドバーの上から下のどこに置くかです。",

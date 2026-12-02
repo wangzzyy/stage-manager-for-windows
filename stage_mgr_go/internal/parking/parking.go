@@ -57,6 +57,8 @@ type Service struct {
 	parked      map[winapi.HWND]parked
 	edgeLayout  map[winapi.HWND]edgeSlot
 	edgeZTokens map[winapi.HWND]*atomic.Uint64
+	edgeZBatch  int
+	edgeZDirty  bool
 	journal     string
 	lifted      map[winapi.HWND]bool // parked windows home for a moment, see Lift
 	homing      map[winapi.HWND]homing

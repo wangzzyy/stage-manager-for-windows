@@ -4,7 +4,6 @@ package parking
 
 import (
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -179,9 +178,8 @@ func (s *Service) edgeSpotFor(h winapi.HWND, home, display winapi.Rect, right bo
 	return edgeSpot(home, display, right)
 }
 
-// edgeZOrder serializes asynchronous z-order passes. Per-window tokens
-// cancel stale passes when a window is unparked or a newer layout is applied.
-var edgeZOrder sync.Mutex
+// Per-window tokens cancel stale z-order passes when a window is unparked
+// or a newer layout is applied.
 
 type edgeZItem struct {
 	handle winapi.HWND
@@ -239,8 +237,8 @@ func (s *Service) applyEdgeZOrder() {
 	}
 
 	go func() {
-		edgeZOrder.Lock()
-		defer edgeZOrder.Unlock()
+		raiseOrder.Lock()
+		defer raiseOrder.Unlock()
 		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
 			winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
 		for _, group := range ordered {

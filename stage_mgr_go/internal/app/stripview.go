@@ -894,8 +894,19 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	idleCard := !st.dragging && a.cardDrag == nil
 	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 {
-		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
-			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)
+		// Bounds is the previous frame's transformed card rectangle. The
+		// element tree applies cardMotion to the still image, but DWM does not
+		// inherit that transition. Use the same rendered pose for the native
+		// thumbnail instead of the new layout target, which can be several
+		// slots away during a reorder.
+		thumbCard := el.Bounds()
+		if thumbCard.W <= 0 || thumbCard.H <= 0 {
+			thumbCard = box
+		}
+		thumbOriginY, _ := s.cardViewpoint(thumbCard, restTilt, a.settings.Tilt)
+		thumbVerticalCompensation := (0.5 - thumbOriginY) * thumbCard.H * (lift - 1)
+		s.showCardThumbnails(g, stack, thumbCard, originX, thumbOriginY, thumbVerticalCompensation,
+			lift, 0, 0, 1, thumbOpacity)
 	} else {
 		s.hideCardThumbnails(g.key)
 	}

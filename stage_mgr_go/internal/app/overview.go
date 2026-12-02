@@ -473,9 +473,11 @@ func (o *overview) takeOff() {
 		return
 	}
 	o.flying = true
+	a.park.BeginEdgeZOrderBatch()
+	defer a.park.EndEdgeZOrderBatch()
 	for _, t := range o.tiles {
 		if t.parks {
-			a.park.Park(t.w.HWND)
+			a.parkWindow(t.w.HWND, false)
 		}
 	}
 	d.inOverview = true
@@ -869,7 +871,7 @@ func (o *overview) syncThumbnails() {
 		if frame.Empty() || window.Empty() { th.Hide(); continue }
 		source := winapi.Rect{Left: frame.Left-window.Left, Top: frame.Top-window.Top, Right: frame.Right-window.Left, Bottom: frame.Bottom-window.Top}
 		p := t.slot
-		scale := float32(1)
+		scale := float64(1)
 		if t.hovered {
 			scale = 1.025
 		}

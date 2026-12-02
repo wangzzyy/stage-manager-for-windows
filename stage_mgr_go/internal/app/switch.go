@@ -36,6 +36,7 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw := newStopwatch()
 	a.windows = a.cat.Windows()
+	a.updateParkingLayout()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
 	// The windows of a switch that was taken over are parked, and show on
@@ -193,11 +194,13 @@ type handover struct {
 // rather than after it lands, so its title bar does not change color on
 // arrival.
 func (h *handover) takeOff() {
+	h.a.park.BeginEdgeZOrderBatch()
+	defer h.a.park.EndEdgeZOrderBatch()
 	for _, w := range h.departing {
 		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
-			h.a.park.ParkImmediate(w.HWND)
+			h.a.parkWindow(w.HWND, true)
 		} else {
-			h.a.park.Park(w.HWND)
+			h.a.parkWindow(w.HWND, false)
 		}
 		// A window dragged into the strip comes back where the drag began.
 		if r, ok := h.a.dropHomes[w.HWND]; ok {

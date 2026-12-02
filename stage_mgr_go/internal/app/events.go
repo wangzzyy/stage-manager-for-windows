@@ -79,6 +79,11 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	case winapi.EventObjectCreate:
 		if winapi.ClassName(h) == peekClass {
 			a.peekStart(h)
+			return
+		}
+		if winapi.Root(h) == h {
+			a.parkingLayoutDirty = true
+			a.refreshSoon()
 		}
 		return
 	case winapi.EventObjectDestroy:
@@ -113,6 +118,13 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
 		}
+		// A size change affects the title-bar stack; position-only moves do not.
+		sizeChanged := a.parkingSizeChanged(h)
+		displayChanged := (a.drag == nil || a.drag.h != h) && a.parkingDisplayChanged(h)
+		if sizeChanged || displayChanged {
+			a.parkingLayoutDirty = true
+			a.refreshSoon()
+		}
 		// Moves of parked windows are ours. Others only matter for whether
 		// a floating strip is covered.
 		if !a.park.IsParked(h) && a.settings.Mode == settings.Floating && a.coverTimer == nil && winapi.Root(h) == h {
@@ -123,6 +135,11 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	// Destroyed windows can no longer be asked anything: let them through.
 	if event != winapi.EventObjectDestroy && winapi.Root(h) != h {
 		return
+	}
+	switch event {
+	case winapi.EventObjectDestroy, winapi.EventObjectHide, winapi.EventObjectShow,
+		winapi.EventObjectNameChange, winapi.EventSystemMinimizeEnd, winapi.EventObjectCloaked, winapi.EventObjectUncloaked:
+		a.parkingLayoutDirty = true
 	}
 	a.refreshSoon()
 }

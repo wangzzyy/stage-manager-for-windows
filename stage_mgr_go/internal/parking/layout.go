@@ -89,18 +89,25 @@ func layoutEdgeWindows(windows []EdgeWindow) map[winapi.HWND]edgeSlot {
 		}
 		if n > 1 {
 			// Keep 5px between title bars while the display has room.
-			// Once that space runs out, use every remaining physical pixel
-			// so each window still has a distinct, visible top edge.
+			// Once that space runs out, compress the slots but keep every
+			// window's top edge at a distinct physical pixel.
 			available := g.key.display.H() - titleReveal
 			if int64(step)*int64(n-1) > int64(available) {
-				available = max(int32(0), g.key.display.H()-1)
-				step = max(int32(1), available/int32(n-1))
+				step = max(int32(1), (g.key.display.H()-1)/int32(n-1))
+				titleReveal = 1
 			}
 		}
+		span := int32(n-1)*step + titleReveal
+		maxAnchor := g.key.display.Bottom - span
+		anchor := max(g.key.display.Top, g.windows[0].Home.Top)
+		if anchor > maxAnchor {
+			anchor = maxAnchor
+		}
+		anchor = max(g.key.display.Top, anchor)
 
 		for i, w := range g.windows {
 			spot := edgeSpot(w.Home, g.key.display, g.key.right)
-			spot.Y = g.key.display.Top + int32(i)*step
+			spot.Y = anchor + int32(i)*step
 			out[w.Handle] = edgeSlot{
 				home: w.Home, spot: spot, group: g.key, rank: i,
 			}

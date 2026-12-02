@@ -58,8 +58,8 @@ type Service struct {
 	edgeLayout  map[winapi.HWND]edgeSlot
 	edgeZTokens map[winapi.HWND]*atomic.Uint64
 	journal     string
-	lifted  map[winapi.HWND]bool // parked windows home for a moment, see Lift
-	homing  map[winapi.HWND]homing
+	lifted      map[winapi.HWND]bool // parked windows home for a moment, see Lift
+	homing      map[winapi.HWND]homing
 	// Logf, when set, is told where windows go, for debug runs.
 	Logf func(format string, args ...any)
 }

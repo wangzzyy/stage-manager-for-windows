@@ -73,6 +73,26 @@ func TestCardThumbnailNeedsContinuousCorrection(t *testing.T) {
 	}
 }
 
+func TestCardThumbnailNeedsContinuousCorrection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rendered, target ui.Rect
+		want bool
+	}{
+		{name: "moving to reordered slot", rendered: ui.Rect{X: 0, Y: 100, W: 100, H: 80}, target: ui.Rect{X: 0, Y: 300, W: 100, H: 80}, want: true},
+		{name: "settled at target", rendered: ui.Rect{X: 0, Y: 300, W: 100, H: 80}, target: ui.Rect{X: 0, Y: 300, W: 100, H: 80}},
+		{name: "scale-only change", rendered: ui.Rect{X: -5, Y: -5, W: 110, H: 90}, target: ui.Rect{X: 0, Y: 0, W: 100, H: 80}},
+		{name: "subpixel movement", rendered: ui.Rect{X: 0, Y: 100.2, W: 100, H: 80}, target: ui.Rect{X: 0, Y: 100, W: 100, H: 80}},
+		{name: "invalid rendered bounds", rendered: ui.Rect{}, target: ui.Rect{W: 100, H: 80}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardThumbnailNeedsContinuousCorrection(tc.rendered, tc.target); got != tc.want {
+				t.Fatalf("cardThumbnailNeedsContinuousCorrection() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCardThumbnailDragAllowedOnlyForInStripDraggedCard(t *testing.T) {
 	d := &display{}
 	for _, tc := range []struct {

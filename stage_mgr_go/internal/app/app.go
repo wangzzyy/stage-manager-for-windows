@@ -770,6 +770,8 @@ func (a *App) initStage() {
 		}
 	}
 	a.media.capture(leaving, false, false, 1500*time.Millisecond, func() {
+		a.park.BeginEdgeZOrderBatch()
+		defer a.park.EndEdgeZOrderBatch()
 		for _, h := range leaving {
 			a.parkWindow(h, false)
 		}

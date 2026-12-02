@@ -188,6 +188,12 @@ func (s *Service) edgeSpotFor(h winapi.HWND, home, display winapi.Rect, right bo
 // Per-window tokens cancel stale z-order passes when a window is unparked
 // or a newer layout is applied.
 
+type edgeZGroupKey struct {
+	display winapi.Rect
+	right   bool
+	topmost bool
+}
+
 type edgeZItem struct {
 	handle winapi.HWND
 	token  *atomic.Uint64
@@ -196,6 +202,7 @@ type edgeZItem struct {
 }
 
 type edgeZGroup struct {
+	key   edgeZGroupKey
 	items []edgeZItem
 }
 
@@ -217,10 +224,15 @@ func (s *Service) invalidateEdgeZ(h winapi.HWND) {
 	}
 }
 
-// applyEdgeZOrder changes only parked root windows. The work runs off the
-// UI thread because SetWindowPos can wait for another app's window thread.
+// applyEdgeZOrder changes only parked root windows. The parked stack stays
+// below every non-parked window in its Z band; within that stack, lower
+// title-bar slots sit above the ones before them.
 func (s *Service) applyEdgeZOrder() {
-	groups := make(map[edgeGroupKey][]edgeZItem)
+	groups := make(map[edgeZGroupKey][]edgeZItem)
+	parkedHandles := make(map[winapi.HWND]struct{}, len(s.parked))
+	for h := range s.parked {
+		parkedHandles[h] = struct{}{}
+	}
 	for h, p := range s.parked {
 		if p.Owner != 0 || s.lifted[h] || !winapi.IsWindow(h) || winapi.IsIconic(h) {
 			continue
@@ -229,15 +241,20 @@ func (s *Service) applyEdgeZOrder() {
 		if !ok {
 			continue
 		}
+		key := edgeZGroupKey{
+			display: slot.group.display, right: slot.group.right,
+			topmost: winapi.ExStyle(h)&winapi.WsExTopmost != 0,
+		}
 		token := s.edgeZToken(h)
-		groups[slot.group] = append(groups[slot.group], edgeZItem{
+		groups[key] = append(groups[key], edgeZItem{
 			handle: h, token: token, gen: token.Add(1), rank: slot.rank,
 		})
 	}
 	ordered := make([]edgeZGroup, 0, len(groups))
-	for _, items := range groups {
-		slices.SortFunc(items, func(a, b edgeZItem) int { return a.rank - b.rank })
-		ordered = append(ordered, edgeZGroup{items: items})
+	for key, items := range groups {
+		// Start with the lowest window and insert each next one below it.
+		slices.SortFunc(items, func(a, b edgeZItem) int { return b.rank - a.rank })
+		ordered = append(ordered, edgeZGroup{key: key, items: items})
 	}
 	if len(ordered) == 0 {
 		return
@@ -248,13 +265,34 @@ func (s *Service) applyEdgeZOrder() {
 		defer raiseOrder.Unlock()
 		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
 			winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
+		shell := winapi.ShellWindow()
 		for _, group := range ordered {
-			// The lowest slot must be topmost: it covers the windows above
-			// it, while leaving each earlier window's first 5px exposed.
-			after := winapi.HwndTop
-			for i := len(group.items) - 1; i >= 0; i-- {
-				item := group.items[i]
-				if item.token.Load() != item.gen || !winapi.IsWindow(item.handle) {
+			// EnumWindows is front-to-back. The last non-parked window in
+			// this Z band is the anchor, keeping active windows above parking.
+			var after winapi.HWND
+			winapi.EnumWindows(func(h winapi.HWND) bool {
+				if h == shell {
+					return true
+				}
+				if _, isParked := parkedHandles[h]; isParked {
+					return true
+				}
+				if (winapi.ExStyle(h)&winapi.WsExTopmost != 0) != group.key.topmost {
+					return true
+				}
+				after = h
+				return true
+			})
+			if after == 0 {
+				if group.key.topmost {
+					after = winapi.HwndTopmost
+				} else {
+					after = winapi.HwndTop
+				}
+			}
+			for _, item := range group.items {
+				if item.token.Load() != item.gen || !winapi.IsWindow(item.handle) ||
+					(winapi.ExStyle(item.handle)&winapi.WsExTopmost != 0) != group.key.topmost {
 					continue
 				}
 				if winapi.IsHung(item.handle) || !winapi.SetWindowPos(item.handle, after, 0, 0, 0, 0, flags) {

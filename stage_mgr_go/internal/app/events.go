@@ -114,7 +114,9 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.dragOver()
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
-		if a.parkingSizeChanged(h) {
+		sizeChanged := a.parkingSizeChanged(h)
+		displayChanged := (a.drag == nil || a.drag.h != h) && a.parkingDisplayChanged(h)
+		if sizeChanged || displayChanged {
 			a.parkingLayoutDirty = true
 			a.refreshSoon()
 		}

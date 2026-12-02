@@ -154,7 +154,7 @@ type App struct {
 	displays []*display // primary first
 	windows  []catalog.Window
 	seen     map[winapi.HWND]time.Time // when a window was first listed
-	lost     map[winapi.HWND]time.Time // when a window was first seen off every display
+	lost     map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
 
 	parkingLayoutKey string
 	parkingSizes     map[winapi.HWND]winapi.Rect, unparked
@@ -248,9 +248,9 @@ func Start(o Options) *App {
 		cat:       catalog.New(),
 		park:      parking.New(o.DataDir),
 		media:     newMedia(),
-		seen:          map[winapi.HWND]time.Time{},
-		lost:          map[winapi.HWND]time.Time{},
-		parkingSizes:  map[winapi.HWND]winapi.Rect{},
+		seen:           map[winapi.HWND]time.Time{},
+		lost:           map[winapi.HWND]time.Time{},
+		parkingSizes:   map[winapi.HWND]winapi.Rect{},
 		dropHomes:     map[winapi.HWND]winapi.Rect{},
 		handoffHidden: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},

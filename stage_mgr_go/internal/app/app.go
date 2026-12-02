@@ -348,9 +348,9 @@ func (a *App) updateParkingLayout() {
 	})
 	var key strings.Builder
 	for _, p := range placements {
-		fmt.Fprintf(&key, "%x:%d:%d:%d:%d:%d:%d:%d:%d:%t;",
+		fmt.Fprintf(&key, "%x:%d:%d:%d:%d:%d:%d:%t;",
 			p.Handle, p.Display.Left, p.Display.Top, p.Display.Right, p.Display.Bottom,
-			p.Home.W(), p.Home.H(), p.Home.Left, p.Home.Top, p.Right)
+			p.Home.W(), p.Home.H(), p.Right)
 	}
 	a.parkingSizes = sizes
 	nextKey := key.String()

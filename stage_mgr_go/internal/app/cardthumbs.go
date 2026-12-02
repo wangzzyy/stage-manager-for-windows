@@ -68,21 +68,27 @@ func cardThumbnailHoverDelayFor(speed float64) time.Duration {
 	return time.Duration(float64(cardThumbnailHoverDelay) / max(speed, settings.MinTiltSpeed))
 }
 
-// cardThumbnailBlendTarget keeps the original angle-threshold policy for
-// tilted cards. Flat cards use the same still-to-live transition, gated only
-// by their TiltSpeed-controlled hover delay.
-func cardThumbnailBlendTarget(tilt, restTilt float32, flatDelayElapsed bool) float32 {
+// cardThumbnailBlendTarget enables the live DWM layer only when a card is
+// almost flat. The actual opacity transition is time-based in stripview.go,
+// so fading in and out always take the same amount of time regardless of the
+// card spring's direction or velocity.
+func cardThumbnailBlendTarget(tilt, restTilt float32) float32 {
 	if restTilt == 0 {
-		if flatDelayElapsed {
-			return 1
-		}
-		return 0
+		return 1
 	}
 	threshold := float32(math.Abs(float64(restTilt))) * 0.1
 	if threshold < 1 {
 		threshold = 1
 	}
 	if float32(math.Abs(float64(tilt))) <= threshold {
+		return 1
+	}
+	return 0
+}
+
+// cardThumbnailFlatBlendTarget delays live DWM only for the zero-tilt mode.
+func cardThumbnailFlatBlendTarget(delayElapsed bool) float32 {
+	if delayElapsed {
 		return 1
 	}
 	return 0

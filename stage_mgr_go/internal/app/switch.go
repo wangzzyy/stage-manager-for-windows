@@ -194,6 +194,8 @@ type handover struct {
 // rather than after it lands, so its title bar does not change color on
 // arrival.
 func (h *handover) takeOff() {
+	h.a.park.BeginEdgeZOrderBatch()
+	defer h.a.park.EndEdgeZOrderBatch()
 	for _, w := range h.departing {
 		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
 			h.a.parkWindow(w.HWND, true)

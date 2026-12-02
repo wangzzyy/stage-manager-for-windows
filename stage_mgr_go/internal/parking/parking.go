@@ -1,6 +1,6 @@
 //go:build windows
 
-// Package parking hides windows by moving them just outside the desktop.
+// Package parking moves inactive windows onto a dedicated Parsec virtual display.
 // Unlike minimizing, a parked window keeps its size and state and returns
 // at once, without the app laying it out again. Every move is written to a
 // journal, so that windows come back after Stage Manager ends unexpectedly.
@@ -17,10 +17,10 @@ import (
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+	"github.com/e1roy/stage_manager_for_windows/internal/vdd"
 )
 
 const (
-	gap = 160
 	// No redraw: Windows does not paint windows off the desktop, so one
 	// coming back would erase and repaint everything, and apps that paint
 	// asynchronously would flash blank. Without it the window keeps the
@@ -47,16 +47,21 @@ const (
 type parked struct {
 	Home  winapi.Rect  // the window rectangle it had on the desktop
 	Spot  winapi.Point // where it waits
-	Owner winapi.HWND  // the window it went with, for a dialog
-	At    time.Time
+	Owner    winapi.HWND // the window it went with, for a dialog
+	VDDIndex int         // Parsec driver index used by this window
+	At       time.Time
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
+	vdd     *vdd.Service
+	pool    *displayPool
+	vddErr  error
 	parked  map[winapi.HWND]parked
 	journal string
 	lifted  map[winapi.HWND]bool // parked windows home for a moment, see Lift
 	homing  map[winapi.HWND]homing
+	lastExclusiveSweep time.Time
 	// Logf, when set, is told where windows go, for debug runs.
 	Logf func(format string, args ...any)
 }
@@ -76,8 +81,101 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	driver, err := vdd.OpenPool()
+	return &Service{vdd: driver, pool: newDisplayPool(driver), vddErr: err, parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
+
+// Close stops the VDD keep-alive and removes its virtual monitor after all
+// parked windows have been restored.
+func (s *Service) DriverError() error { return s.vddErr }
+
+func (s *Service) Close() error {
+	if s.vdd == nil { return nil }
+	if s.pool != nil { _ = s.pool.close() }
+	err := s.vdd.Close()
+	s.vdd = nil
+	return err
+}
+
+// EnforceExclusive moves windows owned by other processes off every Parsec VDD.
+// Parked windows are explicitly whitelisted; merely being on a VDD is not
+// enough to be considered managed by Stage Manager.
+func (s *Service) EnforceExclusive() {
+	if s == nil || s.vdd == nil || time.Since(s.lastExclusiveSweep) < 750*time.Millisecond {
+		return
+	}
+	s.lastExclusiveSweep = time.Now()
+	vdds := winapi.ParsecMonitors()
+	if len(vdds) == 0 {
+		return
+	}
+	pid := uint32(os.Getpid())
+	winapi.EnumWindows(func(h winapi.HWND) bool {
+		if !winapi.IsWindow(h) || !winapi.IsWindowVisible(h) || s.IsParked(h) {
+			return true
+		}
+		ownerPID, _ := winapi.ProcessID(h)
+		if ownerPID == 0 || ownerPID == pid {
+			return true
+		}
+		r := at(h)
+		if r.Empty() {
+			return true
+		}
+		for _, m := range vdds {
+			if !m.Monitor.Intersects(r) {
+				continue
+			}
+			destination := nearestPhysicalMonitor(r)
+			if destination.Handle == 0 {
+				return true
+			}
+			fitted := winapi.FitInto(r, destination.Handle)
+			point := winapi.Point{X: fitted.Left, Y: fitted.Top}
+			if winapi.IsIconic(h) {
+				winapi.MoveRestored(h, point)
+			} else if !land(h, point) {
+				s.logf("exclusive: could not move foreign window %x pid %d from Parsec VDD", h, ownerPID)
+			} else {
+				s.logf("exclusive: moved foreign window %x pid %d off Parsec VDD to %v", h, ownerPID, point)
+			}
+			break
+		}
+		return true
+	})
+}
+
+// nearestPhysicalMonitor chooses the physical display nearest to r. It
+// deliberately does not use MonitorFromRect: Windows may choose the VDD
+// itself, which would send an unwanted window straight back to the VDD.
+func nearestPhysicalMonitor(r winapi.Rect) winapi.Monitor {
+	mons := winapi.Monitors()
+	if len(mons) == 0 {
+		return winapi.Monitor{}
+	}
+	cx, cy := int64(r.Left+r.Right)/2, int64(r.Top+r.Bottom)/2
+	best := mons[0]
+	var bestDistance int64 = -1
+	for _, m := range mons {
+		var dx, dy int64
+		if cx < int64(m.Monitor.Left) {
+			dx = int64(m.Monitor.Left) - cx
+		} else if cx >= int64(m.Monitor.Right) {
+			dx = cx - int64(m.Monitor.Right) + 1
+		}
+		if cy < int64(m.Monitor.Top) {
+			dy = int64(m.Monitor.Top) - cy
+		} else if cy >= int64(m.Monitor.Bottom) {
+			dy = cy - int64(m.Monitor.Bottom) + 1
+		}
+		distance := dx*dx + dy*dy
+		if bestDistance < 0 || distance < bestDistance {
+			best, bestDistance = m, distance
+		}
+	}
+	return best
+}
+
 
 // IsParked reports whether a window is parked.
 func (s *Service) IsParked(h winapi.HWND) bool { _, ok := s.parked[h]; return ok }
@@ -91,34 +189,41 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 // Count is how many windows are parked.
 func (s *Service) Count() int { return len(s.parked) }
 
-// Park moves a window, and the dialogs it owns, off the desktop asynchronously.
-func (s *Service) Park(h winapi.HWND) bool { return s.park(h, move) }
+// Park moves a window and its owned dialogs onto the Parsec parking display.
+func (s *Service) Park(h winapi.HWND) bool { return s.vdd != nil && s.park(h, move) }
 
 // ParkImmediate parks synchronously. Use when a window is being converted
 // from a native drag: async positioning can race with the drag loop and leave
 // the real window visible at its former position after the card has landed.
-func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.park(h, moveImmediate) }
+func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.vdd != nil && s.park(h, moveImmediate) }
 
 // ParkImmediateFrom parks synchronously using the window rectangle sampled
 // before a native move loop is cancelled. That loop can restore its starting
 // rectangle as it exits; sampling WindowRect afterwards would then both add
 // latency before moving the window and record the wrong place as its home.
 func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
-	if s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
+	if s.vdd == nil || s.pool == nil || s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
 		from.Empty() || !winapi.OnAnyMonitor(from) {
 		return false
 	}
 	home := onDesktop(from)
-	spot := spotFor(home)
-	if !moveImmediate(h, spot) {
+	source := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+	slot, err := s.pool.acquire(source)
+	if err != nil {
+		s.logf("park %x %q refused: no matching Parsec display: %v", h, winapi.Title(h), err)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, At: time.Now()}
+	spot := s.spotForMonitor(home, slot.Monitor, slot.Index)
+	if !moveImmediate(h, spot) {
+		s.pool.release(slot.Index)
+		return false
+	}
+	s.parked[h] = parked{Home: home, Spot: spot, VDDIndex: slot.Index, At: time.Now()}
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
 	dx, dy := spot.X-from.Left, spot.Y-from.Top
 	shiftX, shiftY := home.Left-from.Left, home.Top-from.Top
 	along := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
-		if at := r.Offset(dx, dy); !winapi.OnAnyMonitor(at) {
+		if at := r.Offset(dx, dy); !winapi.OnParsecMonitor(at) {
 			return r.Offset(shiftX, shiftY), winapi.Point{X: at.Left, Y: at.Top}
 		}
 		return alone(r)
@@ -133,7 +238,7 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 }
 
 func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool) bool {
-	if s.IsParked(h) {
+	if s.vdd == nil || s.IsParked(h) {
 		return false
 	}
 	from := winapi.WindowRect(h)
@@ -146,7 +251,7 @@ func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool
 	dx, dy := root.Spot.X-from.Left, root.Spot.Y-from.Top
 	shiftX, shiftY := root.Home.Left-from.Left, root.Home.Top-from.Top
 	along := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
-		if at := r.Offset(dx, dy); !winapi.OnAnyMonitor(at) {
+		if at := r.Offset(dx, dy); !winapi.OnParsecMonitor(at) {
 			return r.Offset(shiftX, shiftY), winapi.Point{X: at.Left, Y: at.Top}
 		}
 		// Far enough from its owner to show there still, it waits apart.
@@ -193,19 +298,24 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	}
 	home := onDesktop(root.Home)
 	shiftX, shiftY := home.Left-root.Home.Left, home.Top-root.Home.Top
+	var release []int
 	for w, p := range s.parked {
 		if w == h || p.Owner == h {
 			delete(s.parked, w)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
+			release = append(release, p.VDDIndex)
 		}
 	}
 	// A dialog opened while its owner was parked was placed next to the
-	// parked window: bring it along by the same distance.
+	// parked window: bring it along before any now-unused VDD is removed.
 	dx, dy := home.Left-root.Spot.X, home.Top-root.Spot.Y
 	for _, o := range catalog.OwnedWindows(h) {
 		if r := winapi.WindowRect(o); winapi.MostlyOffscreen(r) {
 			s.sendHome(o, reachable(r.Offset(dx, dy)))
 		}
+	}
+	for _, index := range release {
+		s.pool.release(index)
 	}
 	return true
 }
@@ -366,31 +476,28 @@ func raise(hs []winapi.HWND) {
 // to wait by that one instead, so that it takes that display's DPI while
 // out of sight rather than rescale as it lands.
 func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
-	p, ok := s.parked[h]
-	if !ok {
-		return
-	}
+	root, ok := s.parked[h]
+	if !ok { return }
 	home = onDesktop(home)
-	dx, dy := home.Left-p.Home.Left, home.Top-p.Home.Top
-	var sx, sy int32
-	if winapi.MonitorFromRect(home) != winapi.MonitorFromRect(p.Home) {
-		spot := spotFor(home)
-		sx, sy = spot.X-p.Spot.X, spot.Y-p.Spot.Y
-	}
+	dx, dy := home.Left-root.Home.Left, home.Top-root.Home.Top
 	for w, q := range s.parked {
-		if w == h || q.Owner == h {
-			q.Home = q.Home.Offset(dx, dy)
-			if sx != 0 || sy != 0 {
-				q.Spot = winapi.Point{X: q.Spot.X + sx, Y: q.Spot.Y + sy}
-				q.At = time.Now()
-				// One home for a peek goes to its new spot as it is
-				// lowered.
-				if !s.lifted[w] {
-					move(w, q.Spot)
-				}
-			}
-			s.parked[w] = q
+		if w != h && q.Owner != h { continue }
+		q.Home = q.Home.Offset(dx, dy)
+		source := winapi.MonitorInfo(winapi.MonitorFromRect(q.Home))
+		slot, err := s.pool.acquire(source)
+		if err != nil {
+			s.logf("rehome %x: cannot acquire matching Parsec display: %v", w, err)
+			continue
 		}
+		spot := s.spotForMonitor(q.Home, slot.Monitor, slot.Index)
+		oldIndex := q.VDDIndex
+		q.VDDIndex = slot.Index
+		q.Spot = spot
+		q.At = time.Now()
+		s.parked[w] = q
+		if !s.lifted[w] { move(w, q.Spot) }
+		// Keep the old monitor alive until the window has moved to the new one.
+		s.pool.release(oldIndex)
 	}
 	s.logf("rehome %x %q to %v", h, winapi.Title(h), home)
 	s.save()
@@ -438,20 +545,23 @@ func (s *Service) RestoreAll() {
 			winapi.Redraw(h)
 		}
 	}
+	for _, p := range s.parked {
+		s.pool.release(p.VDDIndex)
+	}
 	s.parked = map[winapi.HWND]parked{}
 	clear(s.lifted)
 	s.save()
 }
 
-// CollectEscaped forgets windows that closed and returns the parked
-// windows something else moved back onto the desktop, as Windows does when
-// it re-maximizes windows after the work area changes.
+// CollectEscaped forgets closed windows and returns parked windows that
+// have been moved back onto a physical display by another component.
 func (s *Service) CollectEscaped() []winapi.HWND {
 	var escaped []winapi.HWND
 	changed := false
 	for h, p := range s.parked {
 		if !winapi.IsWindow(h) {
 			delete(s.parked, h)
+			s.pool.release(p.VDDIndex)
 			changed = true
 			continue
 		}
@@ -474,6 +584,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 		}
 		s.logf("parked %x %q escaped to %v", h, winapi.Title(h), r)
 		delete(s.parked, h)
+		s.pool.release(p.VDDIndex)
 		changed = true
 		if p.Owner == 0 && winapi.OnAnyMonitor(r) {
 			escaped = append(escaped, h)
@@ -562,7 +673,7 @@ func (s *Service) parkOne(h, owner winapi.HWND, place func(r winapi.Rect) (home 
 }
 
 func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (home winapi.Rect, spot winapi.Point), mover func(winapi.HWND, winapi.Point) bool) bool {
-	if !winapi.IsWindow(h) || winapi.IsIconic(h) {
+	if s.vdd == nil || s.pool == nil || !winapi.IsWindow(h) || winapi.IsIconic(h) {
 		s.logf("park %x %q refused: minimized or gone", h, winapi.Title(h))
 		return false
 	}
@@ -573,11 +684,19 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 		s.logf("park %x %q refused: off the desktop at %v", h, winapi.Title(h), r)
 		return false
 	}
-	home, spot := place(r)
-	if !mover(h, spot) {
+	home, _ := place(r)
+	source := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+	slot, err := s.pool.acquire(source)
+	if err != nil {
+		s.logf("park %x %q refused: no matching Parsec display: %v", h, winapi.Title(h), err)
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, At: time.Now()}
+	spot := s.spotForMonitor(home, slot.Monitor, slot.Index)
+	if !mover(h, spot) {
+		s.pool.release(slot.Index)
+		return false
+	}
+	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, VDDIndex: slot.Index, At: time.Now()}
 	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), r, home, spot, owner)
 	return true
 }
@@ -586,27 +705,71 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 // as one that stopped at the edge the last time it was parked, comes back
 // where they show it whole.
 func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
-	home := onDesktop(r)
-	return home, spotFor(home)
+	return onDesktop(r), winapi.Point{}
 }
 
-// spotFor picks a place off the desktop whose nearest display is still
-// the window's own, so that apps aware of per-monitor DPI never rescale.
-func spotFor(home winapi.Rect) winapi.Point {
-	desk := winapi.VirtualScreen()
-	mon := winapi.MonitorFromRect(home)
-	candidates := []winapi.Point{
-		{X: desk.Right + gap, Y: home.Top},
-		{X: desk.Left - home.W() - gap, Y: home.Top},
-		{X: home.Left, Y: desk.Bottom + gap},
-		{X: home.Left, Y: desk.Top - home.H() - gap},
+// spotForMonitor preserves the window's offset within its source monitor,
+// fitting it inside the configuration-matched Parsec virtual monitor.
+func (s *Service) spotForMonitor(home winapi.Rect, vddMonitor winapi.Monitor, vddIndex int) winapi.Point {
+	homeMonitor := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+	x := vddMonitor.Work.Left + home.Left - homeMonitor.Work.Left
+	y := vddMonitor.Work.Top + home.Top - homeMonitor.Work.Top
+	base := winapi.Rect{Left:x, Top:y, Right:x+home.W(), Bottom:y+home.H()}
+	base = winapi.FitInto(base, vddMonitor.Handle)
+	return s.spreadSpot(base, home.W(), home.H(), vddIndex, vddMonitor)
+}
+
+// spreadSpot searches the virtual work area for a position that avoids
+// complete overlap with any other parked window. It keeps each window's
+// original size and prefers the source-relative position when available.
+func (s *Service) spreadSpot(base winapi.Rect, width, height int32, vddIndex int, monitor winapi.Monitor) winapi.Point {
+	work := monitor.Work
+	maxX, maxY := work.Right-width, work.Bottom-height
+	if maxX < work.Left { maxX = work.Left }
+	if maxY < work.Top { maxY = work.Top }
+	clamp := func(v, lo, hi int32) int32 { return min(max(v, lo), hi) }
+	baseX, baseY := clamp(base.Left, work.Left, maxX), clamp(base.Top, work.Top, maxY)
+	const step int32 = 64
+	xs, ys := []int32{baseX}, []int32{baseY}
+	for x := work.Left; x <= maxX; x += step { if x != baseX { xs = append(xs, x) } }
+	if xs[len(xs)-1] != maxX { xs = append(xs, maxX) }
+	for y := work.Top; y <= maxY; y += step { if y != baseY { ys = append(ys, y) } }
+	if ys[len(ys)-1] != maxY { ys = append(ys, maxY) }
+
+	occupied := make([]winapi.Rect, 0, len(s.parked))
+	for h, p := range s.parked {
+		if p.VDDIndex != vddIndex || !winapi.IsWindow(h) { continue }
+		r := at(h)
+		if !r.Empty() { occupied = append(occupied, r) }
 	}
-	for _, p := range candidates {
-		if winapi.MonitorFromRect(winapi.Rect{Left: p.X, Top: p.Y, Right: p.X + home.W(), Bottom: p.Y + home.H()}) == mon {
-			return p
+	best := winapi.Point{X:baseX, Y:baseY}
+	bestContainment, bestOverlap, bestDistance := int64(1<<60), int64(1<<60), int64(1<<60)
+	for _, y := range ys {
+		for _, x := range xs {
+			candidate := winapi.Rect{Left:x, Top:y, Right:x+width, Bottom:y+height}
+			var containment, overlap int64
+			for _, other := range occupied {
+				if containsRect(candidate, other) || containsRect(other, candidate) { containment++ }
+				if candidate.Intersects(other) {
+					left, top := max(candidate.Left, other.Left), max(candidate.Top, other.Top)
+					right, bottom := min(candidate.Right, other.Right), min(candidate.Bottom, other.Bottom)
+					overlap += int64(right-left) * int64(bottom-top)
+				}
+			}
+			dx, dy := int64(x-baseX), int64(y-baseY)
+			distance := dx*dx + dy*dy
+			if containment < bestContainment || containment == bestContainment && (overlap < bestOverlap || overlap == bestOverlap && distance < bestDistance) {
+				best = winapi.Point{X:x, Y:y}
+				bestContainment, bestOverlap, bestDistance = containment, overlap, distance
+				if containment == 0 && overlap == 0 { return best }
+			}
 		}
 	}
-	return candidates[0]
+	return best
+}
+
+func containsRect(outer, inner winapi.Rect) bool {
+	return outer.Left <= inner.Left && outer.Top <= inner.Top && outer.Right >= inner.Right && outer.Bottom >= inner.Bottom
 }
 
 // move takes a window to p, keeping its place in the z-order.
@@ -631,7 +794,7 @@ func (s *Service) save() {
 	}
 	entries := make([]entry, 0, len(s.parked))
 	for h, p := range s.parked {
-		entries = append(entries, entry{uint64(h), p.Home.Left, p.Home.Top, p.Spot.X, p.Spot.Y})
+		entries = append(entries, entry{Handle:uint64(h), HomeX:p.Home.Left, HomeY:p.Home.Top, SpotX:p.Spot.X, SpotY:p.Spot.Y})
 	}
 	data, _ := json.Marshal(entries)
 	// Parking still works without the journal; only recovery is lost.

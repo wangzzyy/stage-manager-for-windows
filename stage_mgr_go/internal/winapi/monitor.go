@@ -5,6 +5,8 @@ package winapi
 import (
 	"sync"
 	"syscall"
+	"strings"
+	"strconv"
 	"unsafe"
 )
 
@@ -65,6 +67,7 @@ func MonitorInfo(h HMONITOR) Monitor {
 }
 
 var monMu sync.Mutex
+var procEnumDisplayDevices = syscall.NewLazyDLL("user32.dll").NewProc("EnumDisplayDevicesW")
 var monList []HMONITOR
 var monCallback = syscall.NewCallback(func(h, _, _, _ uintptr) uintptr {
 	monList = append(monList, HMONITOR(h))
@@ -73,6 +76,14 @@ var monCallback = syscall.NewCallback(func(h, _, _, _ uintptr) uintptr {
 
 // Monitors lists the connected displays, the primary one first.
 func Monitors() []Monitor {
+	all := AllMonitors()
+	out := make([]Monitor, 0, len(all))
+	for _, m := range all { if !isParsecVDD(m.Device) { out = append(out, m) } }
+	return out
+}
+
+// AllMonitors includes auxiliary virtual monitors managed by Stage Manager.
+func AllMonitors() []Monitor {
 	monMu.Lock()
 	monList = nil
 	procEnumDisplayMonitors.Call(0, 0, monCallback, 0)
@@ -89,6 +100,121 @@ func Monitors() []Monitor {
 		}
 	}
 	return out
+}
+
+
+type displayDevice struct {
+	Size uint32
+	DeviceName [32]uint16
+	DeviceString [128]uint16
+	StateFlags uint32
+	DeviceID [128]uint16
+	DeviceKey [128]uint16
+}
+
+// isParsecVDD identifies the adapter by its hardware ID, not by a display
+// number, which Windows may change when monitors are re-enumerated.
+func isParsecVDD(name string) bool {
+	for i:=uint32(0); ; i++ {
+		d := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ := procEnumDisplayDevices.Call(0, uintptr(i), uintptr(unsafe.Pointer(&d)), 0)
+		if ok == 0 { return false }
+		if !strings.EqualFold(syscall.UTF16ToString(d.DeviceName[:]), name) { continue }
+		id := strings.ToUpper(syscall.UTF16ToString(d.DeviceID[:]))
+		desc := strings.ToUpper(syscall.UTF16ToString(d.DeviceString[:]))
+		if strings.Contains(id, "ROOT\\PARSEC\\VDA") || strings.Contains(desc, "PARSEC VIRTUAL DISPLAY ADAPTER") {
+			return true
+		}
+		// Some Windows builds expose the adapter ID only on its child monitor.
+		child := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ = procEnumDisplayDevices.Call(uintptr(unsafe.Pointer(&d.DeviceName[0])), 0, uintptr(unsafe.Pointer(&child)), 0)
+		if ok != 0 {
+			monitorID := strings.ToUpper(syscall.UTF16ToString(child.DeviceID[:]))
+			monitorName := strings.ToUpper(syscall.UTF16ToString(child.DeviceString[:]))
+			return strings.Contains(monitorID, "PSCCDD0") || strings.Contains(monitorName, "PARSECVDA")
+		}
+		return false
+	}
+}
+
+// ParsecMonitors returns every active Parsec VDD monitor. Display device
+// names are intentionally treated as transient: callers must not persist
+// them as identities across display re-enumeration.
+func ParsecMonitors() []Monitor {
+	var out []Monitor
+	for _, m := range AllMonitors() {
+		if isParsecVDD(m.Device) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// ParsecMonitorForIndex resolves a driver index through the monitor's
+// Windows device-instance UID (UID = 0x100 + Parsec driver index). Unlike
+// DISPLAYn, this identity survives display-number reordering.
+func ParsecMonitorForIndex(index int) (Monitor, bool) {
+	for _, m := range ParsecMonitors() {
+		if got, ok := parsecMonitorIndex(m.Device); ok && got == index {
+			return m, true
+		}
+	}
+	return Monitor{}, false
+}
+
+func parsecMonitorIndex(name string) (int, bool) {
+	for i := uint32(0); ; i++ {
+		adapter := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ := procEnumDisplayDevices.Call(0, uintptr(i), uintptr(unsafe.Pointer(&adapter)), 0)
+		if ok == 0 { return 0, false }
+		if !strings.EqualFold(syscall.UTF16ToString(adapter.DeviceName[:]), name) { continue }
+		child := displayDevice{Size:uint32(unsafe.Sizeof(displayDevice{}))}
+		ok, _, _ = procEnumDisplayDevices.Call(uintptr(unsafe.Pointer(&adapter.DeviceName[0])), 0, uintptr(unsafe.Pointer(&child)), 1)
+		if ok == 0 { return 0, false }
+		id := strings.ToUpper(syscall.UTF16ToString(child.DeviceID[:]))
+		if !strings.Contains(id, "UID") {
+			id = strings.ToUpper(syscall.UTF16ToString(child.DeviceKey[:]))
+		}
+		pos := strings.Index(id, "UID")
+		if pos < 0 { return 0, false }
+		value := strings.TrimLeft(id[pos+3:], "_-")
+		end := 0
+		for end < len(value) && ((value[end] >= '0' && value[end] <= '9') || (value[end] >= 'A' && value[end] <= 'F') || value[end] == 'X') { end++ }
+		if end == 0 { return 0, false }
+		raw := value[:end]
+		base := 10
+		if strings.HasPrefix(raw, "0X") { base = 0 } else if strings.ContainsAny(raw, "ABCDEF") { base = 16 }
+		uid, err := strconv.ParseUint(raw, base, 32)
+		// Some monitor instance IDs format the UID as hexadecimal without
+		// a 0x prefix; retry that form when decimal is outside the VDD range.
+		if (err != nil || uid < 0x100 || uid >= 0x110) && base == 10 {
+			uid, err = strconv.ParseUint(raw, 16, 32)
+		}
+		if err != nil || uid < 0x100 || uid >= 0x110 { return 0, false }
+		return int(uid - 0x100), true
+	}
+}
+
+// ParsecMonitor preserves the original single-monitor API. When several
+// Parsec displays are active it returns the first one; pool-aware callers
+// should use ParsecMonitors instead.
+func ParsecMonitor() (Monitor, bool) {
+	mons := ParsecMonitors()
+	if len(mons) == 0 {
+		return Monitor{}, false
+	}
+	return mons[0], true
+}
+
+// OnParsecMonitor reports whether a rectangle intersects any Parsec VDD
+// monitor, including displays created by the configuration-specific pool.
+func OnParsecMonitor(r Rect) bool {
+	for _, m := range ParsecMonitors() {
+		if m.Monitor.Intersects(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func MonitorFromRect(r Rect) HMONITOR {

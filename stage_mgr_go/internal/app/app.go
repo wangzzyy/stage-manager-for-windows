@@ -258,6 +258,7 @@ func Start(o Options) *App {
 	// Windows a crashed run left off the desktop come back first.
 	logToFile(o.DataDir)
 	a.park.Logf = debugf
+	if err := a.park.DriverError(); err != nil { debugf("Parsec VDD unavailable; inactive windows will remain on physical displays: %v", err) }
 	a.park.Recover()
 	watchMainThread(o.DataDir)
 	a.setUpTray()
@@ -673,6 +674,11 @@ func (a *App) refresh() {
 		// The end of the peek went unseen.
 		a.peekEnd()
 	}
+	// Keep the Parsec displays exclusive to Stage Manager's parked windows.
+	// This is a periodic best-effort sweep, not an OS-level access control.
+	if !a.quitting {
+		a.park.EnforceExclusive()
+	}
 	// Windows sent home are followed until they get there, whatever else
 	// goes on.
 	if !a.quitting {
@@ -1040,6 +1046,7 @@ func (a *App) shutdown() {
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(600 * time.Millisecond)
+	if err := a.park.Close(); err != nil { debugf("close Parsec VDD: %v", err) }
 	for _, d := range a.displays {
 		if d.strip != nil {
 			d.strip.bar.Remove()

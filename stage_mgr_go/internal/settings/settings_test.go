@@ -170,6 +170,25 @@ func TestNoCompanionsStaysEmpty(t *testing.T) {
 	}
 }
 
+// Edge parking is enabled for new and older settings, and its opt-out persists.
+func TestEdgeParkingPreference(t *testing.T) {
+	st := NewStore(t.TempDir())
+	if err := os.WriteFile(st.Path, []byte(`{"hideInactive": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Load().EdgeParking {
+		t.Fatal("older settings should enable edge parking by default")
+	}
+	s := Default()
+	s.EdgeParking = false
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if st.Load().EdgeParking {
+		t.Fatal("turned-off edge parking should remain off")
+	}
+}
+
 func TestDWMContinuousCorrectionPreference(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if !st.Load().DWMContinuousCorrection {

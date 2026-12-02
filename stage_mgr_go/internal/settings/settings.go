@@ -126,6 +126,8 @@ type Settings struct {
 	// TiltSpeed controls how quickly cards animate between their resting
 	// inward tilt and the flat, pointer-hover pose, as a speed multiplier.
 	TiltSpeed float64 `json:"tiltSpeed"`
+	// DWMContinuousCorrection updates live thumbnail destinations from each rendered card position.
+	DWMContinuousCorrection bool `json:"dwmContinuousCorrection"`
 	// CardsAt is where the middle of a strip's cards goes, as a share of the
 	// way down it: 0.5, the middle, as on macOS, or lower, nearer to the
 	// taskbar and the hand. Below the list of the stage's windows, it is a
@@ -245,6 +247,7 @@ func Default() Settings {
 		Spacing:            20,
 		Tilt:               DefaultTilt,
 		TiltSpeed:          1,
+		DWMContinuousCorrection: true,
 		CardsAt:            0.5,
 		PanelWidth:         1,
 		PanelHeight:        38,

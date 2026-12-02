@@ -507,6 +507,7 @@ func (s *Service) Lower() {
 		}
 	}
 	clear(s.lifted)
+	s.applyEdgeZOrder()
 }
 
 // RestoreAll brings every parked window home. It is safe while quitting.

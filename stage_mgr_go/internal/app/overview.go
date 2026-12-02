@@ -474,9 +474,11 @@ func (o *overview) takeOff() {
 		return
 	}
 	o.flying = true
+	a.park.BeginEdgeZOrderBatch()
+	defer a.park.EndEdgeZOrderBatch()
 	for _, t := range o.tiles {
 		if t.parks {
-			a.park.Park(t.w.HWND)
+			a.parkWindow(t.w.HWND, false)
 		}
 	}
 	d.inOverview = true

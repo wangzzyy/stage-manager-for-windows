@@ -158,6 +158,7 @@ type Strings struct {
 	// FlightSpeed names how fast windows fly between the cards and the
 	// stage, which FlightSpeedDesc explains.
 	FlightSpeed, FlightSpeedDesc string
+	DWMContinuousCorrection, DWMContinuousCorrectionDesc string
 
 	// CompanionLabel heads the list of companions in the exceptions pane,
 	// from where the user is: the app they are using stays when one of these

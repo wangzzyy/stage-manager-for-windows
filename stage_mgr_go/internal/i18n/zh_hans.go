@@ -106,6 +106,8 @@ var zhHans = Strings{
 	LightFlights:     "高分屏上减轻动画负担",
 	LightFlightsDesc: "窗口飞行时按 100% 缩放的清晰度绘制，200% 的屏幕每帧只需画四分之一的像素，动画更流畅。飞行中略有模糊，落地后立即恢复清晰。",
 	FlightSpeed:      "展开与收起速度",
+	DWMContinuousCorrection: "边缘停靠与持续更新修正",
+	DWMContinuousCorrectionDesc: "开启后，非活动窗口会在显示器边缘保留 2 个物理像素，同时让 DWM 缩略图持续跟随卡片的实际位置。关闭后恢复 PR #96 原来的屏幕外停靠方式，并停止额外请求修正帧。",
 	FlightSpeedDesc:  "窗口从侧边栏飞到舞台、以及从舞台收回侧边栏的快慢。",
 
 	CompanionLabel: "打开时不收起当前应用",

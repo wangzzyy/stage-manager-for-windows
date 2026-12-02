@@ -151,6 +151,9 @@ func (a *App) windowMoved(h winapi.HWND) {
 	if moved && g.converted {
 		// The stage switch already owns this window and its card. The end of
 		// the native move only ends the pointer gesture; it is not another drop.
+		if a.settings.DWMContinuousCorrection {
+			a.parkingLayoutDirty = true
+		}
 		a.refreshSoon()
 		return
 	}
@@ -162,6 +165,10 @@ func (a *App) windowMoved(h winapi.HWND) {
 		return
 	}
 	a.windows = a.cat.Windows()
+	if a.settings.DWMContinuousCorrection {
+		a.parkingLayoutDirty = true
+		a.updateParkingLayout()
+	}
 	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 	if i < 0 {
 		return
@@ -298,7 +305,17 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		}
 		parked := false
 		if a.settings.HideInactive {
-			parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+			if a.settings.DWMContinuousCorrection {
+				if d := a.displayByHandle(winapi.MonitorFromRect(home)); d != nil && a.managed(d) {
+					parked = a.park.ParkImmediateFromOnEdge(w.HWND, parkFrom, d.mon.Monitor, a.right(d))
+				} else {
+					parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+				}
+			} else {
+				// With the feature off, keep PR #96's original off-screen
+				// parking path for windows handed off from a native drag.
+				parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+			}
 			if parked {
 				a.park.Rehome(w.HWND, home)
 			}

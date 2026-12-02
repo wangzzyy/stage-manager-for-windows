@@ -106,6 +106,8 @@ var en = Strings{
 	LightFlights:     "Lighter animation on high-DPI displays",
 	LightFlightsDesc: "Windows fly as sharp as on a display scaled to 100%, so at 200%, each frame draws a quarter of the pixels and the animation stays smooth. They blur slightly in flight and are sharp again once they land.",
 	FlightSpeed:      "Switch animation speed",
+	DWMContinuousCorrection: "Edge parking and continuous correction",
+	DWMContinuousCorrectionDesc: "Keep inactive windows 2 physical pixels visible at the display edge and keep live DWM thumbnails aligned while cards move. Turn off to restore PR #96's original off-screen parking and stop requesting extra correction frames.",
 	FlightSpeedDesc:  "How fast windows fly from the sidebar to the stage and back.",
 
 	CompanionLabel: "Keep the current app when opened",

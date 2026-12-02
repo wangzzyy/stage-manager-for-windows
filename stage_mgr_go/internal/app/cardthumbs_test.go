@@ -35,6 +35,29 @@ func TestCardThumbnailFlatBlendTargetUsesHoverDelay(t *testing.T) {
 	}
 }
 
+func TestCardThumbnailNeedsCorrectionTracksCenterOnly(t *testing.T) {
+	cases := []struct {
+		name string
+		rendered, target ui.Rect
+		want bool
+	}{
+		{name: "settled", rendered: ui.Rect{X: 10, Y: 20, W: 100, H: 80}, target: ui.Rect{X: 10, Y: 20, W: 100, H: 80}},
+		{name: "moving", rendered: ui.Rect{X: 10, Y: 20, W: 100, H: 80}, target: ui.Rect{X: 30, Y: 20, W: 100, H: 80}, want: true},
+		{name: "scale only", rendered: ui.Rect{X: 0, Y: 0, W: 120, H: 100}, target: ui.Rect{X: 10, Y: 10, W: 100, H: 80}},
+		{name: "subpixel below half", rendered: ui.Rect{X: 0.25, Y: 0, W: 100, H: 80}, target: ui.Rect{W: 100, H: 80}},
+		{name: "subpixel above half", rendered: ui.Rect{X: 0.75, Y: 0, W: 100, H: 80}, target: ui.Rect{W: 100, H: 80}, want: true},
+		{name: "invalid rendered", rendered: ui.Rect{}, target: ui.Rect{W: 100, H: 80}},
+		{name: "invalid target", rendered: ui.Rect{W: 100, H: 80}, target: ui.Rect{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardThumbnailNeedsCorrection(tc.rendered, tc.target); got != tc.want {
+				t.Fatalf("cardThumbnailNeedsCorrection() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCardThumbnailHoverDelayScalesWithTiltSpeed(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

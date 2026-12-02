@@ -45,6 +45,27 @@ func TestHideWhenCoveredPreference(t *testing.T) {
 	}
 }
 
+func TestEdgeParkingAndDWMContinuousCorrectionPreference(t *testing.T) {
+	st := NewStore(t.TempDir())
+	if !st.Load().DWMContinuousCorrection {
+		t.Fatal("continuous DWM correction should be enabled by default")
+	}
+	s := Default()
+	s.DWMContinuousCorrection = false
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if st.Load().DWMContinuousCorrection {
+		t.Fatal("explicitly disabled DWM correction came back on")
+	}
+	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Load().DWMContinuousCorrection {
+		t.Fatal("older settings should inherit enabled DWM correction")
+	}
+}
+
 func TestStoreRoundTrip(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if got := st.Load(); !got.Equal(Default()) {

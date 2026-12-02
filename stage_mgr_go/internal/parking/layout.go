@@ -1,0 +1,205 @@
+//go:build windows
+
+package parking
+
+import (
+	"slices"
+	"time"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+)
+
+// EdgeWindow describes a window that may be parked on a managed display.
+// Home is its desktop rectangle, even when the window is currently parked.
+type EdgeWindow struct {
+	Handle  winapi.HWND
+	Home    winapi.Rect
+	Display winapi.Rect
+	Right   bool
+}
+
+type edgeGroupKey struct {
+	display winapi.Rect
+	right   bool
+}
+
+type edgeSlot struct {
+	home    winapi.Rect
+	spot    winapi.Point
+	group   edgeGroupKey
+	rank    int
+}
+
+type edgeWindowGroup struct {
+	key     edgeGroupKey
+	windows []EdgeWindow
+}
+
+// layoutEdgeWindows assigns a stable 2px edge position to every eligible
+// window. Each later window starts 5px below the previous one, leaving the
+// previous title-bar edge visible. If the display is too short, the spacing
+// is compressed to at least one physical pixel so earlier windows cannot be
+// completely covered by later ones.
+func layoutEdgeWindows(windows []EdgeWindow) map[winapi.HWND]edgeSlot {
+	groups := make(map[edgeGroupKey]*edgeWindowGroup)
+	for _, w := range windows {
+		if w.Handle == 0 || w.Home.Empty() || w.Display.Empty() {
+			continue
+		}
+		key := edgeGroupKey{display: w.Display, right: w.Right}
+		g := groups[key]
+		if g == nil {
+			g = &edgeWindowGroup{key: key}
+			groups[key] = g
+		}
+		g.windows = append(g.windows, w)
+	}
+
+	out := make(map[winapi.HWND]edgeSlot, len(windows))
+	for _, g := range groups {
+		slices.SortFunc(g.windows, func(a, b EdgeWindow) int {
+			switch {
+			case a.Home.Top < b.Home.Top:
+				return -1
+			case a.Home.Top > b.Home.Top:
+				return 1
+			case a.Home.Left < b.Home.Left:
+				return -1
+			case a.Home.Left > b.Home.Left:
+				return 1
+			case a.Home.H() > b.Home.H():
+				return -1
+			case a.Home.H() < b.Home.H():
+				return 1
+			case a.Handle < b.Handle:
+				return -1
+			case a.Handle > b.Handle:
+				return 1
+			default:
+				return 0
+			}
+		})
+
+		n := len(g.windows)
+		step := int32(5)
+		if n > 1 {
+			// Keep the full 5px title-bar reveal when there is room.
+			// On a crowded display, compress the spacing while keeping
+			// every top edge inside the display's vertical bounds.
+			maxTop := g.key.display.Bottom - min(int32(5), g.key.display.H())
+			available := maxTop - g.key.display.Top
+			if int64(step)*int64(n-1) > int64(available) {
+				step = max(int32(1), available/int32(n-1))
+			}
+		}
+
+		for i, w := range g.windows {
+			spot := edgeSpot(w.Home, g.key.display, g.key.right)
+			spot.Y = g.key.display.Top + int32(i)*step
+			out[w.Handle] = edgeSlot{
+				home: w.Home, spot: spot, group: g.key, rank: i,
+			}
+		}
+	}
+	return out
+}
+
+// SetEdgeLayout replaces the cached parking layout. It is called only when
+// the set or dimensions of manageable windows change, not during stage
+// switches. Existing parked windows take their cached slots immediately.
+func (s *Service) SetEdgeLayout(windows []EdgeWindow) {
+	next := layoutEdgeWindows(windows)
+	// A minimized parked window is temporarily absent from Catalog. Keep
+	// its last slot until it is restored and appears in the next layout.
+	for h := range s.parked {
+		if winapi.IsWindow(h) && winapi.IsIconic(h) {
+			if old, ok := s.edgeLayout[h]; ok {
+				next[h] = old
+			}
+		}
+	}
+
+	deltaY := make(map[winapi.HWND]int32)
+	changed := false
+	for h, p := range s.parked {
+		if p.Owner != 0 {
+			continue
+		}
+		slot, ok := next[h]
+		if !ok || !winapi.IsWindow(h) || winapi.IsIconic(h) {
+			continue
+		}
+		deltaY[h] = slot.spot.Y - p.Spot.Y
+		if p.Home.W() != slot.home.W() || p.Home.H() != slot.home.H() {
+			p.Home.Right = p.Home.Left + slot.home.W()
+			p.Home.Bottom = p.Home.Top + slot.home.H()
+			changed = true
+		}
+		if p.Spot != slot.spot {
+			p.Spot = slot.spot
+			p.At = time.Now()
+			move(h, slot.spot)
+			changed = true
+		}
+		s.parked[h] = p
+	}
+	// Owned dialogs keep their offset from the root window when its cached
+	// title-bar slot moves.
+	for h, p := range s.parked {
+		dy, ok := deltaY[p.Owner]
+		if p.Owner == 0 || !ok || dy == 0 || !winapi.IsWindow(h) || winapi.IsIconic(h) {
+			continue
+		}
+		p.Spot.Y += dy
+		p.At = time.Now()
+		move(h, p.Spot)
+		s.parked[h] = p
+		changed = true
+	}
+
+	s.edgeLayout = next
+	s.applyEdgeZOrder()
+	if changed || len(s.parked) > 0 {
+		s.save()
+	}
+}
+
+// edgeSpotFor returns a window's cached position, falling back to the
+// ordinary edge position before the first complete layout is available.
+func (s *Service) edgeSpotFor(h winapi.HWND, home, display winapi.Rect, right bool) winapi.Point {
+	if slot, ok := s.edgeLayout[h]; ok && slot.group.display == display && slot.group.right == right {
+		return slot.spot
+	}
+	return edgeSpot(home, display, right)
+}
+
+// applyEdgeZOrder changes only parked root windows. Windows are ordered so
+// each lower title-bar slot is above the one immediately before it.
+func (s *Service) applyEdgeZOrder() {
+	groups := make(map[edgeGroupKey][]winapi.HWND)
+	for h, p := range s.parked {
+		if p.Owner != 0 || s.lifted[h] || !winapi.IsWindow(h) || winapi.IsIconic(h) {
+			continue
+		}
+		slot, ok := s.edgeLayout[h]
+		if !ok {
+			continue
+		}
+		groups[slot.group] = append(groups[slot.group], h)
+	}
+	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
+		winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
+	for key, hs := range groups {
+		slices.SortFunc(hs, func(a, b winapi.HWND) int {
+			return s.edgeLayout[a].rank - s.edgeLayout[b].rank
+		})
+		after := winapi.HwndBottom
+		for _, h := range hs {
+			if winapi.IsHung(h) || !winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags) {
+				winapi.SetWindowPos(h, after, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+			}
+			after = h
+		}
+		_ = key
+	}
+}

@@ -115,6 +115,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.parkingSizeChanged(h) {
+			a.parkingLayoutDirty = true
 			a.refreshSoon()
 		}
 		// Moves of parked windows are ours. Others only matter for whether
@@ -127,6 +128,11 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	// Destroyed windows can no longer be asked anything: let them through.
 	if event != winapi.EventObjectDestroy && winapi.Root(h) != h {
 		return
+	}
+	switch event {
+	case winapi.EventObjectDestroy, winapi.EventObjectHide, winapi.EventObjectShow,
+		winapi.EventSystemMinimizeEnd, winapi.EventObjectCloaked, winapi.EventObjectUncloaked:
+		a.parkingLayoutDirty = true
 	}
 	a.refreshSoon()
 }

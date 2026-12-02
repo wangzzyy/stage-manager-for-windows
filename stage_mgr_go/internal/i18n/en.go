@@ -49,6 +49,8 @@ var en = Strings{
 	TiltOff:      "None",
 	TiltAnimationSpeed: "Tilt animation speed",
 	TiltAnimationSpeedDesc: "How quickly cards turn between their resting inward tilt and the flat pose when hovered. Higher is faster.",
+	DWMContinuousCorrection: "Continuously correct DWM thumbnail positions",
+	DWMContinuousCorrectionDesc: "While cards move or swap, update live thumbnail destinations from their rendered positions frame by frame, preventing a brief jump to a destination slot. Turn off to use layout target positions.",
 	DefaultValue: "Default: %s. Click to restore.",
 
 	CardsAtTip:       "Where the middle of the column of cards sits in the sidebar, from top to bottom.",

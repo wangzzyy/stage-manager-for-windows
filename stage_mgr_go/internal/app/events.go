@@ -79,6 +79,11 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	case winapi.EventObjectCreate:
 		if winapi.ClassName(h) == peekClass {
 			a.peekStart(h)
+			return
+		}
+		if winapi.Root(h) == h {
+			a.parkingLayoutDirty = true
+			a.refreshSoon()
 		}
 		return
 	case winapi.EventObjectDestroy:
@@ -133,7 +138,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	}
 	switch event {
 	case winapi.EventObjectDestroy, winapi.EventObjectHide, winapi.EventObjectShow,
-		winapi.EventSystemMinimizeEnd, winapi.EventObjectCloaked, winapi.EventObjectUncloaked:
+		winapi.EventObjectNameChange, winapi.EventSystemMinimizeEnd, winapi.EventObjectCloaked, winapi.EventObjectUncloaked:
 		a.parkingLayoutDirty = true
 	}
 	a.refreshSoon()

@@ -489,7 +489,7 @@ func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
 			s.logf("rehome %x: cannot acquire matching Parsec display: %v", w, err)
 			continue
 		}
-		spot := spotForMonitor(q.Home, slot.Monitor)
+		spot := s.spotForMonitor(q.Home, slot.Monitor, slot.Index)
 		oldIndex := q.VDDIndex
 		q.VDDIndex = slot.Index
 		q.Spot = spot

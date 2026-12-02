@@ -117,7 +117,7 @@ func cardThumbnailNeedsContinuousCorrection(rendered, target ui.Rect) bool {
 	dx := (rendered.X + rendered.W/2) - (target.X + target.W/2)
 	dy := (rendered.Y + rendered.H/2) - (target.Y + target.H/2)
 	return float32(math.Abs(float64(dx))) > tolerance || float32(math.Abs(float64(dy))) > tolerance
- }
+}
 
 func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 	order := make([]winapi.HWND, 0, len(windows))

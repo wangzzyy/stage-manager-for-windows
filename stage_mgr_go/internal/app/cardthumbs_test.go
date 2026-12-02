@@ -58,6 +58,30 @@ func TestCardThumbnailNeedsCorrectionTracksCenterOnly(t *testing.T) {
 	}
 }
 
+func TestCardThumbnailPoseKeepsRenderedBoundsWhenCorrectionIsOff(t *testing.T) {
+	rendered := ui.Rect{X: 10, Y: 20, W: 100, H: 80}
+	target := ui.Rect{X: 30, Y: 20, W: 100, H: 80}
+
+	offBounds, offCorrection := cardThumbnailPose(rendered, target, false)
+	onBounds, onCorrection := cardThumbnailPose(rendered, target, true)
+	if offBounds != rendered || onBounds != rendered {
+		t.Fatalf("thumbnail bounds differ by switch state: off=%+v on=%+v want=%+v", offBounds, onBounds, rendered)
+	}
+	if offCorrection || !onCorrection {
+		t.Fatalf("correction requests: off=%v on=%v, want false/true", offCorrection, onCorrection)
+	}
+}
+
+func TestCardThumbnailPoseFallsBackForInvalidRenderedBounds(t *testing.T) {
+	target := ui.Rect{X: 30, Y: 40, W: 100, H: 80}
+	for _, enabled := range []bool{false, true} {
+		got, correction := cardThumbnailPose(ui.Rect{}, target, enabled)
+		if got != target || correction {
+			t.Fatalf("cardThumbnailPose(enabled=%v) = %+v, %v; want %+v, false", enabled, got, correction, target)
+		}
+	}
+}
+
 func TestCardThumbnailHoverDelayScalesWithTiltSpeed(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

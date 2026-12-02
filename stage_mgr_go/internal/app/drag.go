@@ -151,6 +151,7 @@ func (a *App) windowMoved(h winapi.HWND) {
 	if moved && g.converted {
 		// The stage switch already owns this window and its card. The end of
 		// the native move only ends the pointer gesture; it is not another drop.
+		a.parkingLayoutDirty = true
 		a.refreshSoon()
 		return
 	}

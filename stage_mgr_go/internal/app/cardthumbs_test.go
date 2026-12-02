@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
@@ -22,6 +23,24 @@ func TestCardThumbnailBlendTargetUsesHoverDelayNotAngle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := cardThumbnailBlendTarget(tc.restTilt, tc.delayElapsed); got != tc.want {
 				t.Fatalf("cardThumbnailBlendTarget(%v, %v) = %v, want %v", tc.restTilt, tc.delayElapsed, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCardThumbnailHoverDelayScalesWithTiltSpeed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		speed float64
+		want  time.Duration
+	}{
+		{name: "normal speed", speed: 1, want: 250 * time.Millisecond},
+		{name: "fast", speed: 4, want: 62 * time.Millisecond + 500*time.Microsecond},
+		{name: "minimum speed clamp", speed: 0.01, want: 2500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardThumbnailHoverDelayFor(tc.speed); got != tc.want {
+				t.Fatalf("cardThumbnailHoverDelayFor(%v) = %v, want %v", tc.speed, got, tc.want)
 			}
 		})
 	}

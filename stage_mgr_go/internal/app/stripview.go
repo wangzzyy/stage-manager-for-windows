@@ -959,7 +959,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			}
 			if cardThumbnailNeedsContinuousCorrection(thumbCard, box) {
 				c.AnimationFrame()
- 			}
+			}
 		}
 		thumbOriginY, _ := s.cardViewpoint(thumbCard, restTilt, a.settings.Tilt)
 		thumbVerticalCompensation := (0.5 - thumbOriginY) * thumbCard.H * (lift - 1)

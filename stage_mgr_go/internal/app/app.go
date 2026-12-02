@@ -950,17 +950,6 @@ func (a *App) applySettings(s settings.Settings) {
 		a.ready = false
 		after(300*time.Millisecond, a.initStage)
 	}
-	if old.Tilt != s.Tilt {
-		// Re-register card thumbnails against the right HWND when switching
-		// between the normal strip surface and the below-UI DWM host.
-		for _, d := range a.displays {
-			if d.strip != nil {
-				for key := range d.strip.line.cards {
-					d.strip.dropCardThumbnails(key)
-				}
-			}
-		}
-	}
 	if old.Quality != s.Quality || old.LightFlights != s.LightFlights {
 		a.media.apply(s)
 	}

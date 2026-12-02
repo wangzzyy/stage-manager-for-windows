@@ -192,6 +192,24 @@ func TestDWMContinuousCorrectionPreference(t *testing.T) {
 	}
 }
 
+func TestDWMContinuousCorrectionPreference(t *testing.T) {
+	st := NewStore(t.TempDir())
+	if !st.Load().DWMContinuousCorrection {
+		t.Fatal("continuous DWM thumbnail correction should be on by default")
+	}
+	s := Default()
+	s.DWMContinuousCorrection = false
+	if err := st.Save(s); err != nil { t.Fatal(err) }
+	if st.Load().DWMContinuousCorrection {
+		t.Fatal("turned-off continuous DWM thumbnail correction came back on")
+	}
+	// Older settings omit the field and inherit the enabled default.
+	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil { t.Fatal(err) }
+	if !st.Load().DWMContinuousCorrection {
+		t.Fatal("older settings unexpectedly disabled continuous DWM thumbnail correction")
+	}
+}
+
 func TestTilt(t *testing.T) {
 	if Default().Tilt != 3 || DefaultTilt != 3 {
 		t.Fatalf("default tilt = %d, want 3", Default().Tilt)

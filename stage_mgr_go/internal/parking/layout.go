@@ -132,7 +132,7 @@ func (s *Service) SetEdgeLayout(windows []EdgeWindow) {
 		}
 	}
 
-	deltaY := make(map[winapi.HWND]int32)
+	rootSlots := make(map[winapi.HWND]edgeSlot)
 	changed := false
 	for h, p := range s.parked {
 		if p.Owner != 0 {
@@ -142,7 +142,7 @@ func (s *Service) SetEdgeLayout(windows []EdgeWindow) {
 		if !ok || !winapi.IsWindow(h) || winapi.IsIconic(h) {
 			continue
 		}
-		deltaY[h] = slot.spot.Y - p.Spot.Y
+		rootSlots[h] = slot
 		if p.Home.W() != slot.home.W() || p.Home.H() != slot.home.H() {
 			p.Home.Right = p.Home.Left + slot.home.W()
 			p.Home.Bottom = p.Home.Top + slot.home.H()
@@ -158,17 +158,26 @@ func (s *Service) SetEdgeLayout(windows []EdgeWindow) {
 		}
 		s.parked[h] = p
 	}
-	// Owned dialogs keep their offset from the root window when its cached
-	// title-bar slot moves.
+	// Owned dialogs keep their offset from the root window, following both
+	// its vertical slot and the selected left/right display edge.
 	for h, p := range s.parked {
-		dy, ok := deltaY[p.Owner]
-		if p.Owner == 0 || !ok || dy == 0 || !winapi.IsWindow(h) || winapi.IsIconic(h) {
+		if p.Owner == 0 || !winapi.IsWindow(h) || winapi.IsIconic(h) {
 			continue
 		}
-		p.Spot.Y += dy
+		slot, ok := rootSlots[p.Owner]
+		owner, exists := s.parked[p.Owner]
+		if !ok || !exists {
+			continue
+		}
+		spot := edgeSpot(p.Home, slot.group.display, slot.group.right)
+		spot.Y = owner.Spot.Y + p.Home.Top - owner.Home.Top
+		if p.Spot == spot {
+			continue
+		}
+		p.Spot = spot
 		p.At = time.Now()
 		if !s.lifted[h] {
-			move(h, p.Spot)
+			move(h, spot)
 		}
 		s.parked[h] = p
 		changed = true

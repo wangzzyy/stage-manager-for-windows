@@ -159,6 +159,7 @@ type App struct {
 	parkingLayoutKey   string
 	parkingLayoutDirty bool
 	parkingSizes       map[winapi.HWND]winapi.Rect
+	parkingMonitors    map[winapi.HWND]winapi.HMONITOR
 
 	ready    bool           // the first stage is set
 	busy     bool           // a switch is running
@@ -253,6 +254,7 @@ func Start(o Options) *App {
 		lost:           map[winapi.HWND]time.Time{},
 		parkingLayoutDirty: true,
 		parkingSizes:       map[winapi.HWND]winapi.Rect{},
+		parkingMonitors:    map[winapi.HWND]winapi.HMONITOR{},
 		dropHomes:     map[winapi.HWND]winapi.Rect{},
 		handoffHidden: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
@@ -310,6 +312,7 @@ func (a *App) updateParkingLayout() {
 	}
 	placements := make([]parking.EdgeWindow, 0, len(a.windows))
 	sizes := make(map[winapi.HWND]winapi.Rect, len(a.windows))
+	monitors := make(map[winapi.HWND]winapi.HMONITOR, len(a.windows))
 	for _, w := range a.windows {
 		if a.excluded(w) {
 			continue
@@ -335,6 +338,7 @@ func (a *App) updateParkingLayout() {
 			Handle: w.HWND, Home: home, Display: d.mon.Monitor, Right: a.right(d),
 		})
 		sizes[w.HWND] = home
+		monitors[w.HWND] = d.mon.Handle
 	}
 	// Catalog order follows the live z-order and changes on every focus
 	// switch. Sort by HWND for a signature that ignores those ordinary changes.
@@ -355,6 +359,7 @@ func (a *App) updateParkingLayout() {
 			p.Home.W(), p.Home.H(), p.Right)
 	}
 	a.parkingSizes = sizes
+	a.parkingMonitors = monitors
 	a.parkingLayoutDirty = false
 	nextKey := key.String()
 	if nextKey == a.parkingLayoutKey {
@@ -376,6 +381,14 @@ func (a *App) parkingSizeChanged(h winapi.HWND) bool {
 	}
 	now := winapi.WindowRect(h)
 	return !now.Empty() && (old.W() != now.W() || old.H() != now.H())
+}
+
+func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
+	if a == nil || h == 0 || a.park.IsParked(h) {
+		return false
+	}
+	old, ok := a.parkingMonitors[h]
+	return ok && winapi.MonitorFromWindow(h) != old
 }
 
 // parkWindow parks an inactive window at the edge used by its display's

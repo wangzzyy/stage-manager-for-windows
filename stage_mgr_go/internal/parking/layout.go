@@ -238,10 +238,33 @@ func (s *Service) invalidateEdgeZ(h winapi.HWND) {
 	}
 }
 
+// BeginEdgeZOrderBatch defers z-order work until the outermost batch ends.
+// Parking several windows for one stage transition then needs one snapshot,
+// one EnumWindows pass per Z band, and one background worker.
+func (s *Service) BeginEdgeZOrderBatch() { s.edgeZBatch++ }
+
+// EndEdgeZOrderBatch flushes one coalesced z-order update when the outermost
+// batch ends. Calls may be nested by higher-level parking operations.
+func (s *Service) EndEdgeZOrderBatch() {
+	if s.edgeZBatch == 0 {
+		return
+	}
+	s.edgeZBatch--
+	if s.edgeZBatch == 0 && s.edgeZDirty {
+		s.edgeZDirty = false
+		s.applyEdgeZOrder()
+	}
+}
+
 // applyEdgeZOrder changes only parked root windows. The parked stack stays
 // below every non-parked window in its Z band; within that stack, lower
 // title-bar slots sit above the ones before them.
 func (s *Service) applyEdgeZOrder() {
+	if s.edgeZBatch > 0 {
+		s.edgeZDirty = true
+		return
+	}
+	s.edgeZDirty = false
 	groups := make(map[edgeZGroupKey][]edgeZItem)
 	parkedHandles := make(map[winapi.HWND]struct{}, len(s.parked))
 	for h := range s.parked {

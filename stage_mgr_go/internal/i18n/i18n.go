@@ -110,6 +110,7 @@ type Strings struct {
 	CardsAt                                  string // how far down the strip the cards sit, as a share
 	Tilt, TiltDesc, TiltOff                  string
 	TiltAnimationSpeed, TiltAnimationSpeedDesc string
+	DWMContinuousCorrection, DWMContinuousCorrectionDesc string
 	DefaultValue                             string // %s: the default value
 
 	// CardsAtTip opens the tip of the info mark beside CardsAt, which says

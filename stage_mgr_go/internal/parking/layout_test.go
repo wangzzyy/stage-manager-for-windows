@@ -22,7 +22,7 @@ func TestLayoutEdgeWindowsUsesFivePixelTitleBarSlots(t *testing.T) {
 		if slot.rank != i {
 			t.Fatalf("window %d rank = %d, want %d", h, slot.rank, i)
 		}
-		if want := display.Top + int32(i*5); slot.spot.Y != want {
+		if want := int32(100 + i*5); slot.spot.Y != want {
 			t.Fatalf("window %d Y = %d, want %d", h, slot.spot.Y, want)
 		}
 		if slot.spot.X != display.Right-2 {

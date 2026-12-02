@@ -396,7 +396,7 @@ func TestCardCloseButton(t *testing.T) {
 }
 
 
-func TestCardDrawOrderCachesStablePartition(t *testing.T) {
+func TestCardDrawOrderReusesBufferAndRaisesHoveredCard(t *testing.T) {
 	s, _, _ := testStrip(t)
 	order := []int{0, 1}
 	first := s.cardDrawOrder(order)
@@ -419,8 +419,7 @@ func TestCardDrawOrderCachesStablePartition(t *testing.T) {
 		t.Fatalf("new hovered card was not moved to the top: %v", got)
 	}
 
-	// Once the pointer leaves every card, a changed layout order must
-	// invalidate the cached order and be used as-is.
+	// With equal visual positions, retain the layout order as the stable tie-breaker.
 	s.d.cards["notes"].over = false
 	changed := []int{1, 0}
 	got = s.cardDrawOrder(changed)

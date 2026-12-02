@@ -707,6 +707,11 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 				sw.apply()
 			}
 		})
+		f.row(c, tr.DWMContinuousCorrection, tr.DWMContinuousCorrectionDesc, func() {
+			if ui.Switch(c, &sw.s.DWMContinuousCorrection).Changed() {
+				sw.apply()
+			}
+		})
 	})
 	// What the strip shows besides the cards: the windows on the stage,
 	// which card is the stage last left, and the stage's own.

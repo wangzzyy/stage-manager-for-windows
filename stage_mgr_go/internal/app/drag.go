@@ -162,6 +162,7 @@ func (a *App) windowMoved(h winapi.HWND) {
 		return
 	}
 	a.windows = a.cat.Windows()
+	a.parkingLayoutDirty = true
 	a.updateParkingLayout()
 	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 	if i < 0 {

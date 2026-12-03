@@ -25,8 +25,9 @@ type strip struct {
 	d    *display
 	win  *mygo.Window
 	hwnd winapi.HWND
-	thumbWin *mygo.Window // DWM host below the strip UI
+	thumbWin *mygo.Window // transparent icon overlay above the strip and its DWM thumbnails
 	thumbHWND winapi.HWND
+	iconOverlays []cardIconOverlay
 	bar  winapi.AppBar
 
 	rect    winapi.Rect // where the window is
@@ -116,7 +117,7 @@ func newStrip(a *App, d *display) *strip {
 	// so the strip's own UI remains visible and interactive above them.
 	s.thumbWin = mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray: a.tray, Hidden: true, Width: int(a.settings.Width), Height: 400,
-		Content: ui.View(func(ctx *ui.Context) { ctx.Root().Background(ui.Transparent) }),
+		Content: ui.View(s.thumbView),
 	})
 	s.thumbHWND = winapi.HWND(s.thumbWin.NativeHandle())
 	winapi.SetLayered(s.thumbHWND)
@@ -205,8 +206,25 @@ func (s *strip) applyBounds() {
 	r := s.rect
 	z := s.zOrder()
 	winapi.SetWindowPos(s.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
-	// Insert the DWM host immediately behind the strip, in the same z-order band.
-	winapi.SetWindowPos(s.thumbHWND, s.hwnd, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
+	s.placeThumbOverlay()
+}
+
+// placeThumbOverlay keeps the icon-only transparent window immediately above
+// the strip in the same Z-order band. DWM thumbnails registered on s.hwnd
+// remain live, while this sibling window can draw the small icons above them.
+func (s *strip) placeThumbOverlay() {
+	if s.thumbHWND == 0 || s.hwnd == 0 {
+		return
+	}
+	prev := winapi.PreviousWindow(s.hwnd)
+	if prev == s.thumbHWND {
+		return
+	}
+	after := prev
+	if after == 0 {
+		after = winapi.HwndTop
+	}
+	winapi.SetWindowPos(s.thumbHWND, after, s.rect.Left, s.rect.Top, s.rect.W(), s.rect.H(), winapi.SwpNoActivate)
 }
 
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises
@@ -266,8 +284,7 @@ func (s *strip) syncZOrder() {
 	}
 	winapi.SetWindowPos(s.hwnd, z, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
-	winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0,
-		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+	s.placeThumbOverlay()
 }
 
 // raiseAboveFlight keeps the sidebar above the transparent flight layer.
@@ -277,7 +294,7 @@ func (s *strip) raiseAboveFlight(flight winapi.HWND) {
 	if flight == 0 || !winapi.IsWindow(flight) {
 		return
 	}
-	// Keep the flight layer behind the DWM host, with the strip UI above both.
+	// Keep the flight layer behind the icon overlay; the strip remains above it.
 	winapi.SetWindowPos(flight, s.thumbHWND, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
 }

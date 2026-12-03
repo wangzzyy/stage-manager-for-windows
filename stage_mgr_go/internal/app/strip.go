@@ -290,16 +290,16 @@ func (s *strip) syncZOrder() {
 	s.placeThumbOverlay()
 }
 
-// raiseAboveFlight keeps the sidebar above the transparent flight layer.
-// Both windows can be TOPMOST; insert the sidebar immediately above the layer
-// so its cards remain visible throughout the transition.
+// raiseAboveFlight keeps the strip above the transparent flight layer.
+// The icon overlay is a separate sibling immediately above the strip; the
+// flight layer belongs immediately below the strip, not between the two.
 func (s *strip) raiseAboveFlight(flight winapi.HWND) {
 	if flight == 0 || !winapi.IsWindow(flight) {
 		return
 	}
-	// Keep the flight layer behind the icon overlay; the strip remains above it.
-	winapi.SetWindowPos(flight, s.thumbHWND, 0, 0, 0, 0,
+	winapi.SetWindowPos(flight, s.hwnd, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+	s.placeThumbOverlay()
 }
 
 // setOverviewClosing holds the strip below the overview's closing animation.

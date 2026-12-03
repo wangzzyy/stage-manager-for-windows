@@ -217,10 +217,13 @@ func (s *strip) placeThumbOverlay() {
 		return
 	}
 	prev := winapi.PreviousWindow(s.hwnd)
-	if prev == s.thumbHWND {
-		return
-	}
 	after := prev
+	if prev == s.thumbHWND {
+		// It is already immediately above the strip. Reinsert it after
+		// its own predecessor so the bounds are still updated without
+		// passing the window itself as hWndInsertAfter.
+		after = winapi.PreviousWindow(s.thumbHWND)
+	}
 	if after == 0 {
 		after = winapi.HwndTop
 	}

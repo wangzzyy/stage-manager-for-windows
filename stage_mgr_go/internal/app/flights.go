@@ -579,9 +579,16 @@ func (f *flights) landingIcons(d *display) []badge {
 // flights show nowhere over that window, as if they flew under it. With
 // nothing to fly, or with reduced motion, it all runs at once.
 func (f *flights) run(d *display, departing, arriving []catalog.Window, from map[winapi.HWND]pose, fade bool, below, hole winapi.HWND, takeOff, land, stop, done func()) {
+	f.runWithAir(d, departing, arriving, from, f.airborne(d), fade, below, hole, takeOff, land, stop, done)
+}
+
+// runWithAir uses the flight poses captured when the previous switch was
+// interrupted. The old layer trip is cleared as soon as its stop callback
+// starts the queued switch, while that switch may still be waiting for
+// still captures; querying airborne again later would lose those poses.
+func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, from map[winapi.HWND]pose, air map[winapi.HWND]aloft, fade bool, below, hole winapi.HWND, takeOff, land, stop, done func()) {
 	scale := d.mon.Scale()
 	cardShadeAt := func(p pose) shade { return cardShade(float32(p.h / scale)) }
-	air := f.airborne(d)
 	// A window with no slot of its own in its card, as the fourth of an
 	// app, shrinks into the card's front window and fades on the way.
 	front := map[string]winapi.HWND{}

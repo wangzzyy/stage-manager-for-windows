@@ -65,6 +65,38 @@ type cardState struct {
 	dwmSuppressedUntil time.Time
 }
 
+type cardIconOverlay struct {
+	key string
+	rect ui.Rect
+	icon *ui.Bitmap
+	shadow *ui.Bitmap
+	opacity float32
+}
+
+// thumbView draws only app icons in a transparent sibling window. DWM keeps
+// rendering live thumbnails on the strip HWND; this view is layered above it.
+func (s *strip) thumbView(c *ui.Context) {
+	c.Root().Background(ui.Transparent)
+	for _, item := range s.iconOverlays {
+		if item.icon == nil || item.opacity <= 0 || item.rect.W <= 0 || item.rect.H <= 0 {
+			continue
+		}
+		r := item.rect
+		if item.shadow != nil {
+			iw, ih := item.icon.Size()
+			sw, sh := item.shadow.Size()
+			if iw > 0 && ih > 0 {
+				padX := float32(sw-iw) / float32(iw) * r.W / 2
+				padY := float32(sh-ih) / float32(ih) * r.H / 2
+				ui.Image(c.Key("icon-shadow:"+item.key), item.shadow).Absolute().
+					Left(r.X-padX).Top(r.Y-padY).Size(r.W+2*padX, r.H+2*padY).Opacity(item.opacity)
+			}
+		}
+		ui.Image(c.Key("icon:"+item.key), item.icon).Absolute().
+			Left(r.X).Top(r.Y).Size(r.W, r.H).Opacity(item.opacity)
+	}
+}
+
 type follow int8
 
 const (
@@ -191,6 +223,7 @@ func (s *strip) view(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	w, h := c.Size()
 	d.viewW, d.viewH = w, h
+	s.iconOverlays = s.iconOverlays[:0]
 	if debugOn {
 		t0 := time.Now()
 		s.frames.frame(c.Now(), s.motion())
@@ -265,6 +298,9 @@ func (s *strip) view(c *ui.Context) {
 		list = s.lineupView(c, line, staged, x)
 	})
 	s.hits, s.footerHit, s.lineupHit = hits, footer, list
+	if s.thumbWin != nil {
+		s.thumbWin.Invalidate()
+	}
 }
 
 // footer draws the panel at the bottom of the strip that opens the
@@ -1045,6 +1081,27 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		}
 		row := iconRow(iconBase, local, len(g.apps), float32(a.settings.IconScale), right)
 		ir := row[len(row)-1]
+		// In flat live-preview mode, DWM covers the strip HWND's own
+		// drawing. Mirror only the app icons into the transparent sibling
+		// overlay, using the same transformed card pose as the thumbnails.
+		if a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 && st.thumbPreviewVisible && iconOp > 0 {
+			overlayCard, _ := cardThumbnailPose(el.Bounds(), box, true)
+			overlayOriginY, _ := s.cardViewpoint(overlayCard, restTilt, a.settings.Tilt)
+			overlayVertical := (0.5 - overlayOriginY) * overlayCard.H * (lift - 1)
+			for i, r := range row {
+				app := g.apps[i].front().App
+				icon := a.media.icons[app]
+				if icon == nil {
+					continue
+				}
+				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
+				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
+					key: g.key + ":" + app,
+					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
+					icon: icon, shadow: a.media.iconShadows[app], opacity: op * iconOp,
+				})
+			}
+		}
 		// The overlay spans the card, above the windows: it lets the
 		// pointer through to them, or the button that closes them would
 		// not know it is under the pointer, nor take its click.

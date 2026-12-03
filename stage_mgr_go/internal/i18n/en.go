@@ -108,6 +108,8 @@ var en = Strings{
 	FlightSpeed:      "Switch animation speed",
 	DWMContinuousCorrection: "Edge parking and continuous correction",
 	DWMContinuousCorrectionDesc: "Keep inactive windows 2 physical pixels visible at the display edge and keep live DWM thumbnails aligned while cards move. Turn off to restore PR #96's original off-screen parking and stop requesting extra correction frames.",
+	ShowCardTitles: "Show window titles on cards",
+	ShowCardTitlesDesc: "Show the window or app name on a card while pointing at it.",
 	FlightSpeedDesc:  "How fast windows fly from the sidebar to the stage and back.",
 
 	CompanionLabel: "Keep the current app when opened",

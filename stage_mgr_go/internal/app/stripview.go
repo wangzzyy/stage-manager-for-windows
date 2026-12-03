@@ -58,9 +58,9 @@ type cardState struct {
 	thumbDelayActive     bool
 	thumbDelayReady      bool
 	thumbDelayGeneration uint64
-	// True only after this card's live DWM preview reached full opacity.
-	// It lets a real hover-exit refresh the still underneath the fading DWM layer.
-	thumbPreviewOpaque bool
+	// True while this card has an actually visible live DWM preview.
+	// A hover-exit refreshes the still even if the DWM fade-in was not complete.
+	thumbPreviewVisible bool
 	// Keep live DWM thumbnails off both cards through merge release and reflow.
 	dwmSuppressedUntil time.Time
 }
@@ -661,7 +661,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// shake on forever at the card's edge.
 	over := hovered && !st.dragging
 	wasOver := st.over
-	wasThumbPreviewOpaque := st.thumbPreviewOpaque
+	wasThumbPreviewVisible := st.thumbPreviewVisible
 	if g.staged && over && !st.over && c.Now().Sub(st.shook) > shakeGap {
 		el.Jump("shake", shakeSize)
 		st.shook = c.Now()
@@ -952,26 +952,28 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	}
 	thumbOpacity := op * shown * fade * thumbBlend
 
-	// Refresh the still on the actual hover-exit edge, but only after this
-	// card's live DWM preview was fully visible. Capturing now updates the
-	// still underneath the DWM fade-out without a visible still/DWM flash.
-	if wasOver && !over && wasThumbPreviewOpaque && a.settings.DWMContinuousCorrection {
+	// Refresh the still on the actual hover-exit edge once the live DWM
+	// preview has been visible. Do not require its fade-in to have completed:
+	// even a partially visible DWM image must hand off to a fresh still.
+	if wasOver && !over && wasThumbPreviewVisible && a.settings.DWMContinuousCorrection {
 		hs := make([]winapi.HWND, 0, len(g.windows))
 		for _, w := range g.windows {
-			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+			if winapi.IsWindow(w.HWND) {
 				hs = append(hs, w.HWND)
 			}
 		}
 		if len(hs) > 0 {
+			// A hover-preview capture may still be in flight. capture() bumps
+			// each HWND's sequence, so this newer exit capture supersedes it.
 			a.media.capture(hs, false, false, 2*time.Second, a.redraw)
 		}
 	}
-	st.thumbPreviewOpaque = previewing && !dwmSuppressed && !mergeFrame &&
-		!st.externalLayer && !st.externalAnimating && thumbOpacity >= 0.999
 
+	draggingCard
 	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil
+	st.thumbPreviewVisible = false
 	if !a.settings.DWMContinuousCorrection {
 		// Disabled means no live DWM registrations, not merely hidden images.
 		s.dropCardThumbnails(g.key)
@@ -989,7 +991,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		}
 		thumbOriginY, _ := s.cardViewpoint(thumbCard, restTilt, a.settings.Tilt)
 		thumbVerticalCompensation := (0.5 - thumbOriginY) * thumbCard.H * (lift - 1)
-		s.showCardThumbnails(g, stack, thumbCard, originX, thumbOriginY, thumbVerticalCompensation,
+		st.thumbPreviewVisible = s.showCardThumbnails(g, stack, thumbCard, originX, thumbOriginY, thumbVerticalCompensation,
 			lift, 0, 0, 1, thumbOpacity)
 	} else {
 		s.hideCardThumbnails(g.key)

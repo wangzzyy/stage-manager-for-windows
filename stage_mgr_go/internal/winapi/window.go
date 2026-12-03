@@ -38,6 +38,7 @@ type Point struct{ X, Y int32 }
 const (
 	gaRoot     = 2
 	gwOwner    = 4
+	gwHwndPrev = 3
 	gwlStyle   = -16
 	gwlExStyle = -20
 
@@ -235,6 +236,12 @@ func Root(h HWND) HWND {
 
 func Owner(h HWND) HWND {
 	r, _, _ := procGetWindow.Call(uintptr(h), gwOwner)
+	return HWND(r)
+}
+
+// PreviousWindow returns the top-level window immediately above h in Z-order.
+func PreviousWindow(h HWND) HWND {
+	r, _, _ := procGetWindow.Call(uintptr(h), gwHwndPrev)
 	return HWND(r)
 }
 

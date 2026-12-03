@@ -111,7 +111,7 @@ var ja = Strings{
 	DWMContinuousCorrection: "画面端への収納と継続補正",
 	DWMContinuousCorrectionDesc: "オンにすると、非アクティブなウインドウを画面端に 2 ピクセル見える状態で収納し、カードの移動中は DWM サムネイルも表示位置に追従させます。オフにすると PR #96 の画面外へ収納する方式に戻り、追加の補正フレームも要求しません。",
 	ShowCardTitles: "カードにウインドウ名を表示",
-	ShowCardTitlesDesc: "カードにポインターを合わせたとき、ウインドウまたはアプリ名を表示します。
+	ShowCardTitlesDesc: "カードにポインターを合わせたとき、ウインドウまたはアプリ名を表示します。",
 	FlightSpeedDesc:  "ウインドウがサイドバーからステージへ、ステージからサイドバーへ飛ぶ速さです。",
 
 	CompanionLabel: "開いても現在のアプリをしまわない",

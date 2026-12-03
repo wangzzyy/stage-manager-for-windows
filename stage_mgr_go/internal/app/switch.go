@@ -84,6 +84,8 @@ func (a *App) start(r *switchRequest) {
 		return frontFirst(x, y)
 	})
 	if len(departing)+len(arriving) == 0 {
+		// A switch with no flights supersedes any interrupted landing state.
+		clear(d.landing)
 		r.commit(time.Now())
 		if activate && focus != 0 {
 			winapi.Activate(focus)
@@ -161,6 +163,10 @@ func (a *App) start(r *switchRequest) {
 		from := a.flights.cardPoses(d, arriving, true)
 		sw.lap("card poses")
 		r.commit(time.Now())
+		// Replace the previous switch's landing state only when the new
+		// layout is ready. Until this point the old cards must stay hidden
+		// behind the flights that are still being handed over.
+		clear(d.landing)
 		// Fading where they are, the windows land in no card: theirs
 		// come in as new cards do.
 		for _, app := range leaving {
@@ -291,10 +297,18 @@ func (h *handover) land() {
 // stop hands the switch over to the one asked for meanwhile, mid-flight:
 // the windows stay parked, for it to fly on.
 func (h *handover) stop() {
-	clear(h.d.landing)
 	h.a.busy, h.a.running = false, nil
-	if !h.a.runQueued(h.d) && h.d.strip != nil {
-		h.d.strip.setSwitching(false)
+	queued := h.a.runQueued(h.d)
+	// Keep the old cards hidden only when this display is immediately
+	// handed to another switch. That switch replaces the state together
+	// with its new layout after capture; otherwise there is no landing
+	// animation left to own the hidden cards.
+	if !queued || h.a.running == nil || h.a.running.d != h.d {
+		clear(h.d.landing)
+		h.a.redraw()
+		if h.d.strip != nil {
+			h.d.strip.setSwitching(false)
+		}
 	}
 }
 

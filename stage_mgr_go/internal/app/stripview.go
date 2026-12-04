@@ -193,7 +193,10 @@ func (s *strip) view(c *ui.Context) {
 		if s.a.settings.DWMContinuousCorrection && s.a.settings.Tilt == 0 {
 			alpha = 255
 		}
-		winapi.SetLayeredAlpha(s.decorHWND, alpha)
+		if alpha != s.decorAlpha {
+			winapi.SetLayeredAlpha(s.decorHWND, alpha)
+			s.decorAlpha = alpha
+		}
 		s.decorWin.Invalidate()
 	}
 	a, d := s.a, s.d

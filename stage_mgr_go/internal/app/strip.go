@@ -30,6 +30,7 @@ type strip struct {
 	decorWin *mygo.Window // transparent icon layer above DWM thumbnails
 	decorHWND winapi.HWND
 	decorations []cardDecoration // immutable icon snapshots for the foreground layer
+	decorAlpha uint8
 	bar  winapi.AppBar
 
 	rect    winapi.Rect // where the window is

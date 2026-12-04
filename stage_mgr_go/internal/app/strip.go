@@ -27,6 +27,9 @@ type strip struct {
 	hwnd winapi.HWND
 	thumbWin *mygo.Window // DWM host below the strip UI
 	thumbHWND winapi.HWND
+	decorWin *mygo.Window // transparent icon layer above DWM thumbnails
+	decorHWND winapi.HWND
+	decorations []cardDecoration // immutable icon snapshots for the foreground layer
 	bar  winapi.AppBar
 
 	rect    winapi.Rect // where the window is
@@ -122,6 +125,21 @@ func newStrip(a *App, d *display) *strip {
 	winapi.SetLayered(s.thumbHWND)
 	winapi.SetExStyleBits(s.thumbHWND, winapi.WsExTransparent, 0)
 	winapi.SetTransitionsDisabled(s.thumbHWND, true)
+	// DWM thumbnails are composed over their destination HWND. Keep only the
+	// app-icon decoration in an owned transparent window above the strip.
+	// The original strip remains the DWM destination (s.hwnd).
+	s.decorWin = mygo.NewWindow(mygo.WindowOptions{
+		Hidden: true, Width: int(a.settings.Width), Height: 400,
+		Frameless: true, DisableResize: true, DisableMove: true, DisableShadow: true,
+		SkipTaskbar: true, Transparent: true, Parent: s.win,
+		Content: ui.View(s.decorView),
+	})
+	s.decorHWND = winapi.HWND(s.decorWin.NativeHandle())
+	s.decorWin.SetIgnoreMouseEvents(true)
+	winapi.SetLayered(s.decorHWND)
+	winapi.SetLayeredAlpha(s.decorHWND, 0)
+	winapi.SetExStyleBits(s.decorHWND, winapi.WsExNoActivate, 0)
+	winapi.SetTransitionsDisabled(s.decorHWND, true)
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		// Escape closes flyouts; the strip stays.
 		if !a.quitting {
@@ -195,6 +213,7 @@ func (s *strip) place() {
 	if s.shown && !s.visible {
 		s.win.ShowInactive()
 		s.thumbWin.ShowInactive()
+		s.decorWin.ShowInactive()
 		s.visible = true
 	}
 	s.applyBounds()
@@ -207,6 +226,8 @@ func (s *strip) applyBounds() {
 	winapi.SetWindowPos(s.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 	// Insert the DWM host immediately behind the strip, in the same z-order band.
 	winapi.SetWindowPos(s.thumbHWND, s.hwnd, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
+	// The owned icon layer shares the strip's bounds and stays above s.hwnd.
+	winapi.SetWindowPos(s.decorHWND, s.hwnd, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 }
 
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises
@@ -267,6 +288,8 @@ func (s *strip) syncZOrder() {
 	winapi.SetWindowPos(s.hwnd, z, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
 	winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0,
+		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+	winapi.SetWindowPos(s.decorHWND, s.hwnd, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
 }
 
@@ -539,6 +562,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		if !s.shown && s.visible && s.away {
 			s.win.Hide()
 			s.thumbWin.Hide()
+			s.decorWin.Hide()
 			s.visible = false
 		}
 	}
@@ -697,6 +721,7 @@ func (s *strip) setShown(v bool) {
 	if v && !s.visible {
 		s.win.ShowInactive()
 		s.thumbWin.ShowInactive()
+		s.decorWin.ShowInactive()
 		s.visible = true
 		s.applyBounds()
 	}
@@ -790,6 +815,7 @@ func (s *strip) close() {
 	s.dropThumbs()
 	s.bar.Remove()
 	winapi.Unsubclass(s.hwnd)
+	s.decorWin.Destroy()
 	s.thumbWin.Destroy()
 	s.win.Destroy()
 }

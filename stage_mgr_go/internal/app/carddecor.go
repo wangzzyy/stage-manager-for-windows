@@ -35,14 +35,14 @@ func (s *strip) decorView(c *ui.Context) {
 		layer := ui.Box(c.Key(i)).Absolute().Left(0).Top(0).
 			Size(float32(s.a.settings.Width), 400).Opacity(d.opacity).PassThrough()
 		layer.Children(func() {
-			for j := len(d.icons)-1; j >= 0; j-- {
+			for j := len(d.icons) - 1; j >= 0; j-- {
 				icon := d.icons[j]
 				if icon.shadow != nil {
-					ui.Image(c.Key(struct{ Card, Index int; Shadow bool }{i,j,true}), icon.shadow).
+					ui.Image(c.Key(struct{ Card, Index int; Shadow bool }{i, j, true}), icon.shadow).
 						Absolute().Left(icon.shadowRect.X).Top(icon.shadowRect.Y).
 						Size(icon.shadowRect.W, icon.shadowRect.H).PassThrough()
 				}
-				ui.Image(c.Key(struct{ Card, Index int; Shadow bool }{i,j,false}), icon.bitmap).
+				ui.Image(c.Key(struct{ Card, Index int; Shadow bool }{i, j, false}), icon.bitmap).
 					Absolute().Left(icon.rect.X).Top(icon.rect.Y).
 					Size(icon.rect.W, icon.rect.H).PassThrough()
 			}

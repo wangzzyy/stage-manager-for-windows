@@ -31,6 +31,88 @@ func cardThumbnailBounds(card, window ui.Rect, originX, originY, verticalCompens
 // covering neighboring cards, the stage list, or strip controls. The source
 // crop preserves the original image scale instead of squeezing it into the
 // clipped destination.
+// cardThumbnailPart is one disjoint destination rectangle for a live card
+// window. Splitting around owner-drawn overlays lets those UI elements remain
+// visible without changing the DWM destination HWND.
+type cardThumbnailPart struct {
+	t         winapi.Thumbnail
+	dest, src winapi.Rect
+	op        float64
+	visible   bool
+}
+
+type cardThumbnailRegion struct {
+	dest, src winapi.Rect
+}
+
+// cardThumbnailRegions clips a thumbnail to its card, then subtracts an
+// optional overlay rectangle. Each remaining rectangle gets a proportional
+// source crop, so DWM never paints over the overlay and the image is not
+// rescaled or distorted.
+func cardThumbnailRegions(dest, source, clip, overlay winapi.Rect) []cardThumbnailRegion {
+	dest, source, ok := clipCardThumbnail(dest, source, clip)
+	if !ok {
+		return nil
+	}
+	cut := winapi.Rect{
+		Left: max(dest.Left, overlay.Left), Top: max(dest.Top, overlay.Top),
+		Right: min(dest.Right, overlay.Right), Bottom: min(dest.Bottom, overlay.Bottom),
+	}
+	if overlay.Empty() || cut.Right <= cut.Left || cut.Bottom <= cut.Top {
+		return []cardThumbnailRegion{{dest: dest, src: source}}
+	}
+	candidates := [...]winapi.Rect{
+		{Left: dest.Left, Top: dest.Top, Right: dest.Right, Bottom: cut.Top},
+		{Left: dest.Left, Top: cut.Bottom, Right: dest.Right, Bottom: dest.Bottom},
+		{Left: dest.Left, Top: cut.Top, Right: cut.Left, Bottom: cut.Bottom},
+		{Left: cut.Right, Top: cut.Top, Right: dest.Right, Bottom: cut.Bottom},
+	}
+	regions := make([]cardThumbnailRegion, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.Empty() {
+			continue
+		}
+		partDest, partSource, ok := clipCardThumbnail(dest, source, candidate)
+		if ok {
+			regions = append(regions, cardThumbnailRegion{dest: partDest, src: partSource})
+		}
+	}
+	return regions
+}
+
+func unregisterCardThumbnail(th *lineThumb) {
+	if th == nil {
+		return
+	}
+	if th.t != 0 {
+		th.t.Unregister()
+		th.t = 0
+	}
+	for i := range th.cardParts {
+		if th.cardParts[i].t != 0 {
+			th.cardParts[i].t.Unregister()
+		}
+	}
+	th.cardParts = nil
+	th.visible = false
+}
+
+func hideCardThumbnail(th *lineThumb) {
+	if th == nil {
+		return
+	}
+	if th.visible && th.t != 0 {
+		th.t.Hide()
+	}
+	th.visible = false
+	for i := range th.cardParts {
+		if th.cardParts[i].visible && th.cardParts[i].t != 0 {
+			th.cardParts[i].t.Hide()
+		}
+		th.cardParts[i].visible = false
+	}
+}
+
 func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect, bool) {
 	original := dest
 	dest.Left = max(dest.Left, clip.Left)
@@ -141,7 +223,11 @@ func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 	return order
 }
 
-func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
+func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card, iconOverlay ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
+	if s.line.cardOrderDirty {
+		s.hideCardThumbnails(g.key)
+		return false
+	}
 	host := s.hwnd
 	if host == 0 || !s.visible || !s.shown || opacity <= 0 || len(stack) != len(g.windows) {
 		s.hideCardThumbnails(g.key)
@@ -177,7 +263,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	}
 	if orderChanged {
 		for _, th := range s.line.cards[g.key] {
-			th.t.Unregister()
+			unregisterCardThumbnail(th)
 		}
 		delete(s.line.cards, g.key)
 		s.line.cardOrder[g.key] = order
@@ -187,33 +273,17 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		thumbs = make(map[winapi.HWND]*lineThumb)
 		s.line.cards[g.key] = thumbs
 	}
-	want := make(map[winapi.HWND]bool, len(g.windows))
-	// Register from back to front so the front window remains the topmost
-	// thumbnail, matching the existing still-image stack order.
-	for i := len(g.windows) - 1; i >= 0; i-- {
-		w := g.windows[i]
+	// Work out every window's split before registering any of them. If one
+	// window gains or loses a region, rebuild the whole card so DWM's global
+	// registration order still follows the card's back-to-front window order.
+	regionsByWindow := make(map[winapi.HWND][]cardThumbnailRegion, len(g.windows))
+	for i, w := range g.windows {
 		h := w.HWND
-		if h == 0 || !winapi.IsWindow(h) {
-			if th := thumbs[h]; th != nil {
-				th.t.Unregister()
-				delete(thumbs, h)
-			}
+		if h == 0 || !winapi.IsWindow(h) || stack[i].W <= 0 || stack[i].H <= 0 {
 			continue
 		}
-		want[h] = true
-		th := thumbs[h]
-		if th == nil {
-			t, ok := winapi.RegisterThumbnail(host, h)
-			if !ok {
-				continue
-			}
-			th = &lineThumb{t: t}
-			thumbs[h] = th
-		}
 		frame, window := winapi.FrameBounds(h), winapi.WindowRect(h)
-		if frame.Empty() || window.Empty() || stack[i].W <= 0 || stack[i].H <= 0 {
-			th.t.Hide()
-			th.visible = false
+		if frame.Empty() || window.Empty() {
 			continue
 		}
 		source := winapi.Rect{
@@ -221,38 +291,114 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			Right: frame.Right - window.Left, Bottom: frame.Bottom - window.Top,
 		}
 		bounds := cardThumbnailBounds(card, stack[i], originX, originY, verticalCompensation, lift, dx, dy, outerScale)
-		// Clip to the card's actual transformed content bounds, not its
-		// untransformed layout box. The window layer is lifted around the
-		// same origin before the outer card transform; clipping to card.X/Y
-		// alone cuts off the enlarged DWM image and makes it stop matching
-		// the card during hover/lift.
 		clip := cardThumbnailBounds(card, ui.Rect{W: card.W, H: card.H},
 			originX, originY, verticalCompensation, lift, dx, dy, outerScale)
-		bounds, source, ok := clipCardThumbnail(bounds, source, clip)
-		if !ok {
-			th.t.Hide()
-			th.visible = false
+		overlay := winapi.Rect{}
+		if iconOverlay.W > 0 && iconOverlay.H > 0 {
+			overlay = cardThumbnailBounds(card, iconOverlay, originX, originY, verticalCompensation, lift, dx, dy, outerScale)
+		}
+		regionsByWindow[h] = cardThumbnailRegions(bounds, source, clip, overlay)
+	}
+	partsChanged := false
+	for h, regions := range regionsByWindow {
+		if th := thumbs[h]; th != nil && (th.t != 0 || len(th.cardParts) > 0) &&
+			1+len(th.cardParts) != len(regions) {
+			partsChanged = true
+			break
+		}
+	}
+	if partsChanged {
+		// Registration order is global to the destination HWND. Rebuilding
+		// only this card would put its new pieces above every other card, so
+		// hide all cards now and rebuild them in paint order next frame.
+		s.line.cardOrderDirty = true
+		for _, cardThumbs := range s.line.cards {
+			for _, th := range cardThumbs {
+				hideCardThumbnail(th)
+			}
+		}
+		if s.win != nil {
+			s.win.Invalidate()
+		}
+		return false
+	}
+
+	want := make(map[winapi.HWND]bool, len(g.windows))
+	// Register from back to front so the front window remains the topmost
+	// thumbnail, matching the existing still-image stack order.
+	for i := len(g.windows) - 1; i >= 0; i-- {
+		h := g.windows[i].HWND
+		if h == 0 || !winapi.IsWindow(h) {
+			if th := thumbs[h]; th != nil {
+				unregisterCardThumbnail(th)
+				delete(thumbs, h)
+			}
 			continue
 		}
-		dest := winapi.Rect{
-			Left: int32(math.Round(float64(bounds.Left) * s.scale)),
-			Top: int32(math.Round(float64(bounds.Top) * s.scale)),
-			Right: int32(math.Round(float64(bounds.Right) * s.scale)),
-			Bottom: int32(math.Round(float64(bounds.Bottom) * s.scale)),
+		want[h] = true
+		th := thumbs[h]
+		if th == nil {
+			th = &lineThumb{}
+			thumbs[h] = th
+		}
+		regions := regionsByWindow[h]
+		if len(regions) == 0 {
+			hideCardThumbnail(th)
+			continue
 		}
 		op := float64(min(max(opacity, 0), 1))
-		if th.visible && dest == th.dest && source == th.src && math.Abs(op-th.op) < 0.004 {
-			visible = true
-			continue
+		for j, region := range regions {
+			var part *cardThumbnailPart
+			if j == 0 {
+				if th.t == 0 {
+					t, ok := winapi.RegisterThumbnail(host, h)
+					if !ok {
+						continue
+					}
+					th.t = t
+				}
+			} else {
+				for len(th.cardParts) < j {
+					th.cardParts = append(th.cardParts, cardThumbnailPart{})
+				}
+				part = &th.cardParts[j-1]
+				if part.t == 0 {
+					t, ok := winapi.RegisterThumbnail(host, h)
+					if !ok {
+						continue
+					}
+					part.t = t
+				}
+			}
+			dest := winapi.Rect{
+				Left: int32(math.Round(float64(region.dest.Left) * s.scale)),
+				Top: int32(math.Round(float64(region.dest.Top) * s.scale)),
+				Right: int32(math.Round(float64(region.dest.Right) * s.scale)),
+				Bottom: int32(math.Round(float64(region.dest.Bottom) * s.scale)),
+			}
+			if j == 0 {
+				if th.visible && dest == th.dest && region.src == th.src && math.Abs(op-th.op) < 0.004 {
+					visible = true
+					continue
+				}
+				th.t.Show(dest, region.src, op)
+				th.dest, th.src, th.op, th.visible = dest, region.src, op, op > 0
+				visible = visible || th.visible
+			} else {
+				if part.visible && dest == part.dest && region.src == part.src && math.Abs(op-part.op) < 0.004 {
+					visible = true
+					continue
+				}
+				part.t.Show(dest, region.src, op)
+				part.dest, part.src, part.op, part.visible = dest, region.src, op, op > 0
+				visible = visible || part.visible
+			}
 		}
-		th.t.Show(dest, source, op)
-		th.dest, th.src, th.op, th.visible = dest, source, op, op > 0
-		visible = visible || th.visible
+		th.visible = th.visible || slices.ContainsFunc(th.cardParts, func(part cardThumbnailPart) bool { return part.visible })
 	}
 	for h, th := range thumbs {
-		if !want[h] && th.visible {
-			th.t.Hide()
-			th.visible = false
+		if !want[h] {
+			hideCardThumbnail(th)
 		}
 	}
 	return visible
@@ -263,7 +409,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 // remain visible while the merge is being committed and reflowed.
 func (s *strip) dropCardThumbnails(key string) {
 	for _, th := range s.line.cards[key] {
-		th.t.Unregister()
+		unregisterCardThumbnail(th)
 	}
 	delete(s.line.cards, key)
 	delete(s.line.cardOrder, key)
@@ -273,10 +419,7 @@ func (s *strip) dropCardThumbnails(key string) {
 // immediately while a card tilts, merges, drags, stages, or leaves the strip.
 func (s *strip) hideCardThumbnails(key string) {
 	for _, th := range s.line.cards[key] {
-		if th.visible {
-			th.t.Hide()
-			th.visible = false
-		}
+		hideCardThumbnail(th)
 	}
 }
 
@@ -295,7 +438,7 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 			continue
 		}
 		for _, th := range thumbs {
-			th.t.Unregister()
+			unregisterCardThumbnail(th)
 		}
 		delete(s.line.cards, key)
 		delete(s.line.cardOrder, key)

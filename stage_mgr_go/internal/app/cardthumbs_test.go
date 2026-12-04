@@ -207,6 +207,39 @@ func TestClipCardThumbnailKeepsOverlayInsideCardAndCropsSource(t *testing.T) {
 	}
 }
 
+func TestCardThumbnailRegionsSubtractIconOverlayWithoutDistortingSource(t *testing.T) {
+	dest := winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 100}
+	source := winapi.Rect{Left: 10, Top: 20, Right: 210, Bottom: 220}
+	clip := winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 100}
+	overlay := winapi.Rect{Left: 0, Top: 70, Right: 30, Bottom: 100}
+
+	got := cardThumbnailRegions(dest, source, clip, overlay)
+	want := []cardThumbnailRegion{
+		{dest: winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 70}, src: winapi.Rect{Left: 10, Top: 20, Right: 210, Bottom: 160}},
+		{dest: winapi.Rect{Left: 30, Top: 70, Right: 100, Bottom: 100}, src: winapi.Rect{Left: 70, Top: 160, Right: 210, Bottom: 220}},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("cardThumbnailRegions returned %d regions, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("region %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestCardThumbnailRegionsKeepWholeThumbnailWhenOverlayDoesNotIntersect(t *testing.T) {
+	dest := winapi.Rect{Left: 10, Top: 20, Right: 90, Bottom: 80}
+	source := winapi.Rect{Left: 0, Top: 0, Right: 80, Bottom: 60}
+	clip := winapi.Rect{Left: 0, Top: 0, Right: 100, Bottom: 100}
+	overlay := winapi.Rect{Left: 0, Top: 90, Right: 20, Bottom: 100}
+
+	got := cardThumbnailRegions(dest, source, clip, overlay)
+	if len(got) != 1 || got[0] != (cardThumbnailRegion{dest: dest, src: source}) {
+		t.Fatalf("non-overlapping overlay changed thumbnail regions: %+v", got)
+	}
+}
+
 func TestClipCardThumbnailRejectsOutsideCard(t *testing.T) {
 	dest := winapi.Rect{Left: 120, Top: 0, Right: 180, Bottom: 60}
 	source := winapi.Rect{Left: 0, Top: 0, Right: 60, Bottom: 60}

@@ -189,6 +189,16 @@ func stageBadge(c *ui.Context, r ui.Rect, pop, turn float32) {
 func (s *strip) view(c *ui.Context) {
 	a, d := s.a, s.d
 	c.Root().Background(ui.Transparent)
+	if s.line.cardOrderDirty {
+		for _, thumbs := range s.line.cards {
+			for _, th := range thumbs {
+				unregisterCardThumbnail(th)
+			}
+		}
+		s.line.cards = nil
+		s.line.cardOrder = nil
+		s.line.cardOrderDirty = false
+	}
 	w, h := c.Size()
 	d.viewW, d.viewH = w, h
 	if debugOn {
@@ -952,6 +962,45 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	}
 	thumbOpacity := op * shown * fade * thumbBlend
 
+	// The app icons are owner-drawn over the window pictures. DWM thumbnails
+	// are composed above their destination HWND, so reserve their exact visual
+	// bounds in the live thumbnail layer instead of letting DWM cover them.
+	iconBase := stack[0]
+	if len(g.windows) > 1 {
+		iconBase = local
+	}
+	row := iconRow(iconBase, local, len(g.apps), float32(a.settings.IconScale), right)
+	iconOverlay := ui.Rect{}
+	if flatAlwaysLive && iconOp > 0 {
+		for i, r := range row {
+			app := g.apps[i].front().App
+			icon := a.media.icons[app]
+			if icon == nil {
+				continue
+			}
+			if shadow := a.media.iconShadows[app]; shadow != nil {
+				iw, ih := icon.Size()
+				sw, sh := shadow.Size()
+				if iw > 0 && ih > 0 {
+					padX := float32(sw-iw) / float32(iw) * r.W / 2
+					padY := float32(sh-ih) / float32(ih) * r.H / 2
+					r.X -= padX
+					r.Y -= padY
+					r.W += 2 * padX
+					r.H += 2 * padY
+				}
+			}
+			if iconOverlay.W <= 0 || iconOverlay.H <= 0 {
+				iconOverlay = r
+			} else {
+				left, top := min(iconOverlay.X, r.X), min(iconOverlay.Y, r.Y)
+				rightEdge := max(iconOverlay.X+iconOverlay.W, r.X+r.W)
+				bottom := max(iconOverlay.Y+iconOverlay.H, r.Y+r.H)
+				iconOverlay = ui.Rect{X: left, Y: top, W: rightEdge - left, H: bottom - top}
+			}
+		}
+	}
+
 	// Refresh the still on the actual hover-exit edge once the live DWM
 	// preview has been visible. Do not require its fade-in to have completed:
 	// even a partially visible DWM image must hand off to a fresh still.
@@ -990,7 +1039,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		}
 		thumbOriginY, _ := s.cardViewpoint(thumbCard, restTilt, a.settings.Tilt)
 		thumbVerticalCompensation := (0.5 - thumbOriginY) * thumbCard.H * (lift - 1)
-		st.thumbPreviewVisible = s.showCardThumbnails(g, stack, thumbCard, originX, thumbOriginY, thumbVerticalCompensation,
+		st.thumbPreviewVisible = s.showCardThumbnails(g, stack, thumbCard, iconOverlay, originX, thumbOriginY, thumbVerticalCompensation,
 			lift, 0, 0, 1, thumbOpacity)
 	} else {
 		s.hideCardThumbnails(g.key)
@@ -1039,11 +1088,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// For a window combination, anchor them to the card's lower corner,
 		// not the front (most recently active) window: the windows may be
 		// arranged anywhere within the card.
-		iconBase := stack[0]
-		if len(g.windows) > 1 {
-			iconBase = local
-		}
-		row := iconRow(iconBase, local, len(g.apps), float32(a.settings.IconScale), right)
 		ir := row[len(row)-1]
 		// The overlay spans the card, above the windows: it lets the
 		// pointer through to them, or the button that closes them would

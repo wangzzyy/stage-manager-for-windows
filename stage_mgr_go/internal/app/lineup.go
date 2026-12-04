@@ -34,6 +34,9 @@ type lineup struct {
 	// DWM preserves thumbnail stacking by registration order; merged cards
 	// re-register when their front-to-back HWND order changes.
 	cardOrder map[string][]winapi.HWND
+	// cardOrderDirty asks the next strip frame to rebuild every card's DWM
+	// registrations in paint order after a card's split geometry changes.
+	cardOrderDirty bool
 	// failed are windows DWM would not show, which keep the still or icon
 	// the strip draws under where the picture would be.
 	failed map[winapi.HWND]bool
@@ -64,6 +67,9 @@ type lineThumb struct {
 	dest, src winapi.Rect
 	op        float64
 	visible   bool
+	// Card thumbnails may be split into disjoint pieces around owner-drawn
+	// overlays. The primary piece uses the fields above; these are the rest.
+	cardParts []cardThumbnailPart
 	next      time.Time // when to read its colors again
 }
 
@@ -536,7 +542,7 @@ func (s *strip) dropThumbs() {
 	}
 	for _, thumbs := range s.line.cards {
 		for _, th := range thumbs {
-			th.t.Unregister()
+			unregisterCardThumbnail(th)
 		}
 	}
 	s.line.cards = nil

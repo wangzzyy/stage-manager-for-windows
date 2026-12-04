@@ -227,8 +227,6 @@ func (s *strip) applyBounds() {
 	winapi.SetWindowPos(s.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 	// Insert the DWM host immediately behind the strip, in the same z-order band.
 	winapi.SetWindowPos(s.thumbHWND, s.hwnd, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
-	// The owned icon layer shares the strip's bounds and stays above s.hwnd.
-	winapi.SetWindowPos(s.decorHWND, s.hwnd, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 }
 
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises
@@ -289,8 +287,6 @@ func (s *strip) syncZOrder() {
 	winapi.SetWindowPos(s.hwnd, z, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
 	winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0,
-		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
-	winapi.SetWindowPos(s.decorHWND, s.hwnd, 0, 0, 0, 0,
 		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
 }
 

@@ -190,7 +190,7 @@ func (s *strip) view(c *ui.Context) {
 	s.decorations = s.decorations[:0]
 	if s.decorWin != nil {
 		alpha := uint8(0)
-		if s.a.settings.DWMContinuousCorrection && s.a.settings.Tilt == 0 && s.shown {
+		if s.a.settings.DWMContinuousCorrection && s.a.settings.Tilt == 0 {
 			alpha = 255
 		}
 		winapi.SetLayeredAlpha(s.decorHWND, alpha)

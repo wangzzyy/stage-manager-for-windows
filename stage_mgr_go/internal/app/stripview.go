@@ -187,6 +187,15 @@ func stageBadge(c *ui.Context, r ui.Rect, pop, turn float32) {
 
 // view draws a strip: the cards of the apps off the stage, over nothing.
 func (s *strip) view(c *ui.Context) {
+	s.decorations = s.decorations[:0]
+	if s.decorWin != nil {
+		alpha := uint8(0)
+		if s.a.settings.DWMContinuousCorrection && s.a.settings.Tilt == 0 && s.shown {
+			alpha = 255
+		}
+		winapi.SetLayeredAlpha(s.decorHWND, alpha)
+		s.decorWin.Invalidate()
+	}
 	a, d := s.a, s.d
 	c.Root().Background(ui.Transparent)
 	w, h := c.Size()
@@ -1069,28 +1078,52 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			x, y := turnedPoint(b.X+b.W/2, b.Y+b.H/2, box.W, box.H, tilt, perspective, right)
 			stageBadge(c, ui.Rect{X: x - b.W/2, Y: y - b.H/2, W: b.W, H: b.H}, 0.5+0.5*ghost, badgeTurn*tilt*sign)
 		})
-		overlay := ui.Box(c).Absolute().Left(0).Top(-verticalCompensation).Size(box.W, box.H).TransformOrigin(originX, originY).Scale(lift, lift).Perspective(perspective).Opacity(iconOp).PassThrough()
-		overlay.Children(func() {
-			for i := len(row) - 1; i >= 0; i-- {
+		decorEnabled := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0
+		if decorEnabled {
+			decoration := cardDecoration{opacity: op * iconOp}
+			for i, r := range row {
 				app := g.apps[i].front().App
 				icon := a.media.icons[app]
-				if icon == nil {
-					continue
-				}
-				r := row[i]
-				// Draw the pre-blurred alpha mask first. Its transparent
-				// pixels preserve the icon's silhouette, including cutouts.
+				if icon == nil { continue }
+				item := cardDecorationIcon{bitmap: icon}
+				item.rect = s.decorationRect(box, r, translateX, translateY, scale, originX, originY, lift, verticalCompensation)
 				if shadow := a.media.iconShadows[app]; shadow != nil {
+					item.shadow = shadow
 					iw, ih := icon.Size()
 					sw, sh := shadow.Size()
 					if iw > 0 && ih > 0 {
 						padX := float32(sw-iw) / float32(iw) * r.W / 2
 						padY := float32(sh-ih) / float32(ih) * r.H / 2
-						ui.Image(c.Key("icon-shadow:"+g.apps[i].app), shadow).Absolute().
-							Left(r.X-padX).Top(r.Y-padY).Size(r.W+2*padX, r.H+2*padY)
+						shadowRect := ui.Rect{X:r.X-padX,Y:r.Y-padY,W:r.W+2*padX,H:r.H+2*padY}
+						item.shadowRect = s.decorationRect(box, shadowRect, translateX, translateY, scale, originX, originY, lift, verticalCompensation)
 					}
 				}
-				ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
+				decoration.icons = append(decoration.icons, item)
+			}
+			if len(decoration.icons)>0 { s.decorations = append(s.decorations, decoration) }
+		}
+		overlay := ui.Box(c).Absolute().Left(0).Top(-verticalCompensation).Size(box.W, box.H).TransformOrigin(originX, originY).Scale(lift, lift).Perspective(perspective).Opacity(iconOp).PassThrough()
+		overlay.Children(func() {
+			if !decorEnabled {
+				for i := len(row) - 1; i >= 0; i-- {
+					app := g.apps[i].front().App
+					icon := a.media.icons[app]
+					if icon == nil { continue }
+					r := row[i]
+					// Draw the pre-blurred alpha mask first. Its transparent
+					// pixels preserve the icon's silhouette, including cutouts.
+					if shadow := a.media.iconShadows[app]; shadow != nil {
+						iw, ih := icon.Size()
+						sw, sh := shadow.Size()
+						if iw > 0 && ih > 0 {
+							padX := float32(sw-iw) / float32(iw) * r.W / 2
+							padY := float32(sh-ih) / float32(ih) * r.H / 2
+							ui.Image(c.Key("icon-shadow:"+g.apps[i].app), shadow).Absolute().
+								Left(r.X-padX).Top(r.Y-padY).Size(r.W+2*padX, r.H+2*padY)
+						}
+					}
+					ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
+				}
 			}
 			// The name follows the icons toward the stage, when enabled.
 			if a.settings.ShowCardTitles {

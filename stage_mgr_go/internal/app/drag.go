@@ -453,7 +453,12 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					debugf("drag into card: could not cloak real window %v after flight cover", w.HWND)
 				}
 				winapi.DwmFlush()
-				if !winapi.CancelMoveSize(w.HWND) {
+				if winapi.CancelMoveSize(w.HWND) {
+					// CancelMoveSize waits until the native loop is gone. End
+					// the gate explicitly as well as accepting WM_EXITSIZEMOVE;
+					// end() is idempotent if the WinEvent arrived synchronously.
+					gate.end()
+				} else {
 					debugf("drag into card: could not end native move loop for %v after flight cover", w.HWND)
 				}
 			}, func() {

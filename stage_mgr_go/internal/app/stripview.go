@@ -1027,7 +1027,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// The icon copy lives in a sibling HWND, so its first paint trails this
 	// strip frame. Arm a one-time handoff barrier before exposing DWM.
 	iconOverlayEligible := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 &&
-		!st.externalLayer && !st.externalAnimating && !g.staged && !landing &&
+		!st.externalLayer && !g.staged && !landing &&
 		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame && thumbOpacity > 0
 	if iconOverlayEligible && !s.iconOverlayPresented[g.key] {
 		if s.iconOverlayPending == nil {

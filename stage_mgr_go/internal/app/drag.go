@@ -271,7 +271,7 @@ func (a *App) stripUnder(p winapi.Point) *display {
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect) {
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window
-	// is hidden. In particular, Invalidate alone is only a paint request.
+	// is handed over. In particular, Invalidate alone is only a paint request.
 	handoff := func() {
 		// With continuous correction enabled, keep the real HWND visible
 		// throughout the handoff. Ordinary stage parking does this too: the

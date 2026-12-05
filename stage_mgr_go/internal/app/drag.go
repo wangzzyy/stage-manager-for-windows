@@ -19,11 +19,21 @@ type dragHandoff struct {
 	moveEnded  bool
 	frameReady bool
 	done       bool
+	cover      func()
 	finish     func()
 }
 
-func (h *dragHandoff) ready(finish func()) {
-	h.frameReady, h.finish = true, finish
+func (h *dragHandoff) ready(cover, finish func()) {
+	if h == nil || h.frameReady {
+		return
+	}
+	h.frameReady, h.cover, h.finish = true, cover, finish
+	// The flight layer has now built a frame over the live HWND. Cloak it
+	// immediately so it cannot reappear when the 420ms flight ends while
+	// the user is still holding the native move loop.
+	if h.cover != nil {
+		h.cover()
+	}
 	h.run()
 }
 
@@ -320,12 +330,17 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			edgeParking := a.settings.HideInactive && a.settings.DWMContinuousCorrection
 		parkFrom := winapi.WindowRect(w.HWND)
 		if edgeParking {
-			// windowMoved has already observed WM_EXITSIZEMOVE. Do not send
-			// WM_CANCELMODE here: Windows may roll the HWND back to drag start.
-			// Park directly from the final live drag rectangle instead of
-			// first moving the visible HWND back to home: that intermediate
-			// home-position frame is the drag-only flash that normal stage
-			// handover never produces.
+			// This callback runs only after WM_EXITSIZEMOVE. Do not send
+			// WM_CANCELMODE: Windows may roll the HWND back to drag start.
+			// The first covered flight frame already cloaked the HWND, so
+			// it stayed out of composition for the remainder of the animation
+			// without changing WS_VISIBLE or ending the native move loop.
+			// Park from the final live drag rectangle, then uncloak the parked
+			// HWND so DWM thumbnails can keep sampling it normally.
+			defer func() {
+				winapi.SetCloaked(w.HWND, false)
+				winapi.DwmFlush()
+			}()
 			display := a.displayByHandle(winapi.MonitorFromRect(parkFrom))
 			if display == nil || !a.managed(display) {
 				display = d
@@ -425,7 +440,15 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		// The flight layer invokes this only after its first frame has
 		// actually covered the live HWND. Do not mark the frame ready merely
 		// because dragIntoCard accepted the animation request.
-		flightHandoff = func() { gate.ready(handoff) }
+		flightHandoff = func() {
+			gate.ready(func() {
+				if !winapi.SetCloaked(w.HWND, true) {
+					debugf("drag into card: could not cloak real window %v after flight cover", w.HWND)
+					return
+				}
+				winapi.DwmFlush()
+			}, handoff)
+		}
 	}
 	startFlight := func() bool {
 		return a.flights != nil && a.flights.dragIntoCard(d, w, from, flightHandoff)

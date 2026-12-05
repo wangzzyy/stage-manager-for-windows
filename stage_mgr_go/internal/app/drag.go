@@ -420,8 +420,15 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	a.windows = a.cat.Windows()
 	a.refresh()
 
+	flightHandoff := handoff
+	if gate != nil {
+		// The flight layer invokes this only after its first frame has
+		// actually covered the live HWND. Do not mark the frame ready merely
+		// because dragIntoCard accepted the animation request.
+		flightHandoff = func() { gate.ready(handoff) }
+	}
 	startFlight := func() bool {
-		return a.flights != nil && a.flights.dragIntoCard(d, w, from, handoff)
+		return a.flights != nil && a.flights.dragIntoCard(d, w, from, flightHandoff)
 	}
 	// Capture only the dragged HWND. A desktop BitBlt is not a window
 	// capture: it includes whichever windows happen to overlap its rectangle.
@@ -434,11 +441,9 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			card.externalLayer = false
 			card.externalPresented = false
 			debugf("drag into card: capture produced no drawable animation; restored real card")
-		} else if gate != nil {
-			// The animation's first frame is now over the live HWND. Wait for
-			// WM_EXITSIZEMOVE too, so parking cannot race the native drag loop.
-			gate.ready(handoff)
-		} else {
+		} else if gate == nil {
+			// Legacy mode performs its handoff as soon as the flight's first
+			// frame covers the real HWND.
 			handoff()
 		}
 		a.redraw()

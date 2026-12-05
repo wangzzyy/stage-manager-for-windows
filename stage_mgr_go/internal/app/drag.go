@@ -100,8 +100,12 @@ func (a *App) dragOver() {
 				// ends. The loop-end event may clear a.drag before the switch
 				// has finished arranging the new card.
 				a.beginWindowCardDrag(target, key)
-				g.handoff = &dragHandoff{}
-				a.sendDraggedToStrip(target, w, slices.DeleteFunc(a.heading(target), func(app string) bool { return app == key }), g.from, origin, g.handoff)
+				var gate *dragHandoff
+				if a.settings.HideInactive && a.settings.DWMContinuousCorrection {
+					gate = &dragHandoff{}
+					g.handoff = gate
+				}
+				a.sendDraggedToStrip(target, w, slices.DeleteFunc(a.heading(target), func(app string) bool { return app == key }), g.from, origin, gate)
 				return
 			}
 			if target != g.home && a.settings.HideInactive {
@@ -120,8 +124,12 @@ func (a *App) dragOver() {
 				a.leave(g.home, w)
 				x, y := w.Rect.Left+winapi.FitInto(w.Frame, target.mon.Handle).Left-w.Frame.Left, w.Rect.Top+winapi.FitInto(w.Frame, target.mon.Handle).Top-w.Frame.Top
 				home := winapi.Rect{Left: x, Top: y, Right: x + w.Rect.W(), Bottom: y + w.Rect.H()}
-				g.handoff = &dragHandoff{}
-				a.sendDraggedToStrip(target, w, slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key }), home, origin, g.handoff)
+				var gate *dragHandoff
+				if a.settings.HideInactive && a.settings.DWMContinuousCorrection {
+					gate = &dragHandoff{}
+					g.handoff = gate
+				}
+				a.sendDraggedToStrip(target, w, slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key }), home, origin, gate)
 				return
 			}
 		}

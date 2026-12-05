@@ -442,12 +442,21 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		// because dragIntoCard accepted the animation request.
 		flightHandoff = func() {
 			gate.ready(func() {
+				// Keep a purple surface over the live HWND after the flight
+				// reaches the card. DWM cloak alone may not stay effective
+				// while the native move loop continues running.
+				a.flights.holdWindowCover(d, w.HWND)
 				if !winapi.SetCloaked(w.HWND, true) {
 					debugf("drag into card: could not cloak real window %v after flight cover", w.HWND)
-					return
+				} else {
+					winapi.DwmFlush()
 				}
-				winapi.DwmFlush()
-			}, handoff)
+			}, func() {
+				handoff()
+				// Clear the cover only after parking has completed and the
+				// handoff has uncloaked the real window.
+				a.flights.releaseWindowCover(d, w.HWND)
+			})
 		}
 	}
 	startFlight := func() bool {

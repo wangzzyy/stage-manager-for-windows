@@ -46,10 +46,10 @@ type drag struct {
 	// at is the display it is over, since since; over the one whose stage
 	// made way for it, and stage what was on that stage.
 	at, over *display
-	since    time.Time
-	stage    []string
-	dwell    *time.Timer
-	converted bool // the window has already become a strip card while still being dragged
+	since     time.Time
+	stage     []string
+	dwell     *time.Timer
+	converted bool          // the window has already become a strip card while still being dragged
 	handoff   *dragHandoff
 }
 
@@ -317,15 +317,13 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		// the two-pixel edge slot. Hiding it here can leave many native apps'
 		// DWM thumbnails with only a title bar and a white client area after
 		// they are shown again; Chrome does not exhibit the same failure.
-		//
-		edgeParking := a.settings.HideInactive && a.settings.DWMContinuousCorrection
+			edgeParking := a.settings.HideInactive && a.settings.DWMContinuousCorrection
 		parkFrom := winapi.WindowRect(w.HWND)
 		if edgeParking {
 			// windowMoved has already observed WM_EXITSIZEMOVE. Do not send
 			// WM_CANCELMODE here: Windows may roll the HWND back to drag start.
-			// The native move loop may restore its starting rectangle when
-			// cancelled. Park directly from the last live drag rectangle instead
-			// of first moving the visible HWND back to home: that intermediate
+			// Park directly from the final live drag rectangle instead of
+			// first moving the visible HWND back to home: that intermediate
 			// home-position frame is the drag-only flash that normal stage
 			// handover never produces.
 			display := a.displayByHandle(winapi.MonitorFromRect(parkFrom))

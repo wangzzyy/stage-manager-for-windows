@@ -273,14 +273,46 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. In particular, Invalidate alone is only a paint request.
 	handoff := func() {
-		// The overlay has built its first frame. Cloak the real HWND before
-		// ending the native move loop: WM_CANCELMODE may make Windows restore
-		// the loop's starting rectangle, and merely waiting for the loop to
-		// unwind cannot prevent that rectangle from being presented.
-		// DWMWA_CLOAK can report success without actually suppressing the
-		// dragged HWND on some app/window combinations. Hide the real HWND
-		// explicitly for the short handoff, and ignore its corresponding
-		// WinEvent hide/show so it is not mistaken for an app closing.
+		// With continuous correction enabled, keep the real HWND visible
+		// throughout the handoff. Ordinary stage parking does this too: the
+		// window remains a live DWM source while its rectangle is moved to
+		// the two-pixel edge slot. Hiding it here can leave many native apps'
+		// DWM thumbnails with only a title bar and a white client area after
+		// they are shown again; Chrome does not exhibit the same failure.
+		//
+		// Sample the dragged rectangle before cancelling the native move loop,
+		// because WM_CANCELMODE may restore its starting rectangle. The
+		// synchronous edge move immediately after cancellation uses this
+		// sample for the parking slot, then Rehome below restores the saved
+		// desktop position used by Unpark and crash recovery.
+		edgeParking := a.settings.HideInactive && a.settings.DWMContinuousCorrection
+		parkFrom := winapi.WindowRect(w.HWND)
+		if edgeParking {
+			if !winapi.CancelMoveSize(w.HWND) {
+				debugf("drag into card: could not end native move loop for %v; leaving real window visible", w.HWND)
+				return
+			}
+			d := a.displayByHandle(winapi.MonitorFromRect(home))
+			parked := false
+			if d != nil && a.managed(d) {
+				parked = a.park.ParkImmediateFromOnEdge(w.HWND, parkFrom, d.mon.Monitor, a.right(d))
+			}
+			if parked {
+				a.park.Rehome(w.HWND, home)
+			} else {
+				// Never leave a failed handoff parked at the transient drag
+				// rectangle. Keep the real window visible at its saved home.
+				winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
+					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				debugf("drag into card: could not edge-park real window %v; restored it at home", w.HWND)
+			}
+			winapi.DwmFlush()
+			return
+		}
+
+		// Legacy/off mode keeps the original short hide-and-park handoff.
+		// Ignore its matching WinEvents so the temporary hide is not
+		// mistaken for an app closing.
 		if a.handoffHidden == nil {
 			a.handoffHidden = make(map[winapi.HWND]time.Time)
 		}
@@ -296,7 +328,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			return
 		}
 		winapi.DwmFlush()
-		parkFrom := winapi.WindowRect(w.HWND)
+		parkFrom = winapi.WindowRect(w.HWND)
 		if !winapi.CancelMoveSize(w.HWND) {
 			winapi.ShowNoActivate(w.HWND)
 			winapi.DwmFlush()

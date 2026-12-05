@@ -1237,12 +1237,16 @@ func (l *layer) view(c *ui.Context) {
 // it is dragged, frame by frame.
 // holdWindowCover keeps a debug surface over the real HWND after its flight
 // reaches the card. The native move loop can outlive the 420ms animation.
-func (f *flights) holdWindowCover(d *display, h winapi.HWND, still *ui.Bitmap) {
-	if f == nil || d == nil || h == 0 || still == nil {
+func (f *flights) holdWindowCover(d *display, h winapi.HWND) {
+	if f == nil || d == nil || h == 0 {
+		return
+	}
+	st := f.a.media.still(h)
+	if st == nil || st.fly == nil {
 		return
 	}
 	l := f.layer(d)
-	l.cover = &windowCover{hwnd: h, still: still}
+	l.cover = &windowCover{hwnd: h, still: st.fly}
 	l.win.Invalidate()
 	l.pace.frame(l.win)
 }

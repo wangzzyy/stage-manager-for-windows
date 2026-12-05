@@ -310,9 +310,15 @@ type cardLanding struct {
 	handoffPosted bool
 }
 
+type windowCover struct {
+	hwnd  winapi.HWND
+	still *ui.Bitmap
+}
+
 type layer struct {
 	owner   *flights
 	landing *cardLanding
+	cover   *windowCover // keeps the live dragged HWND covered after the flight lands
 	win     *mygo.Window
 	hwnd    winapi.HWND
 	under   *mygo.Window
@@ -860,7 +866,7 @@ const layerLinger = 2 * time.Second
 // the card may come back over its display.
 func (f *flights) hideLater(l *layer) {
 	after(layerLinger, func() {
-		if l.list != nil || l.drag != nil || l.landing != nil || !l.shown {
+		if l.list != nil || l.drag != nil || l.landing != nil || l.cover != nil || !l.shown {
 			return
 		}
 		if f.a.cardDrag != nil {
@@ -1023,6 +1029,12 @@ func (l *layer) view(c *ui.Context) {
 	for i, f := range l.drag {
 		l.draw(c, i+len(l.list), f.still, f.from, 1, cardShade(float32(f.from.h/l.scale)), 0, 0)
 	}
+	// Once the flight reaches the card, keep an opaque debug surface over
+	// the still-live HWND until the native move loop ends and parking finishes.
+	// This is a visual fallback if DWM does not retain the cloak during a drag.
+	if l.landing == nil {
+		l.drawWindowCover(c)
+	}
 	// Draw the window-to-card shrink on the full-display layer. The real
 	// strip card is hidden until the final frame, avoiding client-area
 	// clipping and a double image during the handoff.
@@ -1090,6 +1102,14 @@ func (l *layer) view(c *ui.Context) {
 			// two UI windows do not necessarily present on the same frame.
 			if p < 1 {
 				l.pace.frame(l.win)
+			} else {
+				// The moving HWND may remain visible even when DWM accepts the
+				// cloak request. Cover its live bounds before the landing layer
+				// is allowed to disappear, and keep doing so until mouse-up.
+				l.drawWindowCover(c)
+			}
+			if p < 1 {
+				// Keep animating toward the card.
 			} else if st.externalLayer {
 				// Reveal the real card and request its next frame. It will
 				// acknowledge from post() after building that visible frame.
@@ -1215,6 +1235,43 @@ func (l *layer) view(c *ui.Context) {
 // holeRect is where the hole's window shows on the layer, in its DIPs, and
 // whether the flights must stay clear of it now. It follows the window as
 // it is dragged, frame by frame.
+// holdWindowCover keeps a debug surface over the real HWND after its flight
+// reaches the card. The native move loop can outlive the 420ms animation.
+func (f *flights) holdWindowCover(d *display, h winapi.HWND, still *ui.Bitmap) {
+	if f == nil || d == nil || h == 0 || still == nil {
+		return
+	}
+	l := f.layer(d)
+	l.cover = &windowCover{hwnd: h, still: still}
+	l.win.Invalidate()
+	l.pace.frame(l.win)
+}
+
+// releaseWindowCover reveals the now-parked real HWND after the native drag ends.
+func (f *flights) releaseWindowCover(d *display, h winapi.HWND) {
+	if f == nil || d == nil {
+		return
+	}
+	l := f.layers[d.mon.Device]
+	if l == nil || l.cover == nil || l.cover.hwnd != h {
+		return
+	}
+	l.cover = nil
+	l.win.Invalidate()
+	f.hideLater(l)
+}
+
+func (l *layer) drawWindowCover(c *ui.Context) {
+	if l.cover == nil || !winapi.IsWindow(l.cover.hwnd) {
+		return
+	}
+	r := winapi.FrameBounds(l.cover.hwnd)
+	if r.Empty() || !r.Intersects(l.rect) {
+		return
+	}
+	l.draw(c, -9002, l.cover.still, poseOf(r), 1, shade{}, 0, 0)
+}
+
 func (l *layer) holeRect() (ui.Rect, bool) {
 	if l.hole == 0 || !winapi.IsWindow(l.hole) {
 		return ui.Rect{}, false

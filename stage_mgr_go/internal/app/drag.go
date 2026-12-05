@@ -292,27 +292,23 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				debugf("drag into card: could not end native move loop for %v; leaving real window visible", w.HWND)
 				return
 			}
-			// Put the live HWND at the same intended home used by a normal
-			// stage switch. From here on, use the exact same parking entry
-			// point as handover.takeOff: parkWindow(false) -> ParkOnEdge.
-			// This avoids a drag-only parking implementation with different
-			// edge layout, z-order and owned-dialog handling.
-			if !winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
-				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate) {
-				debugf("drag into card: could not place real window %v at its intended home", w.HWND)
-				return
+			// The native move loop may restore its starting rectangle when
+			// cancelled. Park directly from the last live drag rectangle instead
+			// of first moving the visible HWND back to home: that intermediate
+			// home-position frame is the drag-only flash that normal stage
+			// handover never produces.
+			display := a.displayByHandle(winapi.MonitorFromRect(parkFrom))
+			if display == nil || !a.managed(display) {
+				display = d
 			}
-			a.windows = a.cat.Windows()
-			a.parkingLayoutDirty = true
-			a.updateParkingLayout()
-			parked := a.parkWindow(w.HWND, false)
+			parked := a.park.ParkImmediateFromOnEdge(w.HWND, parkFrom, display.mon.Monitor, a.right(display))
 			if parked {
 				a.park.Rehome(w.HWND, home)
 			} else {
 				// Never leave a failed handoff at a transient drag position.
 				winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
 					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
-				debugf("drag into card: shared stage parking failed for %v; restored it at home", w.HWND)
+				debugf("drag into card: edge parking failed for %v; restored it at home", w.HWND)
 			}
 			winapi.DwmFlush()
 			return

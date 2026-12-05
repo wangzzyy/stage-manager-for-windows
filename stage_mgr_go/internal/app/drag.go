@@ -92,9 +92,8 @@ func (a *App) dragOver() {
 			key := a.groupKey(w)
 			if target == g.home && slices.Contains(a.heading(target), key) {
 				origin := winapi.FrameBounds(g.h)
-				// Keep the real window visible until the flight layer has drawn
-				// its first frame over it. The handoff callback then temporarily cloaks it with DWM
-				// before cancelling the native move loop and parking it.
+				// Keep the real window visible until the flight layer covers it.
+				// Edge parking waits for the native move loop to end naturally.
 				g.converted = true
 				// Start the card's external drag before the native move loop
 				// ends. The loop-end event may clear a.drag before the switch
@@ -114,9 +113,8 @@ func (a *App) dragOver() {
 				if target != g.over {
 					stage = a.heading(target)
 				}
-				// Keep the real window visible until the flight layer has drawn
-				// its first frame over it. The handoff callback then temporarily cloaks it with DWM
-				// before cancelling the native move loop and parking it.
+				// Keep the real window visible until the flight layer covers it.
+				// Edge parking waits for the native move loop to end naturally.
 				g.converted = true
 				// Preserve the pointer gesture independently of a.drag: the
 				// native move-size-end event can arrive before card creation.

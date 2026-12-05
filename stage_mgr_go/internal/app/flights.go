@@ -1268,7 +1268,7 @@ func (l *layer) draw(c *ui.Context, key int, still *ui.Bitmap, at pose, op float
 	// Debug mode: replace every animated window still with an opaque purple
 	// surface. This makes flight geometry and handoff timing visible without
 	// the captured window content obscuring the animation boundaries.
-	img := ui.Box(c.Key(key)).Absolute().Left(x).Top(y).Size(w, h).Background(ui.RGBA(0.5, 0, 0.5, 1))
+	img := ui.Box(c.Key(key)).Absolute().Left(x).Top(y).Size(w, h).Background(ui.RGBA(128, 0, 128, 255))
 	// Cards turn about their outer edge: a negative tilt is a card of a
 	// strip on the right, turned about its right edge.
 	// A flight uses the card's shared pivot, expressed in this

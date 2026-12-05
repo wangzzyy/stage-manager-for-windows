@@ -320,15 +320,16 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window
 	// is handed over. In particular, Invalidate alone is only a paint request.
+	var dragRect winapi.Rect
 	handoff := func() {
-		// With continuous correction enabled, keep the real HWND visible
-		// throughout the handoff. Ordinary stage parking does this too: the
-		// window remains a live DWM source while its rectangle is moved to
-		// the two-pixel edge slot. Hiding it here can leave many native apps'
-		// DWM thumbnails with only a title bar and a white client area after
-		// they are shown again; Chrome does not exhibit the same failure.
-			edgeParking := a.settings.HideInactive && a.settings.DWMContinuousCorrection
-		parkFrom := winapi.WindowRect(w.HWND)
+		// The native move loop is ended as soon as the flight covers the HWND.
+		// dragRect was sampled before cancellation, so parking uses the actual
+		// drag position even if WM_CANCELMODE restores the starting rectangle.
+		edgeParking := a.settings.HideInactive && a.settings.DWMContinuousCorrection
+		parkFrom := dragRect
+		if parkFrom.Empty() {
+			parkFrom = winapi.WindowRect(w.HWND)
+		}
 		if edgeParking {
 			// This callback runs only after WM_EXITSIZEMOVE. Do not send
 			// WM_CANCELMODE: Windows may roll the HWND back to drag start.
@@ -442,14 +443,18 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		// because dragIntoCard accepted the animation request.
 		flightHandoff = func() {
 			gate.ready(func() {
-				// Keep a purple surface over the live HWND after the flight
-				// reaches the card. DWM cloak alone may not stay effective
-				// while the native move loop continues running.
+				// The first flight frame covers the live HWND. Cloak it, sample
+				// its final drag rectangle, then end the native move loop now;
+				// otherwise the real window keeps following the pointer beside
+				// the shrinking flight and its DWM/card representations.
+				dragRect = winapi.WindowRect(w.HWND)
 				a.flights.holdWindowCover(d, w.HWND)
 				if !winapi.SetCloaked(w.HWND, true) {
 					debugf("drag into card: could not cloak real window %v after flight cover", w.HWND)
-				} else {
-					winapi.DwmFlush()
+				}
+				winapi.DwmFlush()
+				if !winapi.CancelMoveSize(w.HWND) {
+					debugf("drag into card: could not end native move loop for %v after flight cover", w.HWND)
 				}
 			}, func() {
 				handoff()

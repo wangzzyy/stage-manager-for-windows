@@ -1182,17 +1182,27 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				r := row[i]
 				// Draw the pre-blurred alpha mask first. Its transparent
 				// pixels preserve the icon's silhouette, including cutouts.
+				// When the DWM-covered icon copy is active, draw each icon
+				// only in the sibling HWND. Keeping the native copy underneath
+				// would composite its shadow with the sibling shadow as DWM
+				// reveals the strip again at the end of a card animation.
 				if shadow := a.media.iconShadows[app]; shadow != nil {
 					iw, ih := icon.Size()
 					sw, sh := shadow.Size()
 					if iw > 0 && ih > 0 {
 						padX := float32(sw-iw) / float32(iw) * r.W / 2
 						padY := float32(sh-ih) / float32(ih) * r.H / 2
-						ui.Image(c.Key("icon-shadow:"+g.apps[i].app), shadow).Absolute().
+						shadowImage := ui.Image(c.Key("icon-shadow:"+g.apps[i].app), shadow).Absolute().
 							Left(r.X-padX).Top(r.Y-padY).Size(r.W+2*padX, r.H+2*padY)
+						if iconOverlayEligible {
+							shadowImage.Opacity(0)
+						}
 					}
 				}
-				ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
+				iconImage := ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
+				if iconOverlayEligible {
+					iconImage.Opacity(0)
+				}
 			}
 			// The name follows the icons toward the stage, when enabled.
 			if a.settings.ShowCardTitles {

@@ -22,7 +22,8 @@ type cardState struct {
 	externalReady     bool
 	externalFrom      pose
 	externalStarted   time.Time
-	box                ui.Rect
+	box                ui.Rect // current layout target
+	visualBox          ui.Rect // last frame's transformed bounds, used for overlap z-order
 	moved    bool // the press became a drag, so it is no click
 	// poses are where the card's windows show on the flight layer while
 	// it is dragged, and returning that it is on its way back.
@@ -51,6 +52,65 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// A card switches from its still to live DWM content only after
+	// remaining hovered for the configured delay, independent of tilt.
+	thumbDelayTimer      *time.Timer
+	thumbDelayActive     bool
+	thumbDelayReady      bool
+	thumbDelayGeneration uint64
+	// True while this card has an actually visible live DWM preview.
+	// A hover-exit refreshes the still even if the DWM fade-in was not complete.
+	thumbPreviewVisible bool
+	// Keep live DWM thumbnails off both cards through merge release and reflow.
+	dwmSuppressedUntil time.Time
+}
+
+type cardIconOverlay struct {
+	key string
+	cardKey string
+	rect ui.Rect
+	icon *ui.Bitmap
+	shadow *ui.Bitmap
+	opacity float32
+}
+
+// thumbView draws only app icons in a transparent sibling window. DWM keeps
+// rendering live thumbnails on the strip HWND; this view is layered above it.
+func (s *strip) thumbView(c *ui.Context) {
+	c.Root().Background(ui.Transparent)
+	for _, item := range s.iconOverlays {
+		if item.icon == nil || item.opacity <= 0 || item.rect.W <= 0 || item.rect.H <= 0 {
+			continue
+		}
+		r := item.rect
+		if item.shadow != nil {
+			iw, ih := item.icon.Size()
+			sw, sh := item.shadow.Size()
+			if iw > 0 && ih > 0 {
+				padX := float32(sw-iw) / float32(iw) * r.W / 2
+				padY := float32(sh-ih) / float32(ih) * r.H / 2
+				ui.Image(c.Key("icon-shadow:"+item.key), item.shadow).Absolute().
+					Left(r.X-padX).Top(r.Y-padY).Size(r.W+2*padX, r.H+2*padY).Opacity(item.opacity)
+			}
+		}
+		ui.Image(c.Key("icon:"+item.key), item.icon).Absolute().
+			Left(r.X).Top(r.Y).Size(r.W, r.H).Opacity(item.opacity)
+	}
+	// DWM thumbnails are updated while the strip is being built, but this
+	// sibling HWND is painted later. Do not let the first DWM frame become
+	// visible until the matching icon overlay has actually been presented.
+	if len(s.iconOverlayPending) > 0 {
+		if s.iconOverlayPresented == nil {
+			s.iconOverlayPresented = make(map[string]bool)
+		}
+		for key := range s.iconOverlayPending {
+			s.iconOverlayPresented[key] = true
+		}
+		clear(s.iconOverlayPending)
+		if s.win != nil {
+			s.win.Invalidate()
+		}
+	}
 }
 
 type follow int8
@@ -179,6 +239,7 @@ func (s *strip) view(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	w, h := c.Size()
 	d.viewW, d.viewH = w, h
+	s.iconOverlays = s.iconOverlays[:0]
 	if debugOn {
 		t0 := time.Now()
 		s.frames.frame(c.Now(), s.motion())
@@ -242,6 +303,7 @@ func (s *strip) view(c *ui.Context) {
 				hits = append(hits, b)
 			}
 		}
+		s.keepCardThumbnails(d.sets)
 		if a.ready && !d.inOverview && a.settings.ShowOverviewButton {
 			footer = s.footer(c, w, h)
 		} else {
@@ -252,6 +314,23 @@ func (s *strip) view(c *ui.Context) {
 		list = s.lineupView(c, line, staged, x)
 	})
 	s.hits, s.footerHit, s.lineupHit = hits, footer, list
+	visibleOverlayCards := make(map[string]bool)
+	for _, item := range s.iconOverlays {
+		visibleOverlayCards[item.cardKey] = true
+	}
+	for key := range s.iconOverlayPresented {
+		if !visibleOverlayCards[key] {
+			delete(s.iconOverlayPresented, key)
+		}
+	}
+	for key := range s.iconOverlayPending {
+		if !visibleOverlayCards[key] {
+			delete(s.iconOverlayPending, key)
+		}
+	}
+	if s.thumbWin != nil {
+		s.thumbWin.Invalidate()
+	}
 }
 
 // footer draws the panel at the bottom of the strip that opens the
@@ -451,33 +530,80 @@ func (s *strip) cardViewpoint(card ui.Rect, tilt float32, level int) (originY, p
 	return originY, cardPerspective
 }
 
-// cardDrawOrder returns the cards in layout order, with the previously
-// hovered card last. It uses a stable partition rather than sorting, and
-// reuses its buffers until either the layout order or hover target changes.
+// cardDrawOrder follows the cards' rendered vertical positions, not their
+// destination slots. During a reorder the layout order changes immediately,
+// while the cards are still crossing one another; sorting by the last rendered
+// bounds keeps the visually lower card above the upper one through that motion.
+// A held card stays above its neighbours until release; a hovered card is
+// raised above them as usual.
 func (s *strip) cardDrawOrder(order []int) []int {
-	hover := -1
-	for _, i := range order {
-		if st := s.d.cards[s.d.sets[i].key]; st != nil && st.over {
-			hover = i
-			break
-		}
-	}
-	if s.drawOrderReady && s.drawHover == hover && slices.Equal(s.drawOrderBase, order) {
-		return s.drawOrder
+	if len(order) == 0 {
+		return s.drawOrder[:0]
 	}
 
-	s.drawOrderBase = append(s.drawOrderBase[:0], order...)
-	s.drawOrder = s.drawOrder[:0]
+	heldKey := ""
+	if drag := s.a.cardDrag; drag != nil && drag.from == s.d && !drag.done && drag.sorts() {
+		heldKey = drag.key
+	}
+	hoverKey := ""
 	for _, i := range order {
-		if i != hover {
-			s.drawOrder = append(s.drawOrder, i)
+		if i >= 0 && i < len(s.d.sets) {
+			if st := s.d.cards[s.d.sets[i].key]; st != nil && st.over {
+				hoverKey = s.d.sets[i].key
+				break
+			}
 		}
 	}
-	if hover >= 0 {
-		s.drawOrder = append(s.drawOrder, hover)
+
+	s.drawOrder = s.drawOrder[:0]
+	hoverIndex, heldIndex := -1, -1
+	for _, i := range order {
+		if i < 0 || i >= len(s.d.sets) {
+			continue
+		}
+		key := s.d.sets[i].key
+		if key == hoverKey {
+			hoverIndex = i
+			continue
+		}
+		if key == heldKey {
+			heldIndex = i
+			continue
+		}
+		s.drawOrder = append(s.drawOrder, i)
 	}
-	s.drawHover = hover
-	s.drawOrderReady = true
+
+	centerY := func(i int) float32 {
+		st := s.d.cards[s.d.sets[i].key]
+		if st == nil {
+			if i < len(s.d.layout.cards) {
+				b := s.d.layout.cards[i]
+				return b.Y + b.H/2
+			}
+			return 0
+		}
+		b := st.visualBox
+		if b.W <= 0 || b.H <= 0 {
+			b = st.box
+		}
+		return b.Y + b.H/2
+	}
+	slices.SortStableFunc(s.drawOrder, func(i, j int) int {
+		yi, yj := centerY(i), centerY(j)
+		if yi < yj {
+			return -1
+		}
+		if yi > yj {
+			return 1
+		}
+		return 0
+	})
+	if hoverIndex >= 0 {
+		s.drawOrder = append(s.drawOrder, hoverIndex)
+	}
+	if heldIndex >= 0 && heldIndex != hoverIndex {
+		s.drawOrder = append(s.drawOrder, heldIndex)
+	}
 	return s.drawOrder
 }
 
@@ -600,6 +726,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// that it comes on it again: not within shakeGap of the last, or it would
 	// shake on forever at the card's edge.
 	over := hovered && !st.dragging
+	wasOver := st.over
+	wasThumbPreviewVisible := st.thumbPreviewVisible
 	if g.staged && over && !st.over && c.Now().Sub(st.shook) > shakeGap {
 		el.Jump("shake", shakeSize)
 		st.shook = c.Now()
@@ -609,7 +737,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// it neither turns nor lifts it, nor takes the pictures of its windows,
 	// which the user is in; held and moved, it is a card like the others.
 	live := hovered && (!g.staged || st.dragging)
-	if live && !st.dragging {
+	previewing := live && !st.dragging && !g.staged
+	if previewing {
 		// A switch may follow: take the pictures its flights need now, at
 		// the size the card cannot show.
 		a.media.preview(g.windows)
@@ -619,7 +748,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if live {
 		tilt = hoverTilt
 	}
-	tilt = el.AnimateTo("tilt", tilt, ui.Smooth)
+	tiltAnimation := ui.Smooth
+	tiltAnimation.Spring.Duration = time.Duration(float64(tiltAnimation.Spring.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
+	tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
 	lift := float32(1)
 	switch {
 	case held && !st.moved && !g.staged:
@@ -754,6 +885,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		op = 0
 	}
 	el.TransformOrigin(0.5, 0.5).Translate(translateX, translateY).Scale(scale, scale).Opacity(op)
+	// The original card icons inherit op from the card element and iconOp
+	// from their own overlay. The sibling overlay must use that same effective
+	// opacity explicitly because it does not inherit the card element's opacity.
+	iconOpacity := op * iconOp
 	// Once the flight layer has exposed the real card, acknowledge only
 	// after this strip frame has been built. The overlay waits for this
 	// signal before removing its final image.
@@ -822,6 +957,125 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
+	// Tilted cards retain the original angle-threshold DWM policy. Only
+	// flat cards use the TiltSpeed-controlled hover delay before going live.
+	flatMode := a.settings.Tilt == 0
+	if flatMode && live {
+		st.thumbDelayActive = true
+		if !st.thumbDelayReady && st.thumbDelayTimer == nil {
+			st.thumbDelayGeneration++
+			generation := st.thumbDelayGeneration
+			delay := cardThumbnailHoverDelayFor(a.settings.TiltSpeed)
+			st.thumbDelayTimer = after(delay, func() {
+				if st.thumbDelayGeneration != generation {
+					return
+				}
+				st.thumbDelayTimer = nil
+				if d.cards[g.key] == st && st.thumbDelayActive {
+					st.thumbDelayReady = true
+					if s.win != nil {
+						s.win.Invalidate()
+					}
+				}
+			})
+		}
+	} else if st.thumbDelayActive || st.thumbDelayReady || st.thumbDelayTimer != nil {
+		st.thumbDelayGeneration++
+		st.thumbDelayActive = false
+		st.thumbDelayReady = false
+		if st.thumbDelayTimer != nil {
+			st.thumbDelayTimer.Stop()
+			st.thumbDelayTimer = nil
+		}
+	}
+	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
+	if !dwmSuppressed {
+		st.dwmSuppressedUntil = time.Time{}
+	}
+	flatAlwaysLive := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0
+	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
+	if flatMode {
+		thumbTarget = cardThumbnailFlatBlendTarget(st.thumbDelayReady)
+	}
+	// With correction enabled and zero inward rotation, every visible card
+	// keeps its live DWM image fully opaque without waiting for hover.
+	// Nonzero tilt retains the existing hover/tilt transition behavior.
+	if flatAlwaysLive {
+		thumbTarget = 1
+	} else if dwmSuppressed {
+		// The UI element's layout spring is not visible to DWM. During a
+		// reorder keep its native layer at zero until the still has settled.
+		thumbTarget = 0
+	}
+	thumbFadeDuration := 600 * time.Millisecond
+	if thumbTarget == 0 {
+		thumbFadeDuration = 180 * time.Millisecond
+	}
+	// Keep thumbnail fades on the same speed multiplier as the card's tilt
+	// spring, so changing TiltSpeed scales both motions together.
+	thumbFadeDuration = time.Duration(float64(thumbFadeDuration) /
+		max(a.settings.TiltSpeed, settings.MinTiltSpeed))
+	thumbBlend := el.AnimateTo("thumbBlend", thumbTarget,
+		ui.Animation{Duration: thumbFadeDuration})
+	if flatAlwaysLive {
+		thumbBlend = 1
+	}
+	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
+	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
+	idleCard := !st.dragging && a.cardDrag == nil
+	thumbOpacity := op * shown * fade * thumbBlend
+	// The icon copy lives in a sibling HWND, so its first paint trails this
+	// strip frame. Arm a one-time handoff barrier before exposing DWM.
+	iconOverlayEligible := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 &&
+		!st.externalLayer && !g.staged && !landing &&
+		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame && thumbOpacity > 0
+	if iconOverlayEligible && !s.iconOverlayPresented[g.key] {
+		if s.iconOverlayPending == nil {
+			s.iconOverlayPending = make(map[string]bool)
+		}
+		s.iconOverlayPending[g.key] = true
+	}
+
+	// Refresh the still on the actual hover-exit edge once the live DWM
+	// preview has been visible. Do not require its fade-in to have completed:
+	// even a partially visible DWM image must hand off to a fresh still.
+	if wasOver && !over && wasThumbPreviewVisible && a.settings.DWMContinuousCorrection {
+		hs := make([]winapi.HWND, 0, len(g.windows))
+		for _, w := range g.windows {
+			if winapi.IsWindow(w.HWND) {
+				hs = append(hs, w.HWND)
+			}
+		}
+		if len(hs) > 0 {
+			// A hover-preview capture may still be in flight. capture() bumps
+			// each HWND's sequence, so this newer exit capture supersedes it.
+			a.media.capture(hs, false, false, 2*time.Second, a.redraw)
+		}
+	}
+
+	st.thumbPreviewVisible = false
+	if !a.settings.DWMContinuousCorrection {
+		// Disabled means no live DWM registrations, not merely hidden images.
+		s.dropCardThumbnails(g.key)
+	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && !landing &&
+		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
+		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 && !s.iconOverlayPending[g.key] {
+		// Bounds is the previous frame's transformed card rectangle. The
+		// element tree applies cardMotion to the still image, but DWM does not
+		// inherit that transition. Use the same rendered pose for the native
+		// thumbnail instead of the new layout target, which can be several
+		// slots away during a reorder.
+		thumbCard, needsCorrection := cardThumbnailPose(el.Bounds(), box, a.settings.DWMContinuousCorrection)
+		if needsCorrection && s.win != nil {
+			s.win.Invalidate()
+		}
+		thumbOriginY, _ := s.cardViewpoint(thumbCard, restTilt, a.settings.Tilt)
+		thumbVerticalCompensation := (0.5 - thumbOriginY) * thumbCard.H * (lift - 1)
+		st.thumbPreviewVisible = s.showCardThumbnails(g, stack, thumbCard, originX, thumbOriginY, thumbVerticalCompensation,
+			lift, 0, 0, 1, thumbOpacity)
+	} else {
+		s.hideCardThumbnails(g.key)
+	}
 	el.Children(func() {
 		// The windows fade as one picture: an element's opacity is that of
 		// each shape it draws, so the stacked windows of a ghost would show
@@ -837,7 +1091,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			windows.Children(func() {
 				s.previousMark(c, g, stack)
 				for i := len(stack) - 1; i >= 0; i-- {
-					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == g.windows[i].HWND
+					h := g.windows[i].HWND
+					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == h
 					s.windowStill(c, g, i, stack[i], gray, preserveAspect)
 				}
 				// Put the close button on the window furthest toward the
@@ -871,6 +1126,27 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		}
 		row := iconRow(iconBase, local, len(g.apps), float32(a.settings.IconScale), right)
 		ir := row[len(row)-1]
+		// In flat live-preview mode, DWM covers the strip HWND's own
+		// drawing. Mirror only the app icons into the transparent sibling
+		// overlay, using the same transformed card pose as the thumbnails.
+		if iconOverlayEligible && iconOpacity > 0 {
+			overlayCard, _ := cardThumbnailPose(el.Bounds(), box, true)
+			overlayOriginY, _ := s.cardViewpoint(overlayCard, restTilt, a.settings.Tilt)
+			overlayVertical := (0.5 - overlayOriginY) * overlayCard.H * (lift - 1)
+			for i, r := range row {
+				app := g.apps[i].front().App
+				icon := a.media.icons[app]
+				if icon == nil {
+					continue
+				}
+				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
+				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
+					key: g.key + ":" + app, cardKey: g.key,
+					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
+					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
+				})
+			}
+		}
 		// The overlay spans the card, above the windows: it lets the
 		// pointer through to them, or the button that closes them would
 		// not know it is under the pointer, nor take its click.
@@ -906,38 +1182,52 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				r := row[i]
 				// Draw the pre-blurred alpha mask first. Its transparent
 				// pixels preserve the icon's silhouette, including cutouts.
+				// When the DWM-covered icon copy is active, draw each icon
+				// only in the sibling HWND. Keeping the native copy underneath
+				// would composite its shadow with the sibling shadow as DWM
+				// reveals the strip again at the end of a card animation.
 				if shadow := a.media.iconShadows[app]; shadow != nil {
 					iw, ih := icon.Size()
 					sw, sh := shadow.Size()
 					if iw > 0 && ih > 0 {
 						padX := float32(sw-iw) / float32(iw) * r.W / 2
 						padY := float32(sh-ih) / float32(ih) * r.H / 2
-						ui.Image(c.Key("icon-shadow:"+g.apps[i].app), shadow).Absolute().
+						shadowImage := ui.Image(c.Key("icon-shadow:"+g.apps[i].app), shadow).Absolute().
 							Left(r.X-padX).Top(r.Y-padY).Size(r.W+2*padX, r.H+2*padY)
+						if iconOverlayEligible {
+							shadowImage.Opacity(0)
+						}
 					}
 				}
-				ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
+				iconImage := ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
+				if iconOverlayEligible {
+					iconImage.Opacity(0)
+				}
 			}
-			// The name follows the icons toward the stage.
-			label := ui.Text(c, g.title()).FontSize(12).Bold().TextColor(white).MaxLines(1).
-				Absolute().Top(ir.Y+ir.H-24).Background(pillColor).Padding(3, 9).Radius(11)
-			if right {
-				label.Right(box.W - ir.X + 4).MaxWidth(max(ir.X, 60))
-			} else {
-				end := ir.X + ir.W
-				label.Left(end + 4).MaxWidth(max(box.W-end, 60))
+			// The name follows the icons toward the stage, when enabled.
+			if a.settings.ShowCardTitles {
+				label := ui.Text(c, g.title()).FontSize(12).Bold().TextColor(white).MaxLines(1).
+					Absolute().Top(ir.Y+ir.H-30).Background(pillColor).Padding(3, 9).Radius(11)
+				if right {
+					label.Right(box.W - ir.X + 4).MaxWidth(max(ir.X, 60))
+				} else {
+					end := ir.X + ir.W
+					label.Left(end + 4).MaxWidth(max(box.W-end, 60))
+				}
+				op := float32(0)
+				if hovered && !st.dragging {
+					op = 1
+				}
+				label.Opacity(label.AnimateTo("label", op, fadeQuick))
 			}
-			op := float32(0)
-			if hovered && !st.dragging {
-				op = 1
-			}
-			label.Opacity(label.AnimateTo("label", op, fadeQuick))
 		})
 	})
+	visualBox := el.Bounds()
+	st.visualBox = visualBox
 	if !s.shown {
 		return ui.Rect{}
 	}
-	return el.Bounds()
+	return visualBox
 }
 
 

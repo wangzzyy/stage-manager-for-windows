@@ -47,6 +47,8 @@ var en = Strings{
 	Tilt:         "Inward rotation",
 	TiltDesc:     "Controls how far the strip turns inward: 0 is flat, and higher values turn the cards farther into the screen.",
 	TiltOff:      "None",
+	TiltAnimationSpeed: "Tilt animation speed",
+	TiltAnimationSpeedDesc: "How quickly cards turn between their resting inward tilt and the flat pose when hovered. Higher is faster.",
 	DefaultValue: "Default: %s. Click to restore.",
 
 	CardsAtTip:       "Where the middle of the column of cards sits in the sidebar, from top to bottom.",
@@ -104,6 +106,10 @@ var en = Strings{
 	LightFlights:     "Lighter animation on high-DPI displays",
 	LightFlightsDesc: "Windows fly as sharp as on a display scaled to 100%, so at 200%, each frame draws a quarter of the pixels and the animation stays smooth. They blur slightly in flight and are sharp again once they land.",
 	FlightSpeed:      "Switch animation speed",
+	DWMContinuousCorrection: "Edge parking and continuous correction",
+	DWMContinuousCorrectionDesc: "Keep inactive windows 2 physical pixels visible at the display edge and keep live DWM thumbnails aligned while cards move. Turn off to restore PR #96's original off-screen parking and stop requesting extra correction frames.",
+	ShowCardTitles: "Show window titles on cards",
+	ShowCardTitlesDesc: "Show the window or app name on a card while pointing at it.",
 	FlightSpeedDesc:  "How fast windows fly from the sidebar to the stage and back.",
 
 	CompanionLabel: "Keep the current app when opened",

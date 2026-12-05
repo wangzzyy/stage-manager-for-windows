@@ -310,9 +310,15 @@ type cardLanding struct {
 	handoffPosted bool
 }
 
+type windowCover struct {
+	hwnd  winapi.HWND
+	still *ui.Bitmap
+}
+
 type layer struct {
 	owner   *flights
 	landing *cardLanding
+	cover   *windowCover // keeps the live dragged HWND covered after the flight lands
 	win     *mygo.Window
 	hwnd    winapi.HWND
 	under   *mygo.Window
@@ -579,9 +585,16 @@ func (f *flights) landingIcons(d *display) []badge {
 // flights show nowhere over that window, as if they flew under it. With
 // nothing to fly, or with reduced motion, it all runs at once.
 func (f *flights) run(d *display, departing, arriving []catalog.Window, from map[winapi.HWND]pose, fade bool, below, hole winapi.HWND, takeOff, land, stop, done func()) {
+	f.runWithAir(d, departing, arriving, from, f.airborne(d), fade, below, hole, takeOff, land, stop, done)
+}
+
+// runWithAir uses the flight poses captured when the previous switch was
+// interrupted. The old layer trip is cleared as soon as its stop callback
+// starts the queued switch, while that switch may still be waiting for
+// still captures; querying airborne again later would lose those poses.
+func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, from map[winapi.HWND]pose, air map[winapi.HWND]aloft, fade bool, below, hole winapi.HWND, takeOff, land, stop, done func()) {
 	scale := d.mon.Scale()
 	cardShadeAt := func(p pose) shade { return cardShade(float32(p.h / scale)) }
-	air := f.airborne(d)
 	// A window with no slot of its own in its card, as the fourth of an
 	// app, shrinks into the card's front window and fades on the way.
 	front := map[string]winapi.HWND{}
@@ -671,10 +684,11 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		// Above the strip, which a floating strip that just came out may be.
 		l.raise()
 	}
-	// The strip must remain above this flight layer. Reorder it explicitly:
-	// both windows may be TOPMOST, and merely retaining that flag does not
-	// guarantee their relative order.
-	if d.strip != nil {
+	// When the layer is above the stage, keep the strip immediately
+	// above it. A followed switch deliberately lowers the layer beneath
+	// the target window; inserting it after the TOPMOST strip here would
+	// promote it back into the TOPMOST band and undo that ordering.
+	if d.strip != nil && below == 0 {
 		d.strip.raiseAboveFlight(l.hwnd)
 	}
 	l.release()
@@ -745,12 +759,10 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		l.badges = nil
 		l.win.Invalidate()
 		stop()
-		if l.trip == t {
-			// Nothing flew on.
-			l.release()
-			l.trip, l.list = nil, nil
-			f.hideLater(l)
-		}
+		// Keep the stopped flights on the layer while the queued switch
+		// captures its stills. The next run replaces this list and trip
+		// atomically; clearing them here exposes an empty layer for the
+		// duration of the capture wait.
 	}
 	t.land = func() {
 		if t.landed || finished {
@@ -854,7 +866,7 @@ const layerLinger = 2 * time.Second
 // the card may come back over its display.
 func (f *flights) hideLater(l *layer) {
 	after(layerLinger, func() {
-		if l.list != nil || l.drag != nil || l.landing != nil || !l.shown {
+		if l.list != nil || l.drag != nil || l.landing != nil || l.cover != nil || !l.shown {
 			return
 		}
 		if f.a.cardDrag != nil {
@@ -1017,6 +1029,12 @@ func (l *layer) view(c *ui.Context) {
 	for i, f := range l.drag {
 		l.draw(c, i+len(l.list), f.still, f.from, 1, cardShade(float32(f.from.h/l.scale)), 0, 0)
 	}
+	// Once the flight reaches the card, keep an opaque debug surface over
+	// the still-live HWND until the native move loop ends and parking finishes.
+	// This is a visual fallback if DWM does not retain the cloak during a drag.
+	if l.landing == nil {
+		l.drawWindowCover(c)
+	}
 	// Draw the window-to-card shrink on the full-display layer. The real
 	// strip card is hidden until the final frame, avoiding client-area
 	// clipping and a double image during the handoff.
@@ -1084,6 +1102,14 @@ func (l *layer) view(c *ui.Context) {
 			// two UI windows do not necessarily present on the same frame.
 			if p < 1 {
 				l.pace.frame(l.win)
+			} else {
+				// The moving HWND may remain visible even when DWM accepts the
+				// cloak request. Cover its live bounds before the landing layer
+				// is allowed to disappear, and keep doing so until mouse-up.
+				l.drawWindowCover(c)
+			}
+			if p < 1 {
+				// Keep animating toward the card.
 			} else if st.externalLayer {
 				// Reveal the real card and request its next frame. It will
 				// acknowledge from post() after building that visible frame.
@@ -1209,6 +1235,47 @@ func (l *layer) view(c *ui.Context) {
 // holeRect is where the hole's window shows on the layer, in its DIPs, and
 // whether the flights must stay clear of it now. It follows the window as
 // it is dragged, frame by frame.
+// holdWindowCover keeps a debug surface over the real HWND after its flight
+// reaches the card. The native move loop can outlive the 420ms animation.
+func (f *flights) holdWindowCover(d *display, h winapi.HWND) {
+	if f == nil || d == nil || h == 0 {
+		return
+	}
+	st := f.a.media.still(h)
+	if st == nil || st.fly == nil {
+		return
+	}
+	l := f.layer(d)
+	l.cover = &windowCover{hwnd: h, still: st.fly}
+	l.win.Invalidate()
+	l.pace.frame(l.win)
+}
+
+// releaseWindowCover reveals the now-parked real HWND after the native drag ends.
+func (f *flights) releaseWindowCover(d *display, h winapi.HWND) {
+	if f == nil || d == nil {
+		return
+	}
+	l := f.layers[d.mon.Device]
+	if l == nil || l.cover == nil || l.cover.hwnd != h {
+		return
+	}
+	l.cover = nil
+	l.win.Invalidate()
+	f.hideLater(l)
+}
+
+func (l *layer) drawWindowCover(c *ui.Context) {
+	if l.cover == nil || !winapi.IsWindow(l.cover.hwnd) {
+		return
+	}
+	r := winapi.FrameBounds(l.cover.hwnd)
+	if r.Empty() || !r.Intersects(l.rect) {
+		return
+	}
+	l.draw(c, -9002, l.cover.still, poseOf(r), 1, shade{}, 0, 0)
+}
+
 func (l *layer) holeRect() (ui.Rect, bool) {
 	if l.hole == 0 || !winapi.IsWindow(l.hole) {
 		return ui.Rect{}, false
@@ -1259,8 +1326,10 @@ func (l *layer) draw(c *ui.Context, key int, still *ui.Bitmap, at pose, op float
 	x := float32((at.x-float64(l.rect.Left))/l.scale) - ox
 	y := float32((at.y-float64(l.rect.Top))/l.scale) - oy
 	w, h := float32(at.w/l.scale), float32(at.h/l.scale)
-	radius := max(min(h*0.045, 8), 3)
-	img := sh.cast(ui.Image(c.Key(key), still).Absolute().Left(x).Top(y).Size(w, h).Fit(ui.FillBox).Radius(radius))
+	// Debug mode: replace every animated window still with an opaque purple
+	// surface. This makes flight geometry and handoff timing visible without
+	// the captured window content obscuring the animation boundaries.
+	img := ui.Box(c.Key(key)).Absolute().Left(x).Top(y).Size(w, h).Background(ui.RGBA(128, 0, 128, 255))
 	// Cards turn about their outer edge: a negative tilt is a card of a
 	// strip on the right, turned about its right edge.
 	// A flight uses the card's shared pivot, expressed in this

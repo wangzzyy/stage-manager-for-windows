@@ -1,9 +1,10 @@
 //go:build windows
 
-// Package parking hides windows by moving them just outside the desktop.
-// Unlike minimizing, a parked window keeps its size and state and returns
-// at once, without the app laying it out again. Every move is written to a
-// journal, so that windows come back after Stage Manager ends unexpectedly.
+// Package parking keeps inactive windows out of the working area by parking
+// them at the edge of their display. Unlike minimizing, a parked window keeps
+// its size and state and returns at once, without the app laying it out again.
+// Every move is written to a journal, so windows come back after Stage Manager
+// ends unexpectedly.
 package parking
 
 import (
@@ -53,10 +54,14 @@ type parked struct {
 
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
-	parked  map[winapi.HWND]parked
-	journal string
-	lifted  map[winapi.HWND]bool // parked windows home for a moment, see Lift
-	homing  map[winapi.HWND]homing
+	parked      map[winapi.HWND]parked
+	edgeLayout  map[winapi.HWND]edgeSlot
+	edgeZTokens map[winapi.HWND]*atomic.Uint64
+	edgeZBatch  int
+	edgeZDirty  bool
+	journal     string
+	lifted      map[winapi.HWND]bool // parked windows home for a moment, see Lift
+	homing      map[winapi.HWND]homing
 	// Logf, when set, is told where windows go, for debug runs.
 	Logf func(format string, args ...any)
 }
@@ -76,7 +81,7 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	return &Service{parked: map[winapi.HWND]parked{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // IsParked reports whether a window is parked.
@@ -91,13 +96,60 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 // Count is how many windows are parked.
 func (s *Service) Count() int { return len(s.parked) }
 
-// Park moves a window, and the dialogs it owns, off the desktop asynchronously.
+// Park moves a window and its owned dialogs to the legacy off-screen parking spot.
 func (s *Service) Park(h winapi.HWND) bool { return s.park(h, move) }
 
-// ParkImmediate parks synchronously. Use when a window is being converted
-// from a native drag: async positioning can race with the drag loop and leave
-// the real window visible at its former position after the card has landed.
+// ParkImmediate parks synchronously using the legacy off-screen parking spot.
 func (s *Service) ParkImmediate(h winapi.HWND) bool { return s.park(h, moveImmediate) }
+
+// ParkOnEdge parks a window with two physical pixels visible at the selected
+// edge of its display. The saved home remains unchanged for Unpark and recovery.
+func (s *Service) ParkOnEdge(h winapi.HWND, display winapi.Rect, right bool) bool {
+	return s.parkAtEdge(h, display, right, move)
+}
+
+// ParkImmediateOnEdge is the synchronous variant used when a window is
+// converted from a native drag.
+func (s *Service) ParkImmediateOnEdge(h winapi.HWND, display winapi.Rect, right bool) bool {
+	return s.parkAtEdge(h, display, right, moveImmediate)
+}
+
+// ParkImmediateFromOnEdge uses a rectangle sampled before a native move loop
+// is cancelled, while parking at the selected display edge.
+func (s *Service) ParkImmediateFromOnEdge(h winapi.HWND, from, display winapi.Rect, right bool) bool {
+	if s.IsParked(h) || !winapi.IsWindow(h) || winapi.IsIconic(h) ||
+		from.Empty() || !winapi.OnAnyMonitor(from) || display.Empty() {
+		return false
+	}
+	var rootDeltaY int32
+	first := true
+	place := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
+		home := onDesktop(r)
+		spot := edgeSpot(home, display, right)
+		if first {
+			first = false
+			spot = s.edgeSpotFor(h, home, display, right)
+			rootDeltaY = spot.Y - home.Top
+		} else {
+			spot.Y += rootDeltaY
+		}
+		return home, spot
+	}
+	home, spot := place(from)
+	if !moveImmediate(h, spot) {
+		return false
+	}
+	s.parked[h] = parked{Home: home, Spot: spot, At: time.Now()}
+	s.logf("park %x %q from %v home %v edge spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
+	for _, owned := range catalog.OwnedWindows(h) {
+		if !s.IsParked(owned) {
+			s.parkOneUsing(owned, h, place, moveImmediate)
+		}
+	}
+	s.applyEdgeZOrder()
+	s.save()
+	return true
+}
 
 // ParkImmediateFrom parks synchronously using the window rectangle sampled
 // before a native move loop is cancelled. That loop can restore its starting
@@ -133,11 +185,36 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 }
 
 func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool) bool {
+	return s.parkUsing(h, alone, mover, false)
+}
+
+func (s *Service) parkAtEdge(h winapi.HWND, display winapi.Rect, right bool, mover func(winapi.HWND, winapi.Point) bool) bool {
+	if display.Empty() {
+		return false
+	}
+	var rootDeltaY int32
+	first := true
+	place := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
+		home := onDesktop(r)
+		spot := edgeSpot(home, display, right)
+		if first {
+			first = false
+			spot = s.edgeSpotFor(h, home, display, right)
+			rootDeltaY = spot.Y - home.Top
+		} else {
+			spot.Y += rootDeltaY
+		}
+		return home, spot
+	}
+	return s.parkUsing(h, place, mover, true)
+}
+
+func (s *Service) parkUsing(h winapi.HWND, place func(winapi.Rect) (winapi.Rect, winapi.Point), mover func(winapi.HWND, winapi.Point) bool, edge bool) bool {
 	if s.IsParked(h) {
 		return false
 	}
 	from := winapi.WindowRect(h)
-	if !s.parkOneUsing(h, 0, alone, mover) {
+	if !s.parkOneUsing(h, 0, place, mover) {
 		return false
 	}
 	// The windows it owns, the shadow some apps draw it in among them, wait
@@ -146,6 +223,9 @@ func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool
 	dx, dy := root.Spot.X-from.Left, root.Spot.Y-from.Top
 	shiftX, shiftY := root.Home.Left-from.Left, root.Home.Top-from.Top
 	along := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
+		if edge {
+			return place(r)
+		}
 		if at := r.Offset(dx, dy); !winapi.OnAnyMonitor(at) {
 			return r.Offset(shiftX, shiftY), winapi.Point{X: at.Left, Y: at.Top}
 		}
@@ -157,6 +237,7 @@ func (s *Service) park(h winapi.HWND, mover func(winapi.HWND, winapi.Point) bool
 			s.parkOneUsing(o, h, along, mover)
 		}
 	}
+	s.applyEdgeZOrder()
 	s.save()
 	return true
 }
@@ -195,6 +276,7 @@ func (s *Service) unpark(h winapi.HWND) bool {
 	shiftX, shiftY := home.Left-root.Home.Left, home.Top-root.Home.Top
 	for w, p := range s.parked {
 		if w == h || p.Owner == h {
+			s.invalidateEdgeZ(w)
 			delete(s.parked, w)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
 		}
@@ -427,11 +509,13 @@ func (s *Service) Lower() {
 		}
 	}
 	clear(s.lifted)
+	s.applyEdgeZOrder()
 }
 
 // RestoreAll brings every parked window home. It is safe while quitting.
 func (s *Service) RestoreAll() {
 	for h, p := range s.parked {
+		s.invalidateEdgeZ(h)
 		if winapi.IsWindow(h) {
 			home := onDesktop(p.Home)
 			s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
@@ -451,6 +535,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 	changed := false
 	for h, p := range s.parked {
 		if !winapi.IsWindow(h) {
+			s.invalidateEdgeZ(h)
 			delete(s.parked, h)
 			changed = true
 			continue
@@ -473,6 +558,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			continue
 		}
 		s.logf("parked %x %q escaped to %v", h, winapi.Title(h), r)
+		s.invalidateEdgeZ(h)
 		delete(s.parked, h)
 		changed = true
 		if p.Owner == 0 && winapi.OnAnyMonitor(r) {
@@ -588,6 +674,17 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 func alone(r winapi.Rect) (winapi.Rect, winapi.Point) {
 	home := onDesktop(r)
 	return home, spotFor(home)
+}
+
+// edgeSpot places a window against one edge while leaving exactly two
+// physical pixels visible. Keeping the window on its original display avoids
+// per-monitor DPI changes while it is parked.
+func edgeSpot(home, display winapi.Rect, right bool) winapi.Point {
+	x := display.Left - home.W() + 2
+	if right {
+		x = display.Right - 2
+	}
+	return winapi.Point{X: x, Y: home.Top}
 }
 
 // spotFor picks a place off the desktop whose nearest display is still

@@ -15,6 +15,40 @@ const dwell = 150 * time.Millisecond
 
 // drag is a window the user is moving, from the start of the move to its
 // end.
+type dragHandoff struct {
+	moveEnded  bool
+	frameReady bool
+	done       bool
+	cover      func()
+	finish     func()
+}
+
+func (h *dragHandoff) ready(cover, finish func()) {
+	if h == nil || h.frameReady {
+		return
+	}
+	h.frameReady, h.cover, h.finish = true, cover, finish
+	// The flight layer has now built a frame over the live HWND. Cloak it
+	// immediately so it cannot reappear when the 420ms flight ends while
+	// the user is still holding the native move loop.
+	if h.cover != nil {
+		h.cover()
+	}
+	h.run()
+}
+
+func (h *dragHandoff) end() {
+	h.moveEnded = true
+	h.run()
+}
+
+func (h *dragHandoff) run() {
+	if h != nil && !h.done && h.moveEnded && h.frameReady && h.finish != nil {
+		h.done = true
+		h.finish()
+	}
+}
+
 type drag struct {
 	h    winapi.HWND
 	from winapi.Rect // where it was as the move began
@@ -22,10 +56,11 @@ type drag struct {
 	// at is the display it is over, since since; over the one whose stage
 	// made way for it, and stage what was on that stage.
 	at, over *display
-	since    time.Time
-	stage    []string
-	dwell    *time.Timer
-	converted bool // the window has already become a strip card while still being dragged
+	since     time.Time
+	stage     []string
+	dwell     *time.Timer
+	converted bool          // the window has already become a strip card while still being dragged
+	handoff   *dragHandoff
 }
 
 // startDrag follows window h, which the user began to move.
@@ -67,15 +102,19 @@ func (a *App) dragOver() {
 			key := a.groupKey(w)
 			if target == g.home && slices.Contains(a.heading(target), key) {
 				origin := winapi.FrameBounds(g.h)
-				// Keep the real window visible until the flight layer has drawn
-				// its first frame over it. The handoff callback then temporarily cloaks it with DWM
-				// before cancelling the native move loop and parking it.
+				// Keep the real window visible until the flight layer covers it.
+				// Edge parking waits for the native move loop to end naturally.
 				g.converted = true
 				// Start the card's external drag before the native move loop
 				// ends. The loop-end event may clear a.drag before the switch
 				// has finished arranging the new card.
 				a.beginWindowCardDrag(target, key)
-				a.sendDraggedToStrip(target, w, slices.DeleteFunc(a.heading(target), func(app string) bool { return app == key }), g.from, origin)
+				var gate *dragHandoff
+				if a.settings.HideInactive && a.settings.DWMContinuousCorrection {
+					gate = &dragHandoff{}
+					g.handoff = gate
+				}
+				a.sendDraggedToStrip(target, w, slices.DeleteFunc(a.heading(target), func(app string) bool { return app == key }), g.from, origin, gate)
 				return
 			}
 			if target != g.home && a.settings.HideInactive {
@@ -84,9 +123,8 @@ func (a *App) dragOver() {
 				if target != g.over {
 					stage = a.heading(target)
 				}
-				// Keep the real window visible until the flight layer has drawn
-				// its first frame over it. The handoff callback then temporarily cloaks it with DWM
-				// before cancelling the native move loop and parking it.
+				// Keep the real window visible until the flight layer covers it.
+				// Edge parking waits for the native move loop to end naturally.
 				g.converted = true
 				// Preserve the pointer gesture independently of a.drag: the
 				// native move-size-end event can arrive before card creation.
@@ -94,7 +132,12 @@ func (a *App) dragOver() {
 				a.leave(g.home, w)
 				x, y := w.Rect.Left+winapi.FitInto(w.Frame, target.mon.Handle).Left-w.Frame.Left, w.Rect.Top+winapi.FitInto(w.Frame, target.mon.Handle).Top-w.Frame.Top
 				home := winapi.Rect{Left: x, Top: y, Right: x + w.Rect.W(), Bottom: y + w.Rect.H()}
-				a.sendDraggedToStrip(target, w, slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key }), home, origin)
+				var gate *dragHandoff
+				if a.settings.HideInactive && a.settings.DWMContinuousCorrection {
+					gate = &dragHandoff{}
+					g.handoff = gate
+				}
+				a.sendDraggedToStrip(target, w, slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key }), home, origin, gate)
 				return
 			}
 		}
@@ -141,8 +184,12 @@ func (a *App) windowMoved(h winapi.HWND) {
 	g := a.drag
 	moved := g != nil && g.h == h
 	if moved {
-		// Where it was let go.
+		// Where it was let go. A converted card waits for both the flight's
+		// first covered frame and this natural end of the native move loop.
 		a.dragOver()
+		if g.handoff != nil {
+			g.handoff.end()
+		}
 	}
 	if g != nil && g.dwell != nil {
 		g.dwell.Stop()
@@ -151,6 +198,9 @@ func (a *App) windowMoved(h winapi.HWND) {
 	if moved && g.converted {
 		// The stage switch already owns this window and its card. The end of
 		// the native move only ends the pointer gesture; it is not another drop.
+		if a.settings.DWMContinuousCorrection {
+			a.parkingLayoutDirty = true
+		}
 		a.refreshSoon()
 		return
 	}
@@ -162,6 +212,10 @@ func (a *App) windowMoved(h winapi.HWND) {
 		return
 	}
 	a.windows = a.cat.Windows()
+	if a.settings.DWMContinuousCorrection {
+		a.parkingLayoutDirty = true
+		a.updateParkingLayout()
+	}
 	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 	if i < 0 {
 		return
@@ -258,22 +312,56 @@ func (a *App) stripUnder(p winapi.Point) *display {
 	return d
 }
 
-// sendDraggedToStrip prepares a card handoff. The real window stays visible
-// until the flight layer has drawn its first frame over it; only then is the
-// native move loop cancelled and the real window parked.
-func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect) {
+// sendDraggedToStrip prepares a card handoff. With edge parking enabled,
+// the real window stays visible until the flight has covered it and the
+// native move loop has ended naturally; then it is parked without cancelling
+// the loop (which can restore the window to its drag-start rectangle).
+func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, gate *dragHandoff) {
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window
-	// is hidden. In particular, Invalidate alone is only a paint request.
+	// is handed over. In particular, Invalidate alone is only a paint request.
+	var dragRect winapi.Rect
 	handoff := func() {
-		// The overlay has built its first frame. Cloak the real HWND before
-		// ending the native move loop: WM_CANCELMODE may make Windows restore
-		// the loop's starting rectangle, and merely waiting for the loop to
-		// unwind cannot prevent that rectangle from being presented.
-		// DWMWA_CLOAK can report success without actually suppressing the
-		// dragged HWND on some app/window combinations. Hide the real HWND
-		// explicitly for the short handoff, and ignore its corresponding
-		// WinEvent hide/show so it is not mistaken for an app closing.
+		// The native move loop is ended as soon as the flight covers the HWND.
+		// dragRect was sampled before cancellation, so parking uses the actual
+		// drag position even if WM_CANCELMODE restores the starting rectangle.
+		edgeParking := a.settings.HideInactive && a.settings.DWMContinuousCorrection
+		parkFrom := dragRect
+		if parkFrom.Empty() {
+			parkFrom = winapi.WindowRect(w.HWND)
+		}
+		if edgeParking {
+			// This callback runs only after WM_EXITSIZEMOVE. Do not send
+			// WM_CANCELMODE: Windows may roll the HWND back to drag start.
+			// The first covered flight frame already cloaked the HWND, so
+			// it stayed out of composition for the remainder of the animation
+			// without changing WS_VISIBLE or ending the native move loop.
+			// Park from the final live drag rectangle, then uncloak the parked
+			// HWND so DWM thumbnails can keep sampling it normally.
+			defer func() {
+				winapi.SetCloaked(w.HWND, false)
+				winapi.DwmFlush()
+			}()
+			display := a.displayByHandle(winapi.MonitorFromRect(parkFrom))
+			if display == nil || !a.managed(display) {
+				display = d
+			}
+			parked := a.park.ParkImmediateFromOnEdge(w.HWND, parkFrom, display.mon.Monitor, a.right(display))
+			if parked {
+				a.park.Rehome(w.HWND, home)
+			} else {
+				// Never leave a failed handoff at a transient drag position.
+				winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
+					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				debugf("drag into card: edge parking failed for %v; restored it at home", w.HWND)
+			}
+			winapi.DwmFlush()
+			return
+		}
+
+		// Legacy/off mode keeps the original short hide-and-park handoff.
+		// Ignore its matching WinEvents so the temporary hide is not
+		// mistaken for an app closing.
 		if a.handoffHidden == nil {
 			a.handoffHidden = make(map[winapi.HWND]time.Time)
 		}
@@ -289,7 +377,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			return
 		}
 		winapi.DwmFlush()
-		parkFrom := winapi.WindowRect(w.HWND)
+		parkFrom = winapi.WindowRect(w.HWND)
 		if !winapi.CancelMoveSize(w.HWND) {
 			winapi.ShowNoActivate(w.HWND)
 			winapi.DwmFlush()
@@ -298,7 +386,17 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		}
 		parked := false
 		if a.settings.HideInactive {
-			parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+			if a.settings.DWMContinuousCorrection {
+				if d := a.displayByHandle(winapi.MonitorFromRect(home)); d != nil && a.managed(d) {
+					parked = a.park.ParkImmediateFromOnEdge(w.HWND, parkFrom, d.mon.Monitor, a.right(d))
+				} else {
+					parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+				}
+			} else {
+				// With the feature off, keep PR #96's original off-screen
+				// parking path for windows handed off from a native drag.
+				parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+			}
 			if parked {
 				a.park.Rehome(w.HWND, home)
 			}
@@ -338,8 +436,41 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	a.windows = a.cat.Windows()
 	a.refresh()
 
+	flightHandoff := handoff
+	if gate != nil {
+		// The flight layer invokes this only after its first frame has
+		// actually covered the live HWND. Do not mark the frame ready merely
+		// because dragIntoCard accepted the animation request.
+		flightHandoff = func() {
+			gate.ready(func() {
+				// The first flight frame covers the live HWND. Cloak it, sample
+				// its final drag rectangle, then end the native move loop now;
+				// otherwise the real window keeps following the pointer beside
+				// the shrinking flight and its DWM/card representations.
+				dragRect = winapi.WindowRect(w.HWND)
+				a.flights.holdWindowCover(d, w.HWND)
+				if !winapi.SetCloaked(w.HWND, true) {
+					debugf("drag into card: could not cloak real window %v after flight cover", w.HWND)
+				}
+				winapi.DwmFlush()
+				if winapi.CancelMoveSize(w.HWND) {
+					// CancelMoveSize waits until the native loop is gone. End
+					// the gate explicitly as well as accepting WM_EXITSIZEMOVE;
+					// end() is idempotent if the WinEvent arrived synchronously.
+					gate.end()
+				} else {
+					debugf("drag into card: could not end native move loop for %v after flight cover", w.HWND)
+				}
+			}, func() {
+				handoff()
+				// Clear the cover only after parking has completed and the
+				// handoff has uncloaked the real window.
+				a.flights.releaseWindowCover(d, w.HWND)
+			})
+		}
+	}
 	startFlight := func() bool {
-		return a.flights != nil && a.flights.dragIntoCard(d, w, from, handoff)
+		return a.flights != nil && a.flights.dragIntoCard(d, w, from, flightHandoff)
 	}
 	// Capture only the dragged HWND. A desktop BitBlt is not a window
 	// capture: it includes whichever windows happen to overlap its rectangle.
@@ -352,6 +483,10 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			card.externalLayer = false
 			card.externalPresented = false
 			debugf("drag into card: capture produced no drawable animation; restored real card")
+		} else if gate == nil {
+			// Legacy mode performs its handoff as soon as the flight's first
+			// frame covers the real HWND.
+			handoff()
 		}
 		a.redraw()
 	})

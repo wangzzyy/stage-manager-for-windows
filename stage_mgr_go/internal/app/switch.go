@@ -36,6 +36,7 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw := newStopwatch()
 	a.windows = a.cat.Windows()
+	a.updateParkingLayout()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
 	// The windows of a switch that was taken over are parked, and show on
@@ -83,6 +84,8 @@ func (a *App) start(r *switchRequest) {
 		return frontFirst(x, y)
 	})
 	if len(departing)+len(arriving) == 0 {
+		// A switch with no flights supersedes any interrupted landing state.
+		clear(d.landing)
 		r.commit(time.Now())
 		if activate && focus != 0 {
 			winapi.Activate(focus)
@@ -103,18 +106,55 @@ func (a *App) start(r *switchRequest) {
 	// have rather than hold the flights still, unless they have no still.
 	var hs []winapi.HWND
 	for _, w := range departing {
+		// An interrupted flight already owns the still it is showing.
+		// Keep it for the next flight rather than recapturing mid-animation.
 		if _, aloft := air[w.HWND]; aloft {
 			continue
 		}
+		if a.settings.DWMContinuousCorrection {
+			// Match the incoming-flight path: refresh every valid departing
+			// window before its still is used to fly into its card.
+			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+				hs = append(hs, w.HWND)
+			}
+			continue
+		}
+		// Preserve the existing capture policy when continuous correction
+		// is disabled.
 		if st := a.media.still(w.HWND); st == nil || len(air) == 0 && (time.Since(st.at) > 2*time.Second || a.media.pending[w.HWND]) {
 			hs = append(hs, w.HWND)
 		}
 	}
 	sw.lap("sort")
 	sw.report("switch: starting")
+	// A card may have stayed under the pointer long enough to show a live
+	// DWM preview while its still remains deliberately preserved underneath.
+	// When that card is picked, refresh its still before cardPoses builds the
+	// incoming flight, so the animation starts from the image just captured,
+	// not the one from before the live preview appeared.
+	if a.settings.DWMContinuousCorrection {
+		for _, w := range arriving {
+			// An interrupted flight already owns the still it is showing.
+			// Keep using that image when the next switch takes over rather
+			// than recapturing it in the middle of the animation.
+			if _, aloft := air[w.HWND]; aloft {
+				continue
+			}
+			if winapi.IsWindow(w.HWND) {
+				// Supersede a still hover-preview capture if it is still
+				// pending; the newest capture must be the one used to fly.
+				hs = append(hs, w.HWND)
+			}
+		}
+	}
+	// A live-preview card needs its click-time still before the flight
+	// starts. Keep the bounded wait short: while a click-time capture is
+	// pending, every interrupted flight holds its last presented frame.
+	// Late captures still refresh the card after the switch has begun.
+	captureWait := 150 * time.Millisecond
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
-	a.media.capture(hs, false, false, 150*time.Millisecond, func() {
+	a.media.capture(hs, false, false, captureWait, func() {
 		debugf("switch: captured %d in %v", len(hs), time.Since(t0))
 		sw := newStopwatch()
 		defer sw.report("switch: setting the flights off")
@@ -123,6 +163,10 @@ func (a *App) start(r *switchRequest) {
 		from := a.flights.cardPoses(d, arriving, true)
 		sw.lap("card poses")
 		r.commit(time.Now())
+		// Replace the previous switch's landing state only when the new
+		// layout is ready. Until this point the old cards must stay hidden
+		// behind the flights that are still being handed over.
+		clear(d.landing)
 		// Fading where they are, the windows land in no card: theirs
 		// come in as new cards do.
 		for _, app := range leaving {
@@ -164,7 +208,7 @@ func (a *App) start(r *switchRequest) {
 		if d.strip != nil {
 			d.strip.setSwitching(true)
 		}
-		a.flights.run(d, departing, arriving, from, followed, below, hole, h.takeOff, h.land, h.stop, h.done)
+		a.flights.runWithAir(d, departing, arriving, from, air, followed, below, hole, h.takeOff, h.land, h.stop, h.done)
 		sw.lap("flights")
 	})
 }
@@ -193,11 +237,13 @@ type handover struct {
 // rather than after it lands, so its title bar does not change color on
 // arrival.
 func (h *handover) takeOff() {
+	h.a.park.BeginEdgeZOrderBatch()
+	defer h.a.park.EndEdgeZOrderBatch()
 	for _, w := range h.departing {
 		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
-			h.a.park.ParkImmediate(w.HWND)
+			h.a.parkWindow(w.HWND, true)
 		} else {
-			h.a.park.Park(w.HWND)
+			h.a.parkWindow(w.HWND, false)
 		}
 		// A window dragged into the strip comes back where the drag began.
 		if r, ok := h.a.dropHomes[w.HWND]; ok {
@@ -251,10 +297,18 @@ func (h *handover) land() {
 // stop hands the switch over to the one asked for meanwhile, mid-flight:
 // the windows stay parked, for it to fly on.
 func (h *handover) stop() {
-	clear(h.d.landing)
 	h.a.busy, h.a.running = false, nil
-	if !h.a.runQueued(h.d) && h.d.strip != nil {
-		h.d.strip.setSwitching(false)
+	queued := h.a.runQueued(h.d)
+	// Keep the old cards hidden only when this display is immediately
+	// handed to another switch. That switch replaces the state together
+	// with its new layout after capture; otherwise there is no landing
+	// animation left to own the hidden cards.
+	if !queued || h.a.running == nil || h.a.running.d != h.d {
+		clear(h.d.landing)
+		h.a.redraw()
+		if h.d.strip != nil {
+			h.d.strip.setSwitching(false)
+		}
 	}
 }
 

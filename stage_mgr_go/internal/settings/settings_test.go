@@ -45,6 +45,49 @@ func TestHideWhenCoveredPreference(t *testing.T) {
 	}
 }
 
+func TestEdgeParkingAndDWMContinuousCorrectionPreference(t *testing.T) {
+	st := NewStore(t.TempDir())
+	if !st.Load().DWMContinuousCorrection {
+		t.Fatal("continuous DWM correction should be enabled by default")
+	}
+	s := Default()
+	s.DWMContinuousCorrection = false
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if st.Load().DWMContinuousCorrection {
+		t.Fatal("explicitly disabled DWM correction came back on")
+	}
+	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Load().DWMContinuousCorrection {
+		t.Fatal("older settings should inherit enabled DWM correction")
+	}
+}
+
+func TestShowCardTitlesPreference(t *testing.T) {
+	st := NewStore(t.TempDir())
+	if !st.Load().ShowCardTitles {
+		t.Fatal("card titles should be shown by default")
+	}
+	s := Default()
+	s.ShowCardTitles = false
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if st.Load().ShowCardTitles {
+		t.Fatal("disabled card titles came back on")
+	}
+	// Settings saved before this preference existed retain the old behavior.
+	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Load().ShowCardTitles {
+		t.Fatal("older settings should inherit visible card titles")
+	}
+}
+
 func TestStoreRoundTrip(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if got := st.Load(); !got.Equal(Default()) {
@@ -179,6 +222,14 @@ func TestTilt(t *testing.T) {
 	}
 	if s := (Settings{Tilt: -1}).Normalize(); s.Tilt != 0 {
 		t.Fatalf("tilt -1 normalized to %d", s.Tilt)
+	}
+	if got := Default().TiltSpeed; got != 1 {
+		t.Fatalf("default tilt speed = %v, want 1", got)
+	}
+	for in, want := range map[float64]float64{-1: MinTiltSpeed, 0.05: MinTiltSpeed, 0: 1, 0.76: 0.8, 3: 3, 5: MaxTiltSpeed, math.NaN(): 1} {
+		if got := (Settings{TiltSpeed: in}).Normalize().TiltSpeed; got != want {
+			t.Errorf("tilt speed %v normalized to %v, want %v", in, got, want)
+		}
 	}
 	// The perspective switch of older settings carries over.
 	for json, want := range map[string]int{

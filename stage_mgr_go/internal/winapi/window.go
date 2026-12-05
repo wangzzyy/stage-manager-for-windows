@@ -38,6 +38,7 @@ type Point struct{ X, Y int32 }
 const (
 	gaRoot     = 2
 	gwOwner    = 4
+	gwHwndPrev = 3
 	gwlStyle   = -16
 	gwlExStyle = -20
 
@@ -235,6 +236,12 @@ func Root(h HWND) HWND {
 
 func Owner(h HWND) HWND {
 	r, _, _ := procGetWindow.Call(uintptr(h), gwOwner)
+	return HWND(r)
+}
+
+// PreviousWindow returns the top-level window immediately above h in Z-order.
+func PreviousWindow(h HWND) HWND {
+	r, _, _ := procGetWindow.Call(uintptr(h), gwHwndPrev)
 	return HWND(r)
 }
 
@@ -457,8 +464,14 @@ var procSetLayeredWindowAttributes = user32.NewProc("SetLayeredWindowAttributes"
 // draws as it was and lets WS_EX_TRANSPARENT pass clicks through it.
 func SetLayered(h HWND) {
 	SetExStyleBits(h, WsExLayered, 0)
+	SetLayeredAlpha(h, 255)
+}
+
+// SetLayeredAlpha sets the whole layered window's opacity without changing
+// the alpha of the pixels it draws.
+func SetLayeredAlpha(h HWND, alpha uint8) {
 	const lwaAlpha = 0x2
-	procSetLayeredWindowAttributes.Call(uintptr(h), 0, 255, lwaAlpha)
+	procSetLayeredWindowAttributes.Call(uintptr(h), 0, uintptr(alpha), lwaAlpha)
 }
 
 // SetExStyleBits adds and removes extended styles without touching the frame.

@@ -28,7 +28,8 @@ type settingsWindow struct {
 	tab   int
 	width float64
 	icon  float64
-	tilt  float64
+	tilt      float64
+	tiltSpeed float64
 	// spacing is the gap between cards, as the slider sets it, and
 	// cardsAt how far down the strip they sit.
 	spacing, cardsAt float64
@@ -107,7 +108,7 @@ func (sw *settingsWindow) load() {
 		sw.mode = 1
 	}
 	sw.quality = slices.Index(qualities, sw.s.Quality)
-	sw.width, sw.icon, sw.tilt, sw.spacing = sw.s.Width, sw.s.IconScale, float64(sw.s.Tilt), sw.s.Spacing
+	sw.width, sw.icon, sw.tilt, sw.tiltSpeed, sw.spacing = sw.s.Width, sw.s.IconScale, float64(sw.s.Tilt), sw.s.TiltSpeed, sw.s.Spacing
 	sw.cardsAt = sw.s.CardsAt
 	sw.panelW, sw.panelH = sw.s.PanelWidth, sw.s.PanelHeight
 	sw.panelOp, sw.blur = sw.s.PanelOpacity, sw.s.PanelBlur
@@ -641,6 +642,11 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 		})
 	})
 	f.section(c, tr.Cards, func() {
+		f.row(c, tr.ShowCardTitles, tr.ShowCardTitlesDesc, func() {
+			if ui.Switch(c, &sw.s.ShowCardTitles).Changed() {
+				sw.apply()
+			}
+		})
 		f.row(c, tr.Spacing, "", func() {
 			if f.slider(c, tr, &sw.spacing, 0, settings.MaxSpacing, 0, def.Spacing, px) {
 				sw.spacing = math.Round(sw.spacing)
@@ -696,6 +702,19 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 					sw.s.Tilt = n
 					sw.apply()
 				}
+			}
+		})
+		speedLabel := func(v float64) string { return fmt.Sprintf("%.1f×", v) }
+		f.row(c, tr.TiltAnimationSpeed, tr.TiltAnimationSpeedDesc, func() {
+			if f.slider(c, tr, &sw.tiltSpeed, settings.MinTiltSpeed, settings.MaxTiltSpeed, 0, def.TiltSpeed, speedLabel) {
+				sw.tiltSpeed = math.Round(sw.tiltSpeed*10) / 10
+				sw.s.TiltSpeed = sw.tiltSpeed
+				sw.apply()
+			}
+		})
+		f.row(c, tr.DWMContinuousCorrection, tr.DWMContinuousCorrectionDesc, func() {
+			if ui.Switch(c, &sw.s.DWMContinuousCorrection).Changed() {
+				sw.apply()
 			}
 		})
 	})

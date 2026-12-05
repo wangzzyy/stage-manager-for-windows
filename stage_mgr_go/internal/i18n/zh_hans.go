@@ -47,6 +47,8 @@ var zhHans = Strings{
 	Tilt:         "向内旋转",
 	TiltDesc:     "控制侧边栏向屏幕内旋转的幅度：0 为不旋转，数值越大，卡片旋转越明显、投影宽度越窄。",
 	TiltOff:      "无",
+	TiltAnimationSpeed: "卡片倾斜动画速度",
+	TiltAnimationSpeedDesc: "控制卡片在静止时的向内倾斜状态与鼠标悬停时的平铺状态之间切换的速度。数值越大，动画越快。",
 	DefaultValue: "默认值：%s，点击恢复",
 
 	CardsAtTip:       "整列卡片的中心放在侧边栏从上到下的哪个位置。",
@@ -104,6 +106,10 @@ var zhHans = Strings{
 	LightFlights:     "高分屏上减轻动画负担",
 	LightFlightsDesc: "窗口飞行时按 100% 缩放的清晰度绘制，200% 的屏幕每帧只需画四分之一的像素，动画更流畅。飞行中略有模糊，落地后立即恢复清晰。",
 	FlightSpeed:      "展开与收起速度",
+	DWMContinuousCorrection: "边缘停靠与持续更新修正",
+	DWMContinuousCorrectionDesc: "开启后，非活动窗口会在显示器边缘保留 2 个物理像素，同时让 DWM 缩略图持续跟随卡片的实际位置。关闭后恢复 PR #96 原来的屏幕外停靠方式，并停止额外请求修正帧。",
+	ShowCardTitles: "在卡片上显示窗口标题",
+	ShowCardTitlesDesc: "鼠标悬停在卡片上时，显示对应的窗口或应用名称。",
 	FlightSpeedDesc:  "窗口从侧边栏飞到舞台、以及从舞台收回侧边栏的快慢。",
 
 	CompanionLabel: "打开时不收起当前应用",

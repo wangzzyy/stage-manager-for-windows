@@ -8,18 +8,23 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestCardThumbnailBlendTargetUsesSameHoverDelayAtEveryTilt(t *testing.T) {
+func TestCardThumbnailBlendTargetPreservesTiltedAngleThreshold(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		delayElapsed bool
-		want         float32
+		name             string
+		tilt, restTilt    float32
+		flatDelayElapsed bool
+		want             float32
 	}{
-		{name: "before delay", want: 0},
-		{name: "after delay", delayElapsed: true, want: 1},
+		{name: "tilted card remains static away from flat angle", tilt: 10, restTilt: 10, want: 0},
+		{name: "tilted card goes live inside original threshold", tilt: 1, restTilt: 10, want: 1},
+		{name: "tilted card ignores flat delay flag", tilt: 10, restTilt: 10, flatDelayElapsed: true, want: 0},
+		{name: "flat card waits for delay", want: 0},
+		{name: "flat card goes live after delay", flatDelayElapsed: true, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cardThumbnailBlendTarget(tc.delayElapsed); got != tc.want {
-				t.Fatalf("cardThumbnailBlendTarget(%v) = %v, want %v", tc.delayElapsed, got, tc.want)
+			if got := cardThumbnailBlendTarget(tc.tilt, tc.restTilt, tc.flatDelayElapsed); got != tc.want {
+				t.Fatalf("cardThumbnailBlendTarget(%v, %v, %v) = %v, want %v",
+					tc.tilt, tc.restTilt, tc.flatDelayElapsed, got, tc.want)
 			}
 		})
 	}

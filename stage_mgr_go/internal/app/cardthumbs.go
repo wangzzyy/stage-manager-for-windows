@@ -258,6 +258,12 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			th.visible = false
 		}
 	}
+	if orderChanged {
+		// Merge and split rebuild the DWM thumbnail stack. Reassert the
+		// sibling icon HWND's position after that rebuild so the newly
+		// registered DWM visuals cannot leave it behind the strip content.
+		s.placeThumbOverlay()
+	}
 	return visible
 }
 

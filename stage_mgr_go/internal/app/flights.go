@@ -579,9 +579,16 @@ func (f *flights) landingIcons(d *display) []badge {
 // flights show nowhere over that window, as if they flew under it. With
 // nothing to fly, or with reduced motion, it all runs at once.
 func (f *flights) run(d *display, departing, arriving []catalog.Window, from map[winapi.HWND]pose, fade bool, below, hole winapi.HWND, takeOff, land, stop, done func()) {
+	f.runWithAir(d, departing, arriving, from, f.airborne(d), fade, below, hole, takeOff, land, stop, done)
+}
+
+// runWithAir uses the flight poses captured when the previous switch was
+// interrupted. The old layer trip is cleared as soon as its stop callback
+// starts the queued switch, while that switch may still be waiting for
+// still captures; querying airborne again later would lose those poses.
+func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, from map[winapi.HWND]pose, air map[winapi.HWND]aloft, fade bool, below, hole winapi.HWND, takeOff, land, stop, done func()) {
 	scale := d.mon.Scale()
 	cardShadeAt := func(p pose) shade { return cardShade(float32(p.h / scale)) }
-	air := f.airborne(d)
 	// A window with no slot of its own in its card, as the fourth of an
 	// app, shrinks into the card's front window and fades on the way.
 	front := map[string]winapi.HWND{}
@@ -671,10 +678,11 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		// Above the strip, which a floating strip that just came out may be.
 		l.raise()
 	}
-	// The strip must remain above this flight layer. Reorder it explicitly:
-	// both windows may be TOPMOST, and merely retaining that flag does not
-	// guarantee their relative order.
-	if d.strip != nil {
+	// When the layer is above the stage, keep the strip immediately
+	// above it. A followed switch deliberately lowers the layer beneath
+	// the target window; inserting it after the TOPMOST strip here would
+	// promote it back into the TOPMOST band and undo that ordering.
+	if d.strip != nil && below == 0 {
 		d.strip.raiseAboveFlight(l.hwnd)
 	}
 	l.release()
@@ -745,12 +753,10 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 		l.badges = nil
 		l.win.Invalidate()
 		stop()
-		if l.trip == t {
-			// Nothing flew on.
-			l.release()
-			l.trip, l.list = nil, nil
-			f.hideLater(l)
-		}
+		// Keep the stopped flights on the layer while the queued switch
+		// captures its stills. The next run replaces this list and trip
+		// atomically; clearing them here exposes an empty layer for the
+		// duration of the capture wait.
 	}
 	t.land = func() {
 		if t.landed || finished {

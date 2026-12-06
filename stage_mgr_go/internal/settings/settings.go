@@ -92,6 +92,9 @@ const (
 	// slower drags, and faster is hardly seen to fly.
 	MinFlightSpeed = 0.5
 	MaxFlightSpeed = 3
+	// TiltSpeed is a multiplier: 0.1 is one tenth speed, 4 is four times as fast.
+	MinTiltSpeed = 0.1
+	MaxTiltSpeed = 4
 )
 
 // Settings are the user's preferences.
@@ -120,6 +123,13 @@ type Settings struct {
 	// Tilt controls perspective strength: 0 disables perspective distortion,
 	// and MaxTilt brings the convergence point closest to the card.
 	Tilt int `json:"tilt"`
+	// TiltSpeed controls how quickly cards animate between their resting
+	// inward tilt and the flat, pointer-hover pose, as a speed multiplier.
+	TiltSpeed float64 `json:"tiltSpeed"`
+	// DWMContinuousCorrection enables PR #93 edge parking and follows the
+	// card's rendered position during reorder animations. Off restores PR #96
+	// off-screen parking and disables continuous thumbnail correction.
+	DWMContinuousCorrection bool `json:"dwmContinuousCorrection"`
 	// CardsAt is where the middle of a strip's cards goes, as a share of the
 	// way down it: 0.5, the middle, as on macOS, or lower, nearer to the
 	// taskbar and the hand. Below the list of the stage's windows, it is a
@@ -188,6 +198,8 @@ type Settings struct {
 	// were in the middle of. It is on unless turned off, settings from
 	// before it included.
 	MarkPrevious bool `json:"markPrevious"`
+	// ShowCardTitles controls the title pill shown on hovered cards. Older settings default to on.
+	ShowCardTitles bool `json:"showCardTitles"`
 	// AllStages lists the apps on the stage in the strip too, as a card in
 	// its slot, so that the cards stay where they are whichever app the stage
 	// is on: on macOS the apps leaving the stage take the slot of the card
@@ -238,6 +250,8 @@ func Default() Settings {
 		IconScale:          1,
 		Spacing:            20,
 		Tilt:               DefaultTilt,
+		TiltSpeed:          1,
+		DWMContinuousCorrection: true,
 		CardsAt:            0.5,
 		PanelWidth:         1,
 		PanelHeight:        38,
@@ -252,6 +266,7 @@ func Default() Settings {
 		CheckUpdates:       true,
 		StageList:          true,
 		MarkPrevious:       true,
+		ShowCardTitles:     true,
 		StagedOpacity:      0.4,
 		StagedGray:         0.6,
 		// TortoiseSVN's and TortoiseGit's dialogs all come from these.
@@ -283,6 +298,10 @@ func (s Settings) Normalize() Settings {
 		s.FlightSpeed = Default().FlightSpeed
 	}
 	s.FlightSpeed = math.Round(min(max(s.FlightSpeed, MinFlightSpeed), MaxFlightSpeed)*10) / 10
+	if s.TiltSpeed == 0 || math.IsNaN(s.TiltSpeed) || math.IsInf(s.TiltSpeed, 0) {
+		s.TiltSpeed = Default().TiltSpeed
+	}
+	s.TiltSpeed = math.Round(min(max(s.TiltSpeed, MinTiltSpeed), MaxTiltSpeed)*10) / 10
 	if s.Width == 0 || math.IsNaN(s.Width) {
 		s.Width = Default().Width
 	}

@@ -29,6 +29,11 @@ type lineup struct {
 	// known are the windows already listed, which new ones fade in among.
 	known  map[winapi.HWND]bool
 	thumbs map[winapi.HWND]*lineThumb
+	// Card overlays are separate from the stage-window lineup thumbnails.
+	cards map[string]map[winapi.HWND]*lineThumb
+	// DWM preserves thumbnail stacking by registration order; merged cards
+	// re-register when their front-to-back HWND order changes.
+	cardOrder map[string][]winapi.HWND
 	// failed are windows DWM would not show, which keep the still or icon
 	// the strip draws under where the picture would be.
 	failed map[winapi.HWND]bool
@@ -529,6 +534,13 @@ func (s *strip) dropThumbs() {
 		th.t.Unregister()
 		delete(s.line.thumbs, h)
 	}
+	for _, thumbs := range s.line.cards {
+		for _, th := range thumbs {
+			th.t.Unregister()
+		}
+	}
+	s.line.cards = nil
+	s.line.cardOrder = nil
 }
 
 // overLineup reports whether a screen point is over the list of the

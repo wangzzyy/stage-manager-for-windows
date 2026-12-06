@@ -109,6 +109,7 @@ type Strings struct {
 	IconSize, Spacing                        string
 	CardsAt                                  string // how far down the strip the cards sit, as a share
 	Tilt, TiltDesc, TiltOff                  string
+	TiltAnimationSpeed, TiltAnimationSpeedDesc string
 	DefaultValue                             string // %s: the default value
 
 	// CardsAtTip opens the tip of the info mark beside CardsAt, which says
@@ -157,6 +158,8 @@ type Strings struct {
 	// FlightSpeed names how fast windows fly between the cards and the
 	// stage, which FlightSpeedDesc explains.
 	FlightSpeed, FlightSpeedDesc string
+	DWMContinuousCorrection, DWMContinuousCorrectionDesc string
+	ShowCardTitles, ShowCardTitlesDesc string
 
 	// CompanionLabel heads the list of companions in the exceptions pane,
 	// from where the user is: the app they are using stays when one of these

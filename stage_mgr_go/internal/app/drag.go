@@ -211,7 +211,7 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 			return false
 		}
 		home = g.from
-		stage = slices.DeleteFunc(a.heading(d), func(app string) bool { return app != key })
+		stage = slices.DeleteFunc(a.heading(d), func(app string) bool { return app == key })
 	} else {
 		if !a.settings.HideInactive {
 			return false
@@ -224,7 +224,7 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 		fit := winapi.FitInto(w.Frame, d.mon.Handle)
 		x, y := w.Rect.Left+fit.Left-w.Frame.Left, w.Rect.Top+fit.Top-w.Frame.Top
 		home = winapi.Rect{Left: x, Top: y, Right: x + w.Rect.W(), Bottom: y + w.Rect.H()}
-		stage = slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app != key })
+		stage = slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key })
 	}
 	g.toStrip = true
 	if g.dwell != nil {

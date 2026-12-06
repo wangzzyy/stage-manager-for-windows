@@ -58,6 +58,9 @@ type cardState struct {
 	thumbDelayActive     bool
 	thumbDelayReady      bool
 	thumbDelayGeneration uint64
+	// True only after this card's live DWM preview reached full opacity.
+	// It lets a real hover-exit refresh the still underneath the fading DWM layer.
+	thumbPreviewOpaque bool
 	// Keep live DWM thumbnails off both cards through merge release and reflow.
 	dwmSuppressedUntil time.Time
 }
@@ -657,6 +660,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// that it comes on it again: not within shakeGap of the last, or it would
 	// shake on forever at the card's edge.
 	over := hovered && !st.dragging
+	wasOver := st.over
+	wasThumbPreviewOpaque := st.thumbPreviewOpaque
 	if g.staged && over && !st.over && c.Now().Sub(st.shook) > shakeGap {
 		el.Jump("shake", shakeSize)
 		st.shook = c.Now()
@@ -666,7 +671,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// it neither turns nor lifts it, nor takes the pictures of its windows,
 	// which the user is in; held and moved, it is a card like the others.
 	live := hovered && (!g.staged || st.dragging)
-	if live && !st.dragging {
+	previewing := live && !st.dragging && !g.staged
+	if previewing {
 		// A switch may follow: take the pictures its flights need now, at
 		// the size the card cannot show.
 		a.media.preview(g.windows)
@@ -937,6 +943,24 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	thumbBlend := el.AnimateTo("thumbBlend", thumbTarget,
 		ui.Animation{Duration: thumbFadeDuration})
 	thumbOpacity := op * shown * fade * thumbBlend
+
+	// Refresh the still on the actual hover-exit edge, but only after this
+	// card's live DWM preview was fully visible. Capturing now updates the
+	// still underneath the DWM fade-out without a visible still/DWM flash.
+	if wasOver && !over && wasThumbPreviewOpaque && a.settings.DWMContinuousCorrection {
+		hs := make([]winapi.HWND, 0, len(g.windows))
+		for _, w := range g.windows {
+			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+				hs = append(hs, w.HWND)
+			}
+		}
+		if len(hs) > 0 {
+			a.media.capture(hs, false, false, 2*time.Second, a.redraw)
+		}
+	}
+	st.thumbPreviewOpaque = previewing && !dwmSuppressed && !mergeFrame &&
+		!st.externalLayer && !st.externalAnimating && thumbOpacity >= 0.999
+
 	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil

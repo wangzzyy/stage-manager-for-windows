@@ -10,23 +10,28 @@ import (
 
 func TestCardThumbnailBlendTargetPreservesTiltedAngleThreshold(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		tilt, restTilt    float32
-		flatDelayElapsed bool
-		want             float32
+		name          string
+		tilt, restTilt float32
+		want          float32
 	}{
 		{name: "tilted card remains static away from flat angle", tilt: 10, restTilt: 10, want: 0},
 		{name: "tilted card goes live inside original threshold", tilt: 1, restTilt: 10, want: 1},
-		{name: "tilted card ignores flat delay flag", tilt: 10, restTilt: 10, flatDelayElapsed: true, want: 0},
-		{name: "flat card waits for delay", want: 0},
-		{name: "flat card goes live after delay", flatDelayElapsed: true, want: 1},
+		{name: "flat legacy target remains immediate", want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cardThumbnailBlendTarget(tc.tilt, tc.restTilt, tc.flatDelayElapsed); got != tc.want {
-				t.Fatalf("cardThumbnailBlendTarget(%v, %v, %v) = %v, want %v",
-					tc.tilt, tc.restTilt, tc.flatDelayElapsed, got, tc.want)
+			if got := cardThumbnailBlendTarget(tc.tilt, tc.restTilt); got != tc.want {
+				t.Fatalf("cardThumbnailBlendTarget(%v, %v) = %v, want %v", tc.tilt, tc.restTilt, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCardThumbnailFlatBlendTargetUsesHoverDelay(t *testing.T) {
+	if got := cardThumbnailFlatBlendTarget(false); got != 0 {
+		t.Fatalf("flat target before delay = %v, want 0", got)
+	}
+	if got := cardThumbnailFlatBlendTarget(true); got != 1 {
+		t.Fatalf("flat target after delay = %v, want 1", got)
 	}
 }
 

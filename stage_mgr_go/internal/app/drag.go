@@ -48,7 +48,7 @@ func (a *App) startDrag(h winapi.HWND) {
 // and back out should the window leave again before it is let go.
 func (a *App) dragOver() {
 	g := a.drag
-	if !a.ready || g == nil || a.excludedHandle(g.h) {
+	if !a.ready || g == nil || g.toStrip || a.excludedHandle(g.h) {
 		return
 	}
 	// By its visible frame, as displayOf goes: a switch must not take the
@@ -147,10 +147,8 @@ func (a *App) windowMoved(h winapi.HWND) {
 		debugf("move-size-end %x ignored: excluded", h)
 		return
 	}
-	// Convert a strip drop only after EVENT_SYSTEM_MOVESIZEEND: Windows
-	// has then left its native modal move loop, so parking cannot race the
-	// loop restoring the drag's starting rectangle. The flight still starts
-	// from the final live position and covers the HWND before it is hidden.
+	// A strip drop not already handed off during the drag is converted here,
+	// after EVENT_SYSTEM_MOVESIZEEND has ended the native modal move loop.
 	if d := a.stripUnder(winapi.Cursor()); moved && d != nil {
 		key := a.groupKey(w)
 		origin := winapi.FrameBounds(h)
@@ -291,9 +289,9 @@ func (a *App) stripUnder(p winapi.Point) *display {
 	return d
 }
 
-// sendDraggedToStrip prepares a card handoff after the native move loop
-// has ended. The real window stays visible until the flight layer has drawn
-// its first frame over it; only then is the real window parked.
+// sendDraggedToStrip prepares a card handoff. For an ordinary release the
+// native move loop has already ended; for an in-drag handoff it is cancelled
+// only after the flight layer has drawn its first frame over the real window.
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool) {
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window

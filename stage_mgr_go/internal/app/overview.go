@@ -102,6 +102,7 @@ type ovTile struct {
 	// tile fades out and takes the pointer no more.
 	closing bool
 	hovered bool // hover scale currently applied to this tile
+	hoverLift float32 // animated hover scale, shared with the live DWM thumbnail
 }
 
 // at is where t shows e of the way, eased, how opaque and with what shadow.
@@ -797,7 +798,7 @@ func (o *overview) view(c *ui.Context) {
 			post(o.land)
 		}
 	}
-	if o.phase == ovOpen { o.syncThumbnails() }
+	
 	e := o.eased(now)
 	spread := o.spread(e)
 	// The dimmer is a separate layered HWND below the DWM thumbnail host.
@@ -826,6 +827,7 @@ func (o *overview) view(c *ui.Context) {
 	if picked >= 0 {
 		o.drawTile(c, &o.tiles[picked], e, spread, live)
 	}
+	if o.phase == ovOpen { o.syncThumbnails() }
 	// Occlusion was resolved when closing began; frames only read the result.
 	if o.phase >= ovClosing {
 		op := float32(min(max(e*2-1, 0), 1))
@@ -869,10 +871,7 @@ func (o *overview) syncThumbnails() {
 		if frame.Empty() || window.Empty() { th.Hide(); continue }
 		source := winapi.Rect{Left: frame.Left-window.Left, Top: frame.Top-window.Top, Right: frame.Right-window.Left, Bottom: frame.Bottom-window.Top}
 		p := t.slot
-		scale := float64(1)
-		if t.hovered {
-			scale = 1.025
-		}
+		scale := float64(max(t.hoverLift, 1))
 		sw, sh := p.w*scale, p.h*scale
 		dest := winapi.Rect{
 			Left: int32(p.x+(p.w-sw)/2)-o.rect.Left,
@@ -923,6 +922,7 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 	gone := el.AnimateTo("gone", b2f(t.closing), fadeQuick)
 	op *= 1 - gone
 	lift *= 1 - 0.08*gone
+	t.hoverLift = lift
 	el.TransformOrigin(0.5, 0.5).Scale(lift, lift)
 	closer := el.AnimateTo("closer", b2f(hovered), fadeQuick)
 	// Use the pivot carried by the pose. Card windows share a screen-space

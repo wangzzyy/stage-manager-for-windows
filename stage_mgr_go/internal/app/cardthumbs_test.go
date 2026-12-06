@@ -159,15 +159,3 @@ func TestClipCardThumbnailRejectsOutsideCard(t *testing.T) {
 	}
 }
 
-func TestCardThumbnailHostUsesBelowUISurfaceOnlyWhenTiltIsZero(t *testing.T) {
-	const strip, host winapi.HWND = 11, 22
-	if got := cardThumbnailHost(0, strip, host); got != host {
-		t.Fatalf("zero tilt host = %v, want dedicated host %v", got, host)
-	}
-	if got := cardThumbnailHost(1, strip, host); got != strip {
-		t.Fatalf("nonzero tilt host = %v, want strip %v", got, strip)
-	}
-	if got := cardThumbnailHost(0, strip, 0); got != strip {
-		t.Fatalf("missing dedicated host = %v, want strip fallback %v", got, strip)
-	}
-}

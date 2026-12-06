@@ -198,6 +198,8 @@ type Settings struct {
 	// were in the middle of. It is on unless turned off, settings from
 	// before it included.
 	MarkPrevious bool `json:"markPrevious"`
+	// ShowCardTitles controls the title pill shown on hovered cards. Older settings default to on.
+	ShowCardTitles bool `json:"showCardTitles"`
 	// AllStages lists the apps on the stage in the strip too, as a card in
 	// its slot, so that the cards stay where they are whichever app the stage
 	// is on: on macOS the apps leaving the stage take the slot of the card
@@ -264,6 +266,7 @@ func Default() Settings {
 		CheckUpdates:       true,
 		StageList:          true,
 		MarkPrevious:       true,
+		ShowCardTitles:     true,
 		StagedOpacity:      0.4,
 		StagedGray:         0.6,
 		// TortoiseSVN's and TortoiseGit's dialogs all come from these.

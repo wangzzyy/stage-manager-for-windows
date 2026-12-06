@@ -827,9 +827,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
-	// Native DWM frames are used only when the existing card animation is
-	// effectively flat. All transition and staged-card rendering stays intact.
-	thumbOpacity := op * shown * fade
+	// Fade the live DWM frame in as the card approaches its flat pose.
+	// This is derived from the animated tilt, leaving the spring animation itself unchanged.
+	thumbBlend := cardThumbnailBlend(tilt, restTilt)
+	thumbOpacity := op * shown * fade * thumbBlend
 	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
 	if !dwmSuppressed {
 		st.dwmSuppressedUntil = time.Time{}
@@ -839,7 +840,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	idleCard := !st.dragging && a.cardDrag == nil
 	thumbsVisible := false
 	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
-		!st.externalLayer && !st.externalAnimating && cardThumbnailPoseReady(tilt, restTilt) {
+		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 {
 		thumbsVisible = s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
 			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)
 	} else {

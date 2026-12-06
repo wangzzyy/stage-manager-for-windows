@@ -60,15 +60,15 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 // cardThumbnailBlend fades live DWM frames in only when a card is very
 // close to its flat hover pose. The blend follows the animated tilt value,
 // leaving the existing spring motion unchanged. Start in the final 5% of the
-// tilt (or within half a degree for small configured tilts), then use
+// tilt (or within one degree for small configured tilts), then use
 // smoothstep so opacity changes gently at both ends.
 func cardThumbnailBlend(tilt, restTilt float32) float32 {
 	if restTilt == 0 {
 		return 1
 	}
-	threshold := float32(math.Abs(float64(restTilt))) * 0.05
-	if threshold < 0.5 {
-		threshold = 0.5
+	threshold := float32(math.Abs(float64(restTilt))) * 0.1
+	if threshold < 1 {
+		threshold = 1
 	}
 	progress := 1 - float32(math.Abs(float64(tilt)))/threshold
 	progress = min(max(progress, 0), 1)

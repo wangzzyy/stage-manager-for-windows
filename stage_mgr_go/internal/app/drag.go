@@ -231,60 +231,31 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. In particular, Invalidate alone is only a paint request.
 	handoff := func() {
-		// The overlay has built its first frame. Cloak the real HWND before
-		// ending the native move loop: WM_CANCELMODE may make Windows restore
-		// the loop's starting rectangle, and merely waiting for the loop to
-		// unwind cannot prevent that rectangle from being presented.
-		// DWMWA_CLOAK can report success without actually suppressing the
-		// dragged HWND on some app/window combinations. Hide the real HWND
-		// explicitly for the short handoff, and ignore its corresponding
-		// WinEvent hide/show so it is not mistaken for an app closing.
-		if a.handoffHidden == nil {
-			a.handoffHidden = make(map[winapi.HWND]time.Time)
-		}
-		a.handoffHidden[w.HWND] = time.Now().Add(2 * time.Second)
-		winapi.Hide(w.HWND)
-		if winapi.IsWindowVisible(w.HWND) {
-			winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
-				winapi.SwpHideWindow|winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
-		}
-		if winapi.IsWindowVisible(w.HWND) {
-			winapi.ShowNoActivate(w.HWND)
-			debugf("drag into card: could not hide real window %v; aborting handoff", w.HWND)
-			return
-		}
-		winapi.DwmFlush()
-		parkFrom := winapi.WindowRect(w.HWND)
+		// Match an ordinary card switch: the flight layer already covers the
+		// real HWND, so park it through the same path as switch.go's
+		// handover.takeOff. In particular, do not hide/show the HWND or use
+		// the synchronous drag-only mover here; toggling visibility and
+		// forcing an immediate move can discard the DWM-composed client
+		// surface, leaving live thumbnails with only a blank client area.
 		parked := false
 		if a.settings.HideInactive {
-			if a.settings.DWMContinuousCorrection {
-				if d := a.displayByHandle(winapi.MonitorFromRect(home)); d != nil && a.managed(d) {
-					parked = a.park.ParkImmediateFromOnEdge(w.HWND, parkFrom, d.mon.Monitor, a.right(d))
-				} else {
-					parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
-				}
-			} else {
-				// With the feature off, keep PR #96's original off-screen
-				// parking path for windows handed off from a native drag.
-				parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
-			}
+			parked = a.parkWindow(w.HWND, false)
 			if parked {
+				// The drop's intended home may differ from the live rectangle
+				// sampled after the native move loop. Keep the normal parking
+				// spot, but make the restore position match the card handoff.
 				a.park.Rehome(w.HWND, home)
 			}
 		}
 		if !parked {
-			// If parking is disabled or failed, put the window at its intended
-			// home before making it visible again; never expose the stale
-			// starting rectangle restored by the native move loop.
+			// With hiding disabled, or if parking fails, leave the real window
+			// visible at its intended home. The native move loop has ended, so
+			// no special hide/cancel/show sequence is needed.
 			winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
 				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
-		}
-		// Parked windows remain WS_VISIBLE but sit beyond the desktop. This
-		// keeps enumeration and later restoration working as usual.
-		winapi.ShowNoActivate(w.HWND)
-		winapi.DwmFlush()
-		if a.settings.HideInactive && !parked {
-			debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+			if a.settings.HideInactive {
+				debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+			}
 		}
 	}
 	// Switch the model first so refresh lays out the destination card. The

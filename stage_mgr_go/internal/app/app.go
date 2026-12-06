@@ -1101,9 +1101,19 @@ func (a *App) applySettings(s settings.Settings) {
 		a.updateParkingLayout()
 	}
 	if old.Tilt != s.Tilt && old.Tilt != 0 && s.Tilt != 0 {
-		// Preserve the original nonzero-tilt refresh behavior. Switching to
-		// or from flat mode keeps registrations because the DWM host is now
-		// the strip HWND in both modes.
+		// Preserve the original nonzero-tilt refresh behavior.
+		for _, d := range a.displays {
+			if d.strip != nil {
+				for key := range d.strip.line.cards {
+					d.strip.dropCardThumbnails(key)
+				}
+			}
+		}
+	}
+	if old.DWMContinuousCorrection != s.DWMContinuousCorrection {
+		// The setting controls whether live DWM thumbnails exist at all.
+		// Drop every registration immediately; when enabled again, the next
+		// strip frame recreates the thumbnails required by the selected tilt.
 		for _, d := range a.displays {
 			if d.strip != nil {
 				for key := range d.strip.line.cards {

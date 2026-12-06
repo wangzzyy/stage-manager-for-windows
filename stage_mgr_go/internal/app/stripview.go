@@ -51,6 +51,8 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// Keep live DWM thumbnails off both cards through merge release and reflow.
+	dwmSuppressedUntil time.Time
 }
 
 type follow int8
@@ -242,6 +244,7 @@ func (s *strip) view(c *ui.Context) {
 				hits = append(hits, b)
 			}
 		}
+		s.keepCardThumbnails(d.sets)
 		if a.ready && !d.inOverview && a.settings.ShowOverviewButton {
 			footer = s.footer(c, w, h)
 		} else {
@@ -822,6 +825,23 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
+	// Native DWM frames are used only when the existing card animation is
+	// effectively flat. All transition and staged-card rendering stays intact.
+	thumbOpacity := op * shown * fade
+	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
+	if !dwmSuppressed {
+		st.dwmSuppressedUntil = time.Time{}
+	}
+	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
+	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
+	idleCard := !st.dragging && a.cardDrag == nil
+	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
+		!st.externalLayer && !st.externalAnimating && cardThumbnailPoseReady(tilt, restTilt) {
+		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
+			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)
+	} else {
+		s.hideCardThumbnails(g.key)
+	}
 	el.Children(func() {
 		// The windows fade as one picture: an element's opacity is that of
 		// each shape it draws, so the stacked windows of a ghost would show

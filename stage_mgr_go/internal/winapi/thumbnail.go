@@ -16,7 +16,7 @@ type thumbnailProperties struct {
 	Flags                   uint32
 	Destination, Source     Rect
 	Opacity                 byte
-	Visible, OnlyClientArea int32
+	Visible                 int32
 }
 
 const (
@@ -24,7 +24,6 @@ const (
 	tnpRectSource      = 0x2
 	tnpOpacity         = 0x4
 	tnpVisible         = 0x8
-	tnpOnlyClientArea  = 0x10
 )
 
 // RegisterThumbnail shows src inside dest, hidden until Show places it.
@@ -34,7 +33,7 @@ func RegisterThumbnail(dest, src HWND) (Thumbnail, bool) {
 	if hr != 0 {
 		return 0, false
 	}
-	t.update(thumbnailProperties{Flags: tnpVisible})
+	// Registration starts hidden; Show supplies visibility and geometry together.
 	return t, true
 }
 
@@ -47,7 +46,7 @@ func (t Thumbnail) Show(dest, source Rect, opacity float64) {
 		return
 	}
 	t.update(thumbnailProperties{
-		Flags:       tnpRectDestination | tnpRectSource | tnpOpacity | tnpVisible | tnpOnlyClientArea,
+		Flags:       tnpRectDestination | tnpRectSource | tnpOpacity | tnpVisible,
 		Destination: dest, Source: source,
 		Opacity: byte(min(opacity, 1)*255 + 0.5), Visible: 1,
 	})

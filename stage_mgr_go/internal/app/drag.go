@@ -137,8 +137,11 @@ func (a *App) windowMoved(h winapi.HWND) {
 		key := a.groupKey(w)
 		origin := winapi.FrameBounds(h)
 		if d == g.home && slices.Contains(a.heading(d), key) {
-			a.sendDraggedToStrip(d, w, slices.DeleteFunc(a.heading(d), func(app string) bool { return app == key }), g.from, origin)
-			return
+			// A resize that ends over the strip is not a drag into it.
+			if r := winapi.WindowRect(h); r.W() == g.from.W() && r.H() == g.from.H() {
+				a.sendDraggedToStrip(d, w, slices.DeleteFunc(a.heading(d), func(app string) bool { return app == key }), g.from, origin)
+				return
+			}
 		}
 		if d != g.home && a.settings.HideInactive {
 			stage := g.stage

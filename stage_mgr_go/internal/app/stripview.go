@@ -51,9 +51,8 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
-	// A tilted card switches from its still to live DWM content only after
-	// remaining hovered for the configured delay. The timer wakes the strip
-	// once, rather than requiring a frame-by-frame angle threshold check.
+	// A card switches from its still to live DWM content only after
+	// remaining hovered for the configured delay, independent of tilt.
 	thumbDelayTimer      *time.Timer
 	thumbDelayActive     bool
 	thumbDelayReady      bool
@@ -834,22 +833,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
-	// A tilted card switches to live DWM content after a short, stable
-	// hover, rather than waiting for its animated angle to cross a threshold.
-	// Flat cards keep their live DWM content without a hover transition.
-	thumbTarget := float32(0)
-	if restTilt == 0 {
-		thumbTarget = 1
-		if st.thumbDelayActive || st.thumbDelayReady || st.thumbDelayTimer != nil {
-			st.thumbDelayGeneration++
-		}
-		st.thumbDelayActive = false
-		st.thumbDelayReady = false
-		if st.thumbDelayTimer != nil {
-			st.thumbDelayTimer.Stop()
-			st.thumbDelayTimer = nil
-		}
-	} else if live {
+	// Use one still-to-live transition for flat and tilted cards.
+	if live {
 		st.thumbDelayActive = true
 		if !st.thumbDelayReady && st.thumbDelayTimer == nil {
 			st.thumbDelayGeneration++
@@ -868,7 +853,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 			})
 		}
-		thumbTarget = cardThumbnailBlendTarget(restTilt, st.thumbDelayReady)
 	} else {
 		if st.thumbDelayActive || st.thumbDelayReady || st.thumbDelayTimer != nil {
 			st.thumbDelayGeneration++
@@ -880,6 +864,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			st.thumbDelayTimer = nil
 		}
 	}
+	thumbTarget := cardThumbnailBlendTarget(st.thumbDelayReady)
 	thumbFadeDuration := 600 * time.Millisecond
 	if thumbTarget == 0 {
 		thumbFadeDuration = 180 * time.Millisecond
@@ -923,13 +908,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				for i := len(stack) - 1; i >= 0; i-- {
 					h := g.windows[i].HWND
 					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == h
-					// With Tilt=0, the DWM host is below this HWND. Skip only
-					// successfully registered stills, leaving the card UI above.
-					if thumbsVisible && s.a.settings.Tilt == 0 {
-						if th := s.line.cards[g.key][h]; th != nil && th.visible {
-							continue
-						}
-					}
 					s.windowStill(c, g, i, stack[i], gray, preserveAspect)
 				}
 				// Put the close button on the window furthest toward the

@@ -836,6 +836,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if thumbTarget == 0 {
 		thumbFadeDuration = 180 * time.Millisecond
 	}
+	// Keep thumbnail fades on the same speed multiplier as the card's tilt
+	// spring, so changing TiltSpeed scales both motions together.
+	thumbFadeDuration = time.Duration(float64(thumbFadeDuration) /
+		max(a.settings.TiltSpeed, settings.MinTiltSpeed))
 	thumbBlend := el.AnimateTo("thumbBlend", thumbTarget,
 		ui.Animation{Duration: thumbFadeDuration})
 	thumbOpacity := op * shown * fade * thumbBlend

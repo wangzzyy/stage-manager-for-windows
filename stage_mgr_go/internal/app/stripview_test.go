@@ -448,3 +448,51 @@ func TestOutermostWindow(t *testing.T) {
 		t.Fatalf("empty windows returned %v", got)
 	}
 }
+
+func TestCardDrawOrderTracksRenderedPositionsDuringReorder(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.d.cards["mail"].visualBox = ui.Rect{Y: 300, W: 100, H: 100}
+	s.d.cards["notes"].visualBox = ui.Rect{Y: 100, W: 100, H: 100}
+
+	got := s.cardDrawOrder([]int{0, 1})
+	if !slices.Equal(got, []int{1, 0}) {
+		t.Fatalf("draw order at the start of the crossing = %v, want [1 0]", got)
+	}
+
+	// Halfway through the automatic animation, the cards have crossed.
+	// Their visual order changes with them, even though their model order
+	// has already been committed to the destination slots.
+	s.d.cards["mail"].visualBox = ui.Rect{Y: 100, W: 100, H: 100}
+	s.d.cards["notes"].visualBox = ui.Rect{Y: 300, W: 100, H: 100}
+	got = s.cardDrawOrder([]int{1, 0})
+	if !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("draw order after the cards cross = %v, want [0 1]", got)
+	}
+}
+
+func TestCardDrawOrderKeepsHeldAndHoveredCardsOnTop(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.d.cards["mail"].visualBox = ui.Rect{Y: 100, W: 100, H: 100}
+	s.d.cards["notes"].visualBox = ui.Rect{Y: 300, W: 100, H: 100}
+
+	s.a.cardDrag = &cardDrag{from: s.d, key: "mail", aim: aimSort}
+	got := s.cardDrawOrder([]int{0, 1})
+	if !slices.Equal(got, []int{1, 0}) {
+		t.Fatalf("held card draw order = %v, want held card last", got)
+	}
+
+	// Once the drag is committed, the card no longer gets a permanent
+	// topmost exception: its layer follows its actual position.
+	s.a.cardDrag.done = true
+	got = s.cardDrawOrder([]int{1, 0})
+	if !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("released card draw order = %v, want visual order [0 1]", got)
+	}
+
+	s.a.cardDrag = nil
+	s.d.cards["notes"].over = true
+	got = s.cardDrawOrder([]int{0, 1})
+	if got[len(got)-1] != 1 {
+		t.Fatalf("hovered card is not last: %v", got)
+	}
+}

@@ -203,7 +203,7 @@ func (a *App) start(r *switchRequest) {
 		if d.strip != nil {
 			d.strip.setSwitching(true)
 		}
-		a.flights.run(d, departing, arriving, from, followed, below, hole, h.takeOff, h.land, h.stop, h.done)
+		a.flights.runWithAir(d, departing, arriving, from, air, followed, below, hole, h.takeOff, h.land, h.stop, h.done)
 		sw.lap("flights")
 	})
 }

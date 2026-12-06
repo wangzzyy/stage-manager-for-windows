@@ -752,12 +752,10 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		l.badges = nil
 		l.win.Invalidate()
 		stop()
-		if l.trip == t {
-			// Nothing flew on.
-			l.release()
-			l.trip, l.list = nil, nil
-			f.hideLater(l)
-		}
+		// Keep the stopped flights on the layer while the queued switch
+		// captures its stills. The next run replaces this list and trip
+		// atomically; clearing them here exposes an empty layer for the
+		// duration of the capture wait.
 	}
 	t.land = func() {
 		if t.landed || finished {

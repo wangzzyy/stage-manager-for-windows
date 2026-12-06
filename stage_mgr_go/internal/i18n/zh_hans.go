@@ -108,6 +108,8 @@ var zhHans = Strings{
 	FlightSpeed:      "展开与收起速度",
 	DWMContinuousCorrection: "边缘停靠与持续更新修正",
 	DWMContinuousCorrectionDesc: "开启后，非活动窗口会在显示器边缘保留 2 个物理像素，同时让 DWM 缩略图持续跟随卡片的实际位置。关闭后恢复 PR #96 原来的屏幕外停靠方式，并停止额外请求修正帧。",
+	ShowCardTitles: "在卡片上显示窗口标题",
+	ShowCardTitlesDesc: "鼠标悬停在卡片上时，显示对应的窗口或应用名称。
 	FlightSpeedDesc:  "窗口从侧边栏飞到舞台、以及从舞台收回侧边栏的快慢。",
 
 	CompanionLabel: "打开时不收起当前应用",

@@ -54,7 +54,7 @@ type cardState struct {
 	// A tilted card switches from its still to live DWM content only after
 	// remaining hovered for the configured delay. The timer wakes the strip
 	// once, rather than requiring a frame-by-frame angle threshold check.
-	thumbDelayTimer  *time.Timer
+	thumbDelayTimer      *time.Timer
 	thumbDelayActive     bool
 	thumbDelayReady      bool
 	thumbDelayGeneration uint64
@@ -840,9 +840,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	thumbTarget := float32(0)
 	if restTilt == 0 {
 		thumbTarget = 1
+		if st.thumbDelayActive || st.thumbDelayReady || st.thumbDelayTimer != nil {
+			st.thumbDelayGeneration++
+		}
 		st.thumbDelayActive = false
 		st.thumbDelayReady = false
-		st.thumbDelayGeneration++
 		if st.thumbDelayTimer != nil {
 			st.thumbDelayTimer.Stop()
 			st.thumbDelayTimer = nil

@@ -622,7 +622,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if live {
 		tilt = hoverTilt
 	}
-	tilt = el.AnimateTo("tilt", tilt, ui.Smooth)
+	tiltAnimation := ui.Animation{Duration: time.Duration(float64(220*time.Millisecond) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))}
+	tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
 	lift := float32(1)
 	switch {
 	case held && !st.moved && !g.staged:

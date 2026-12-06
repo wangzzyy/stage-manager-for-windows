@@ -855,6 +855,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		op = 0
 	}
 	el.TransformOrigin(0.5, 0.5).Translate(translateX, translateY).Scale(scale, scale).Opacity(op)
+	// The original card icons inherit op from the card element and iconOp
+	// from their own overlay. The sibling overlay must use that same effective
+	// opacity explicitly because it does not inherit the card element's opacity.
+	iconOpacity := op * iconOp
 	// Once the flight layer has exposed the real card, acknowledge only
 	// after this strip frame has been built. The overlay waits for this
 	// signal before removing its final image.
@@ -1084,7 +1088,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// In flat live-preview mode, DWM covers the strip HWND's own
 		// drawing. Mirror only the app icons into the transparent sibling
 		// overlay, using the same transformed card pose as the thumbnails.
-		if a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 && st.thumbPreviewVisible && iconOp > 0 {
+		if a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 && st.thumbPreviewVisible && iconOpacity > 0 {
 			overlayCard, _ := cardThumbnailPose(el.Bounds(), box, true)
 			overlayOriginY, _ := s.cardViewpoint(overlayCard, restTilt, a.settings.Tilt)
 			overlayVertical := (0.5 - overlayOriginY) * overlayCard.H * (lift - 1)
@@ -1098,7 +1102,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
 					key: g.key + ":" + app,
 					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
-					icon: icon, shadow: a.media.iconShadows[app], opacity: op * iconOp,
+					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
 				})
 			}
 		}

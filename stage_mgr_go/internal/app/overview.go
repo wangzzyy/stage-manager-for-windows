@@ -330,21 +330,43 @@ func (a *App) openOverviewOn(d *display) {
 	o.d, o.groups, o.phase, o.tiles = d, groups, ovOpening, nil
 	o.held, o.flying, o.landed = false, false, false
 	// The windows on the desktop fly out from where they are: they get
-	// fresh stills, at the size they show.
-	var shoot []winapi.HWND
+	// fresh stills, at the size they show. With continuous correction on,
+	// refresh every available still just as a switch does.
 	for _, w := range ws {
 		a.media.icon(w)
-		st := a.media.still(w.HWND)
-		if !a.hidden(w) && !a.media.pending[w.HWND] && (st == nil || time.Since(st.at) > time.Second) {
-			shoot = append(shoot, w.HWND)
-		}
 	}
+	shoot := a.overviewStillTargets(ws)
 	gen := o.gen
 	a.media.capture(shoot, true, false, 250*time.Millisecond, func() {
 		if o.gen == gen && o.d == d {
 			o.begin(ws)
 		}
 	})
+}
+
+// overviewStillTargets applies the overview's still-capture policy at
+// entry and after landing. Continuous correction refreshes every available
+// window; otherwise, preserve the existing policy of refreshing only visible
+// windows whose still is missing or older than a second.
+func (a *App) overviewStillTargets(ws []catalog.Window) []winapi.HWND {
+	var hs []winapi.HWND
+	for _, w := range ws {
+		if !winapi.IsWindow(w.HWND) || a.media.pending[w.HWND] {
+			continue
+		}
+		if a.settings.DWMContinuousCorrection {
+			hs = append(hs, w.HWND)
+			continue
+		}
+		if a.hidden(w) {
+			continue
+		}
+		st := a.media.still(w.HWND)
+		if st == nil || time.Since(st.at) > time.Second {
+			hs = append(hs, w.HWND)
+		}
+	}
+	return hs
 }
 
 // begin shows the overview, every window where it is now, for it to take
@@ -690,6 +712,15 @@ func (o *overview) land() {
 		// in land() makes them flash before the strip can slide away.
 		d.inOverview = false
 		a.redraw()
+		// The overview may have shown live DWM thumbnails while its cached
+		// stills stayed unchanged. Refresh only after its tiles are gone, so
+		// media.take cannot update a bitmap still being drawn by the flight.
+		ws := make([]catalog.Window, 0, len(order))
+		for _, t := range order {
+			ws = append(ws, t.w)
+		}
+		shoot := a.overviewStillTargets(ws)
+		a.media.capture(shoot, false, false, 2*time.Second, a.redraw)
 		if d.strip != nil {
 			d.strip.setOverviewClosing(false)
 		}

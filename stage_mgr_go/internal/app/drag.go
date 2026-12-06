@@ -305,9 +305,40 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// The first flight frame now covers the live window. End an active
 		// native move loop only after that frame exists, so Windows cannot
 		// snap the HWND back before the overlay takes over.
+		// Remember the live drag rectangle before cancelling the native
+		// move loop. WM_CANCELMODE can restore the rectangle from the start
+		// of the drag; put the HWND straight back under the full-screen
+		// flight layer so that this rollback is never presented.
+		liveWindow := winapi.WindowRect(w.HWND)
+		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
 			debugf("drag into card: could not end native move loop for %v; leaving HWND untouched", w.HWND)
 			return
+		}
+		if cancelMove && !liveWindow.Empty() {
+			if now := winapi.WindowRect(w.HWND); now != liveWindow {
+				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
+					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+			}
+		}
+		// DWM thumbnails can contain an unpainted client region when the
+		// source HWND was dragged partly beyond the monitor. While the
+		// full-display flight layer hides it, bring the complete frame back
+		// inside the destination monitor once so DWM composes the whole
+		// surface. The parked home remains the original drop position.
+		if cancelMove && !liveFrame.Empty() && d != nil {
+			fit := winapi.FitInto(liveFrame, d.mon.Handle)
+			dx, dy := fit.Left-liveFrame.Left, fit.Top-liveFrame.Top
+			if dx != 0 || dy != 0 {
+				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left+dx, liveWindow.Top+dy, 0, 0,
+					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				winapi.DwmFlush()
+				if d.strip != nil {
+					// Force the next card frame to register fresh thumbnails
+					// against the fully composed source surface.
+					d.strip.dropCardThumbnails(a.groupKey(w))
+				}
+			}
 		}
 		// Match an ordinary card switch: the flight layer already covers the
 		// real HWND, so park it through the same path as switch.go's

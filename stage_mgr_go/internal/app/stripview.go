@@ -1092,20 +1092,22 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 				ui.Image(c.Key(g.apps[i].app), icon).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H)
 			}
-			// The name follows the icons toward the stage.
-			label := ui.Text(c, g.title()).FontSize(12).Bold().TextColor(white).MaxLines(1).
-				Absolute().Top(ir.Y+ir.H-30).Background(pillColor).Padding(3, 9).Radius(11)
-			if right {
-				label.Right(box.W - ir.X + 4).MaxWidth(max(ir.X, 60))
-			} else {
-				end := ir.X + ir.W
-				label.Left(end + 4).MaxWidth(max(box.W-end, 60))
+			// The name follows the icons toward the stage, when enabled.
+			if a.settings.ShowCardTitles {
+				label := ui.Text(c, g.title()).FontSize(12).Bold().TextColor(white).MaxLines(1).
+					Absolute().Top(ir.Y+ir.H-30).Background(pillColor).Padding(3, 9).Radius(11)
+				if right {
+					label.Right(box.W - ir.X + 4).MaxWidth(max(ir.X, 60))
+				} else {
+					end := ir.X + ir.W
+					label.Left(end + 4).MaxWidth(max(box.W-end, 60))
+				}
+				op := float32(0)
+				if hovered && !st.dragging {
+					op = 1
+				}
+				label.Opacity(label.AnimateTo("label", op, fadeQuick))
 			}
-			op := float32(0)
-			if hovered && !st.dragging {
-				op = 1
-			}
-			label.Opacity(label.AnimateTo("label", op, fadeQuick))
 		})
 	})
 	visualBox := el.Bounds()

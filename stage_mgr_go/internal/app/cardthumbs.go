@@ -142,10 +142,10 @@ func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 }
 
 func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
-	// Register thumbnails on the dedicated host behind the strip UI. DWM
-	// composes thumbnails above their destination HWND; using s.hwnd would
-	// therefore cover the card icons and controls drawn by the strip itself.
-	host := s.thumbHWND
+	// Keep the original strip HWND as the DWM destination. The dedicated
+	// thumb window is not a drop-in replacement: changing hosts disrupts the
+	// live thumbnail composition and updates.
+	host := s.hwnd
 	if host == 0 || !s.visible || !s.shown || opacity <= 0 || len(stack) != len(g.windows) {
 		s.hideCardThumbnails(g.key)
 		return false

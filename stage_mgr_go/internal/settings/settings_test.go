@@ -183,7 +183,7 @@ func TestTilt(t *testing.T) {
 	if got := Default().TiltSpeed; got != 1 {
 		t.Fatalf("default tilt speed = %v, want 1", got)
 	}
-	for in, want := range map[float64]float64{-1: MinTiltSpeed, 0: 1, 0.76: 0.8, 3: MaxTiltSpeed, math.NaN(): 1} {
+	for in, want := range map[float64]float64{-1: MinTiltSpeed, 0.05: MinTiltSpeed, 0: 1, 0.76: 0.8, 3: 3, 5: MaxTiltSpeed, math.NaN(): 1} {
 		if got := (Settings{TiltSpeed: in}).Normalize().TiltSpeed; got != want {
 			t.Errorf("tilt speed %v normalized to %v, want %v", in, got, want)
 		}

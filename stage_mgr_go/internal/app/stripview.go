@@ -833,8 +833,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
-	// Use one still-to-live transition for flat and tilted cards.
-	if live {
+	// Tilted cards retain the original angle-threshold DWM policy. Only
+	// flat cards use the TiltSpeed-controlled hover delay before going live.
+	flatMode := a.settings.Tilt == 0
+	if flatMode && live {
 		st.thumbDelayActive = true
 		if !st.thumbDelayReady && st.thumbDelayTimer == nil {
 			st.thumbDelayGeneration++
@@ -864,7 +866,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			st.thumbDelayTimer = nil
 		}
 	}
-	thumbTarget := cardThumbnailBlendTarget(st.thumbDelayReady)
+	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt, flatMode && st.thumbDelayReady)
 	thumbFadeDuration := 600 * time.Millisecond
 	if thumbTarget == 0 {
 		thumbFadeDuration = 180 * time.Millisecond

@@ -106,15 +106,6 @@ func (a *App) windowMoved(h winapi.HWND) {
 		g.dwell.Stop()
 	}
 	a.drag = nil
-	if moved && g.converted {
-		// The stage switch already owns this window and its card. The end of
-		// the native move only ends the pointer gesture; it is not another drop.
-		if a.settings.DWMContinuousCorrection {
-			a.parkingLayoutDirty = true
-		}
-		a.refreshSoon()
-		return
-	}
 	if !moved {
 		// A move whose start went unseen.
 		g = &drag{}

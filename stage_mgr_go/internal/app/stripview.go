@@ -855,10 +855,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 			})
 		}
-	} else {
-		if st.thumbDelayActive || st.thumbDelayReady || st.thumbDelayTimer != nil {
-			st.thumbDelayGeneration++
-		}
+	} else if st.thumbDelayActive || st.thumbDelayReady || st.thumbDelayTimer != nil {
+		st.thumbDelayGeneration++
 		st.thumbDelayActive = false
 		st.thumbDelayReady = false
 		if st.thumbDelayTimer != nil {

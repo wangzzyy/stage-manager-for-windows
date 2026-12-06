@@ -55,8 +55,9 @@ type cardState struct {
 	// remaining hovered for the configured delay. The timer wakes the strip
 	// once, rather than requiring a frame-by-frame angle threshold check.
 	thumbDelayTimer  *time.Timer
-	thumbDelayActive bool
-	thumbDelayReady  bool
+	thumbDelayActive     bool
+	thumbDelayReady      bool
+	thumbDelayGeneration uint64
 	// Keep live DWM thumbnails off both cards through merge release and reflow.
 	dwmSuppressedUntil time.Time
 }
@@ -839,12 +840,24 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	thumbTarget := float32(0)
 	if restTilt == 0 {
 		thumbTarget = 1
+		st.thumbDelayActive = false
+		st.thumbDelayReady = false
+		st.thumbDelayGeneration++
+		if st.thumbDelayTimer != nil {
+			st.thumbDelayTimer.Stop()
+			st.thumbDelayTimer = nil
+		}
 	} else if live {
 		st.thumbDelayActive = true
 		if !st.thumbDelayReady && st.thumbDelayTimer == nil {
+			st.thumbDelayGeneration++
+			generation := st.thumbDelayGeneration
 			delay := time.Duration(float64(cardThumbnailHoverDelay) /
 				max(a.settings.TiltSpeed, settings.MinTiltSpeed))
 			st.thumbDelayTimer = after(delay, func() {
+				if st.thumbDelayGeneration != generation {
+					return
+				}
 				st.thumbDelayTimer = nil
 				if d.cards[g.key] == st && st.thumbDelayActive {
 					st.thumbDelayReady = true
@@ -858,6 +871,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	} else {
 		st.thumbDelayActive = false
 		st.thumbDelayReady = false
+		st.thumbDelayGeneration++
 		if st.thumbDelayTimer != nil {
 			st.thumbDelayTimer.Stop()
 			st.thumbDelayTimer = nil

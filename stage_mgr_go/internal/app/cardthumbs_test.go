@@ -8,21 +8,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestCardThumbnailBlendTargetUsesHoverDelayNotAngle(t *testing.T) {
+func TestCardThumbnailBlendTargetUsesSameHoverDelayAtEveryTilt(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		restTilt     float32
 		delayElapsed bool
 		want         float32
 	}{
-		{name: "tilted card waits", restTilt: 10, want: 0},
-		{name: "tilted card after delay", restTilt: 10, delayElapsed: true, want: 1},
-		{name: "flat card stays live", restTilt: 0, want: 1},
-		{name: "flat card stays live before delay", restTilt: 0, delayElapsed: false, want: 1},
+		{name: "before delay", want: 0},
+		{name: "after delay", delayElapsed: true, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cardThumbnailBlendTarget(tc.restTilt, tc.delayElapsed); got != tc.want {
-				t.Fatalf("cardThumbnailBlendTarget(%v, %v) = %v, want %v", tc.restTilt, tc.delayElapsed, got, tc.want)
+			if got := cardThumbnailBlendTarget(tc.delayElapsed); got != tc.want {
+				t.Fatalf("cardThumbnailBlendTarget(%v) = %v, want %v", tc.delayElapsed, got, tc.want)
 			}
 		})
 	}

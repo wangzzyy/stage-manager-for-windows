@@ -159,6 +159,7 @@ type Strings struct {
 	// stage, which FlightSpeedDesc explains.
 	FlightSpeed, FlightSpeedDesc string
 	DWMContinuousCorrection, DWMContinuousCorrectionDesc string
+	ShowCardTitles, ShowCardTitlesDesc string
 
 	// CompanionLabel heads the list of companions in the exceptions pane,
 	// from where the user is: the app they are using stays when one of these

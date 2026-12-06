@@ -22,7 +22,8 @@ type cardState struct {
 	externalReady     bool
 	externalFrom      pose
 	externalStarted   time.Time
-	box                ui.Rect
+	box                ui.Rect // current layout target
+	visualBox          ui.Rect // last frame's transformed bounds, used for overlap z-order
 	moved    bool // the press became a drag, so it is no click
 	// poses are where the card's windows show on the flight layer while
 	// it is dragged, and returning that it is on its way back.
@@ -460,33 +461,80 @@ func (s *strip) cardViewpoint(card ui.Rect, tilt float32, level int) (originY, p
 	return originY, cardPerspective
 }
 
-// cardDrawOrder returns the cards in layout order, with the previously
-// hovered card last. It uses a stable partition rather than sorting, and
-// reuses its buffers until either the layout order or hover target changes.
+// cardDrawOrder follows the cards' rendered vertical positions, not their
+// destination slots. During a reorder the layout order changes immediately,
+// while the cards are still crossing one another; sorting by the last rendered
+// bounds keeps the visually lower card above the upper one through that motion.
+// A held card stays above its neighbours until release; a hovered card is
+// raised above them as usual.
 func (s *strip) cardDrawOrder(order []int) []int {
-	hover := -1
-	for _, i := range order {
-		if st := s.d.cards[s.d.sets[i].key]; st != nil && st.over {
-			hover = i
-			break
-		}
-	}
-	if s.drawOrderReady && s.drawHover == hover && slices.Equal(s.drawOrderBase, order) {
-		return s.drawOrder
+	if len(order) == 0 {
+		return s.drawOrder[:0]
 	}
 
-	s.drawOrderBase = append(s.drawOrderBase[:0], order...)
-	s.drawOrder = s.drawOrder[:0]
+	heldKey := ""
+	if drag := s.a.cardDrag; drag != nil && drag.from == s.d && !drag.done && drag.sorts() {
+		heldKey = drag.key
+	}
+	hoverKey := ""
 	for _, i := range order {
-		if i != hover {
-			s.drawOrder = append(s.drawOrder, i)
+		if i >= 0 && i < len(s.d.sets) {
+			if st := s.d.cards[s.d.sets[i].key]; st != nil && st.over {
+				hoverKey = s.d.sets[i].key
+				break
+			}
 		}
 	}
-	if hover >= 0 {
-		s.drawOrder = append(s.drawOrder, hover)
+
+	s.drawOrder = s.drawOrder[:0]
+	hoverIndex, heldIndex := -1, -1
+	for _, i := range order {
+		if i < 0 || i >= len(s.d.sets) {
+			continue
+		}
+		key := s.d.sets[i].key
+		if key == hoverKey {
+			hoverIndex = i
+			continue
+		}
+		if key == heldKey {
+			heldIndex = i
+			continue
+		}
+		s.drawOrder = append(s.drawOrder, i)
 	}
-	s.drawHover = hover
-	s.drawOrderReady = true
+
+	centerY := func(i int) float32 {
+		st := s.d.cards[s.d.sets[i].key]
+		if st == nil {
+			if i < len(s.d.layout.cards) {
+				b := s.d.layout.cards[i]
+				return b.Y + b.H/2
+			}
+			return 0
+		}
+		b := st.visualBox
+		if b.W <= 0 || b.H <= 0 {
+			b = st.box
+		}
+		return b.Y + b.H/2
+	}
+	slices.SortStableFunc(s.drawOrder, func(i, j int) int {
+		yi, yj := centerY(i), centerY(j)
+		if yi < yj {
+			return -1
+		}
+		if yi > yj {
+			return 1
+		}
+		return 0
+	})
+	if hoverIndex >= 0 {
+		s.drawOrder = append(s.drawOrder, hoverIndex)
+	}
+	if heldIndex >= 0 && heldIndex != hoverIndex {
+		s.drawOrder = append(s.drawOrder, heldIndex)
+	}
 	return s.drawOrder
 }
 
@@ -1023,10 +1071,12 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			label.Opacity(label.AnimateTo("label", op, fadeQuick))
 		})
 	})
+	visualBox := el.Bounds()
+	st.visualBox = visualBox
 	if !s.shown {
 		return ui.Rect{}
 	}
-	return el.Bounds()
+	return visualBox
 }
 
 

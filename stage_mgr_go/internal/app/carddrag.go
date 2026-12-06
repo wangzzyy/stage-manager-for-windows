@@ -178,6 +178,9 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 				for j, other := range d.sets {
 					if other.key == target && j < len(d.layout.cards) && draggedCardOverlaps(st, d.layout.cards[j]) {
 						drag.aim, drag.to, drag.target = aimMerge, nil, target
+						// Re-register the held card's DWM thumbnails so they
+						// stack above the receiving card while the mouse remains down.
+						d.strip.dropCardThumbnails(drag.key)
 						d.strip.win.Invalidate()
 						return
 					}

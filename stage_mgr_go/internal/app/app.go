@@ -156,6 +156,11 @@ type App struct {
 	seen     map[winapi.HWND]time.Time // when a window was first listed
 	lost     map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
 
+	parkingLayoutKey   string
+	parkingLayoutDirty bool
+	parkingSizes       map[winapi.HWND]winapi.Rect
+	parkingMonitors    map[winapi.HWND]winapi.HMONITOR
+
 	ready    bool           // the first stage is set
 	busy     bool           // a switch is running
 	running  *switchRequest // the switch running, while busy
@@ -245,8 +250,11 @@ func Start(o Options) *App {
 		cat:       catalog.New(),
 		park:      parking.New(o.DataDir),
 		media:     newMedia(),
-		seen:      map[winapi.HWND]time.Time{},
-		lost:      map[winapi.HWND]time.Time{},
+		seen:           map[winapi.HWND]time.Time{},
+		lost:           map[winapi.HWND]time.Time{},
+		parkingLayoutDirty: true,
+		parkingSizes:       map[winapi.HWND]winapi.Rect{},
+		parkingMonitors:    map[winapi.HWND]winapi.HMONITOR{},
 		dropHomes:     map[winapi.HWND]winapi.Rect{},
 		handoffHidden: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
@@ -293,6 +301,126 @@ func (a *App) managed(d *display) bool {
 // than the left one, where macOS keeps it.
 func (a *App) right(d *display) bool {
 	return a.settings.SideOf(d.mon.Device) == settings.Right
+}
+
+// updateParkingLayout recalculates the cached edge slots only when the
+// manageable window set, display assignment, or a window's dimensions change.
+// Ordinary stage switches therefore reuse exactly the same positions/ranks.
+func (a *App) updateParkingLayout() {
+	if a == nil || a.park == nil || !a.parkingLayoutDirty {
+		return
+	}
+	if !a.settings.DWMContinuousCorrection {
+		// PR #96 parks windows fully off-screen. Do not calculate or retain
+		// the PR #93 two-pixel edge slots while that mode is selected.
+		a.parkingSizes = nil
+		a.parkingMonitors = nil
+		a.parkingLayoutKey = ""
+		a.parkingLayoutDirty = false
+		a.park.SetLegacyLayout()
+		return
+	}
+	placements := make([]parking.EdgeWindow, 0, len(a.windows))
+	sizes := make(map[winapi.HWND]winapi.Rect, len(a.windows))
+	monitors := make(map[winapi.HWND]winapi.HMONITOR, len(a.windows))
+	for _, w := range a.windows {
+		if a.excluded(w) {
+			continue
+		}
+		d := a.displayOf(w)
+		if d == nil || !a.managed(d) {
+			continue
+		}
+		r := winapi.WindowRect(w.HWND)
+		home, parked := a.park.Home(w.HWND)
+		if !parked {
+			home = r
+		} else if !r.Empty() {
+			// A parked app may resize itself; retain its saved home origin
+			// while using the current dimensions for the next layout.
+			home.Right = home.Left + r.W()
+			home.Bottom = home.Top + r.H()
+		}
+		if home.Empty() {
+			continue
+		}
+		placements = append(placements, parking.EdgeWindow{
+			Handle: w.HWND, Home: home, Display: d.mon.Monitor, Right: a.right(d),
+		})
+		sizes[w.HWND] = home
+		monitors[w.HWND] = d.mon.Handle
+	}
+	// Catalog order follows the live z-order and changes on every focus
+	// switch. Sort by HWND for a signature that ignores those ordinary changes.
+	slices.SortFunc(placements, func(x, y parking.EdgeWindow) int {
+		switch {
+		case x.Handle < y.Handle:
+			return -1
+		case x.Handle > y.Handle:
+			return 1
+		default:
+			return 0
+		}
+	})
+	var key strings.Builder
+	for _, p := range placements {
+		fmt.Fprintf(&key, "%x:%d:%d:%d:%d:%d:%d:%d:%d:%t;",
+			p.Handle, p.Display.Left, p.Display.Top, p.Display.Right, p.Display.Bottom,
+			p.Home.Top, p.Home.Left, p.Home.W(), p.Home.H(), p.Right)
+	}
+	a.parkingSizes = sizes
+	a.parkingMonitors = monitors
+	a.parkingLayoutDirty = false
+	nextKey := key.String()
+	if nextKey == a.parkingLayoutKey {
+		return
+	}
+	a.parkingLayoutKey = nextKey
+	a.park.SetEdgeLayout(placements)
+}
+
+// parkingSizeChanged detects a resize from location-change notifications.
+// Position-only moves do not invalidate the cached layout.
+func (a *App) parkingSizeChanged(h winapi.HWND) bool {
+	if a == nil || h == 0 {
+		return false
+	}
+	old, ok := a.parkingSizes[h]
+	if !ok {
+		return false
+	}
+	now := winapi.WindowRect(h)
+	return !now.Empty() && (old.W() != now.W() || old.H() != now.H())
+}
+
+func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
+	if a == nil || h == 0 || a.park.IsParked(h) {
+		return false
+	}
+	old, ok := a.parkingMonitors[h]
+	return ok && winapi.MonitorFromWindow(h) != old
+}
+
+// parkWindow uses PR #93's two-pixel edge parking only while continuous
+// correction is enabled. Turning it off restores PR #96's off-screen parking.
+func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	if !a.settings.DWMContinuousCorrection {
+		if immediate {
+			return a.park.ParkImmediate(h)
+		}
+		return a.park.Park(h)
+	}
+	d := a.displayByHandle(winapi.MonitorFromWindow(h))
+	if d == nil || !a.managed(d) {
+		if immediate {
+			return a.park.ParkImmediate(h)
+		}
+		return a.park.Park(h)
+	}
+	if immediate {
+		return a.park.ParkImmediateOnEdge(h, d.mon.Monitor, a.right(d))
+	}
+	return a.park.ParkOnEdge(h, d.mon.Monitor, a.right(d))
 }
 
 func (a *App) displayByDevice(dev string) *display {
@@ -392,6 +520,9 @@ func (a *App) exclude(card *set, permanent bool) {
 	}
 	// Unpark brings the selected windows and their parked owned dialogs
 	// home, while leaving every unrelated parked window untouched.
+	if a.settings.DWMContinuousCorrection {
+		a.parkingLayoutDirty = true
+	}
 	a.park.Unpark(hs...)
 	a.refresh()
 }
@@ -469,6 +600,9 @@ func (a *App) syncDisplays() {
 		}
 	}
 	a.displays = next
+	if a.settings.DWMContinuousCorrection {
+		a.parkingLayoutDirty = true
+	}
 	for _, d := range a.displays {
 		if a.managed(d) {
 			if d.strip == nil {
@@ -609,6 +743,7 @@ func (a *App) displaysChanged() {
 // front-most app showing there, and parks the others.
 func (a *App) initStage() {
 	a.windows = a.cat.Windows()
+	a.updateParkingLayout()
 	now := time.Now()
 	fg := catalog.RootOwner(winapi.Foreground())
 	var leaving []winapi.HWND
@@ -654,8 +789,10 @@ func (a *App) initStage() {
 		}
 	}
 	a.media.capture(leaving, false, false, 1500*time.Millisecond, func() {
+		a.park.BeginEdgeZOrderBatch()
+		defer a.park.EndEdgeZOrderBatch()
 		for _, h := range leaving {
-			a.park.Park(h)
+			a.parkWindow(h, false)
 		}
 		a.ready = true
 		a.refresh()
@@ -685,6 +822,7 @@ func (a *App) refresh() {
 	}
 	a.reparkEscaped()
 	a.windows = a.cat.Windows()
+	a.updateParkingLayout()
 	if a.followMoved() {
 		return
 	}
@@ -839,9 +977,11 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 		return
 	}
 	a.media.capture(strays, false, false, time.Second, func() {
+		a.park.BeginEdgeZOrderBatch()
+		defer a.park.EndEdgeZOrderBatch()
 		for _, h := range strays {
 			if fg := catalog.RootOwner(winapi.Foreground()); fg != h {
-				a.park.Park(h)
+				a.parkWindow(h, false)
 			}
 		}
 		a.refreshSoon()
@@ -852,14 +992,17 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 // while their app was off the stage.
 func (a *App) reparkEscaped() {
 	fg := winapi.Foreground()
-	for _, h := range a.park.CollectEscaped() {
+	escaped := a.park.CollectEscaped()
+	a.park.BeginEdgeZOrderBatch()
+	defer a.park.EndEdgeZOrderBatch()
+	for _, h := range escaped {
 		i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 		if i < 0 || h == fg || !a.settings.HideInactive {
 			continue
 		}
 		w := a.windows[i]
 		if d := a.displayOf(w); d != nil && a.managed(d) && !d.model.OnStage(a.groupKey(w)) {
-			a.park.Park(h)
+			a.parkWindow(h, false)
 		}
 	}
 }
@@ -937,18 +1080,47 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	old := a.settings
 	a.settings = s.Clone()
+	if old.DWMContinuousCorrection || s.DWMContinuousCorrection {
+		a.parkingLayoutDirty = true
+	}
 	if err := a.store.Save(a.settings); err != nil {
 		log.Println("stagebar: saving settings:", err)
 	}
 	if old.HideInactive && !s.HideInactive {
 		a.park.RestoreAll()
 	}
-	// The model stores group keys, which change with this setting. Restore
-	// every window, then initialize stages afresh under the new identities.
+	// Changing SeparateWindows changes the model's group identities and still
+	// requires a stage rebuild. Changing the parking mode alone does not:
+	// migrate parked windows directly between their two off-screen/edge spots.
 	if old.SeparateWindows != s.SeparateWindows {
 		a.park.RestoreAll()
 		a.ready = false
 		after(300*time.Millisecond, a.initStage)
+	} else if old.DWMContinuousCorrection != s.DWMContinuousCorrection &&
+		old.HideInactive && s.HideInactive {
+		a.updateParkingLayout()
+	}
+	if old.Tilt != s.Tilt && old.Tilt != 0 && s.Tilt != 0 {
+		// Preserve the original nonzero-tilt refresh behavior.
+		for _, d := range a.displays {
+			if d.strip != nil {
+				for key := range d.strip.line.cards {
+					d.strip.dropCardThumbnails(key)
+				}
+			}
+		}
+	}
+	if old.DWMContinuousCorrection != s.DWMContinuousCorrection {
+		// The setting controls whether live DWM thumbnails exist at all.
+		// Drop every registration immediately; when enabled again, the next
+		// strip frame recreates the thumbnails required by the selected tilt.
+		for _, d := range a.displays {
+			if d.strip != nil {
+				for key := range d.strip.line.cards {
+					d.strip.dropCardThumbnails(key)
+				}
+			}
+		}
 	}
 	if old.Quality != s.Quality || old.LightFlights != s.LightFlights {
 		a.media.apply(s)
@@ -972,11 +1144,12 @@ func (a *App) applySettings(s settings.Settings) {
 	// as where they sit and the list of the stage's windows do, and the accent is drawn on
 	// the panels, the corner button and that list. The mark of the stage
 	// last left is drawn on its card.
-	if old.Language != s.Language || old.Tilt != s.Tilt || old.Spacing != s.Spacing || old.CardsAt != s.CardsAt || !maps.Equal(old.Sides, s.Sides) ||
+	if old.Language != s.Language || old.Tilt != s.Tilt || old.TiltSpeed != s.TiltSpeed || old.Spacing != s.Spacing || old.CardsAt != s.CardsAt || !maps.Equal(old.Sides, s.Sides) ||
 		old.PanelWidth != s.PanelWidth || old.PanelHeight != s.PanelHeight || old.Accent != s.Accent ||
 		old.PanelOpacity != s.PanelOpacity ||
 		old.StageList != s.StageList || old.MarkPrevious != s.MarkPrevious ||
-		old.AllStages != s.AllStages || old.StagedOpacity != s.StagedOpacity || old.StagedGray != s.StagedGray {
+		old.AllStages != s.AllStages || old.StagedOpacity != s.StagedOpacity || old.StagedGray != s.StagedGray ||
+		old.DWMContinuousCorrection != s.DWMContinuousCorrection {
 		a.redraw()
 	}
 	if (old.Accent != s.Accent || old.PanelOpacity != s.PanelOpacity) && a.hint != nil && a.hint.visible {

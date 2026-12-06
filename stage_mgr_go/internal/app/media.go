@@ -72,6 +72,7 @@ type still struct {
 type media struct {
 	stills   map[winapi.HWND]*still
 	pending  map[winapi.HWND]bool
+	captureSeq map[winapi.HWND]uint64 // newer captures supersede older in-flight ones
 	tried    map[winapi.HWND]time.Time
 	icons       map[string]*ui.Bitmap // by app
 	iconShadows map[string]*ui.Bitmap // alpha-shaped shadows, by app
@@ -89,8 +90,9 @@ type media struct {
 func newMedia() *media {
 	m := &media{
 		stills:  map[winapi.HWND]*still{},
-		pending: map[winapi.HWND]bool{},
-		tried:   map[winapi.HWND]time.Time{},
+		pending:    map[winapi.HWND]bool{},
+		captureSeq: map[winapi.HWND]uint64{},
+		tried:      map[winapi.HWND]time.Time{},
 		icons:       map[string]*ui.Bitmap{},
 		iconShadows: map[string]*ui.Bitmap{},
 		// A few at a time: each asks an app to draw itself.
@@ -136,8 +138,9 @@ func (m *media) preview(ws []catalog.Window) {
 // shows and the smaller one its card draws, which is the same picture while
 // the window is a card's size.
 type shot struct {
-	h    winapi.HWND
-	img  *image.RGBA
+	h   winapi.HWND
+	seq uint64
+	img *image.RGBA
 	card *image.RGBA
 }
 
@@ -164,6 +167,8 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 	var got []shot
 	var wg sync.WaitGroup
 	for _, h := range hs {
+		m.captureSeq[h]++
+		seq := m.captureSeq[h]
 		m.pending[h] = true
 		m.tried[h] = time.Now()
 		wg.Add(1)
@@ -181,7 +186,7 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 				card = shrink(img, cardStillHeight)
 			}
 			mu.Lock()
-			got = append(got, shot{h, img, card})
+			got = append(got, shot{h: h, seq: seq, img: img, card: card})
 			mu.Unlock()
 		}()
 	}
@@ -216,6 +221,11 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 // take keeps captured pictures as bitmaps. Main thread.
 func (m *media) take(shots []shot, preserveCard bool) {
 	for _, s := range shots {
+		// A click may request a fresh still while a hover preview is still
+		// being captured. Ignore the older result, even if it arrives last.
+		if m.captureSeq[s.h] != s.seq {
+			continue
+		}
 		delete(m.pending, s.h)
 		if s.img == nil {
 			continue
@@ -298,6 +308,8 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 		if !alive[h] {
 			m.flyBytes -= st.flyBytes
 			delete(m.stills, h)
+			delete(m.captureSeq, h)
+			delete(m.pending, h)
 		}
 	}
 	for h := range m.tried {

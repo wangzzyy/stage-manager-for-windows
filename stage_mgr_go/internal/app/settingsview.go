@@ -642,6 +642,11 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 		})
 	})
 	f.section(c, tr.Cards, func() {
+		f.row(c, tr.ShowCardTitles, tr.ShowCardTitlesDesc, func() {
+			if ui.Switch(c, &sw.s.ShowCardTitles).Changed() {
+				sw.apply()
+			}
+		})
 		f.row(c, tr.Spacing, "", func() {
 			if f.slider(c, tr, &sw.spacing, 0, settings.MaxSpacing, 0, def.Spacing, px) {
 				sw.spacing = math.Round(sw.spacing)

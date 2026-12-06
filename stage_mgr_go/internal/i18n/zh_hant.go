@@ -109,6 +109,8 @@ var zhHant = Strings{
 	FlightSpeed:      "展開與收起速度",
 	DWMContinuousCorrection: "邊緣停靠與持續更新修正",
 	DWMContinuousCorrectionDesc: "開啟後，非作用中的視窗會在顯示器邊緣保留 2 個實體像素，同時讓 DWM 縮圖持續跟隨卡片的實際位置。關閉後恢復 PR #96 原本的螢幕外停靠方式，並停止額外要求修正影格。",
+	ShowCardTitles: "在卡片上顯示視窗標題",
+	ShowCardTitlesDesc: "滑鼠停留在卡片上時，顯示對應的視窗或應用程式名稱。
 	FlightSpeedDesc:  "視窗從側邊欄飛到舞台、以及從舞台收回側邊欄的快慢。",
 
 	CompanionLabel: "開啟時不收起目前的應用程式",

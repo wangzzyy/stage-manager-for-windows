@@ -51,6 +51,12 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// A tilted card switches from its still to live DWM content only after
+	// remaining hovered for the configured delay. The timer wakes the strip
+	// once, rather than requiring a frame-by-frame angle threshold check.
+	thumbDelayTimer  *time.Timer
+	thumbDelayActive bool
+	thumbDelayReady  bool
 	// Keep live DWM thumbnails off both cards through merge release and reflow.
 	dwmSuppressedUntil time.Time
 }
@@ -827,11 +833,36 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
-	// Let live DWM frames fade in gradually as the card reaches its flat
-	// resting pose. When it tilts away again, fade them out faster so the
-	// static, perspective-transformed stills take over before the two views
-	// become visibly misaligned.
-	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
+	// A tilted card switches to live DWM content after a short, stable
+	// hover, rather than waiting for its animated angle to cross a threshold.
+	// Flat cards keep their live DWM content without a hover transition.
+	thumbTarget := float32(0)
+	if restTilt == 0 {
+		thumbTarget = 1
+	} else if live {
+		st.thumbDelayActive = true
+		if !st.thumbDelayReady && st.thumbDelayTimer == nil {
+			delay := time.Duration(float64(cardThumbnailHoverDelay) /
+				max(a.settings.TiltSpeed, settings.MinTiltSpeed))
+			st.thumbDelayTimer = after(delay, func() {
+				st.thumbDelayTimer = nil
+				if d.cards[g.key] == st && st.thumbDelayActive {
+					st.thumbDelayReady = true
+					if s.win != nil {
+						s.win.Invalidate()
+					}
+				}
+			})
+		}
+		thumbTarget = cardThumbnailBlendTarget(restTilt, st.thumbDelayReady)
+	} else {
+		st.thumbDelayActive = false
+		st.thumbDelayReady = false
+		if st.thumbDelayTimer != nil {
+			st.thumbDelayTimer.Stop()
+			st.thumbDelayTimer = nil
+		}
+	}
 	thumbFadeDuration := 600 * time.Millisecond
 	if thumbTarget == 0 {
 		thumbFadeDuration = 180 * time.Millisecond

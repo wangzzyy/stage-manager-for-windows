@@ -854,8 +854,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		if !st.thumbDelayReady && st.thumbDelayTimer == nil {
 			st.thumbDelayGeneration++
 			generation := st.thumbDelayGeneration
-			delay := time.Duration(float64(cardThumbnailHoverDelay) /
-				max(a.settings.TiltSpeed, settings.MinTiltSpeed))
+			delay := cardThumbnailHoverDelayFor(a.settings.TiltSpeed)
 			st.thumbDelayTimer = after(delay, func() {
 				if st.thumbDelayGeneration != generation {
 					return

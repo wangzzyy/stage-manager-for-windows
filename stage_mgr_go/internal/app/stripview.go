@@ -864,9 +864,19 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			st.thumbDelayTimer = nil
 		}
 	}
+	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
+	if !dwmSuppressed {
+		st.dwmSuppressedUntil = time.Time{}
+	}
 	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
 	if flatMode {
 		thumbTarget = cardThumbnailFlatBlendTarget(st.thumbDelayReady)
+	}
+	// The UI element's layout spring is not visible to DWM. During a reorder
+	// keep its native layer at zero; once the still image has settled, this
+	// target rises and the ordinary thumbnail fade brings DWM back in.
+	if dwmSuppressed {
+		thumbTarget = 0
 	}
 	thumbFadeDuration := 600 * time.Millisecond
 	if thumbTarget == 0 {
@@ -879,10 +889,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	thumbBlend := el.AnimateTo("thumbBlend", thumbTarget,
 		ui.Animation{Duration: thumbFadeDuration})
 	thumbOpacity := op * shown * fade * thumbBlend
-	dwmSuppressed := st.dwmSuppressedUntil.After(c.Now())
-	if !dwmSuppressed {
-		st.dwmSuppressedUntil = time.Time{}
-	}
 	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil

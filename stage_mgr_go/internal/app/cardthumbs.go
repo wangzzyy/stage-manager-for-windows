@@ -68,10 +68,21 @@ func cardThumbnailHoverDelayFor(speed float64) time.Duration {
 	return time.Duration(float64(cardThumbnailHoverDelay) / max(speed, settings.MinTiltSpeed))
 }
 
-// cardThumbnailBlendTarget enables the live DWM layer only after the hover delay.
-// The same still-to-live transition is used at every tilt setting.
-func cardThumbnailBlendTarget(hoverDelayElapsed bool) float32 {
-	if hoverDelayElapsed {
+// cardThumbnailBlendTarget keeps the original angle-threshold policy for
+// tilted cards. Flat cards use the same still-to-live transition, gated only
+// by their TiltSpeed-controlled hover delay.
+func cardThumbnailBlendTarget(tilt, restTilt float32, flatDelayElapsed bool) float32 {
+	if restTilt == 0 {
+		if flatDelayElapsed {
+			return 1
+		}
+		return 0
+	}
+	threshold := float32(math.Abs(float64(restTilt))) * 0.1
+	if threshold < 1 {
+		threshold = 1
+	}
+	if float32(math.Abs(float64(tilt))) <= threshold {
 		return 1
 	}
 	return 0

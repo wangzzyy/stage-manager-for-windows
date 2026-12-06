@@ -229,6 +229,11 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 		g.dwell.Stop()
 		g.dwell = nil
 	}
+	// Restore the original window-to-card drag continuation: once the
+	// native window move loop is handed off, the new card keeps following
+	// the pointer and can still be sorted, moved, joined, or merged before
+	// the user releases the mouse.
+	a.beginWindowCardDrag(d, key)
 	a.sendDraggedToStrip(d, w, stage, home, origin, true)
 	return true
 }

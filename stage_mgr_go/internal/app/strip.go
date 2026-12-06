@@ -203,17 +203,32 @@ func (s *strip) place() {
 	s.applyBounds()
 }
 
-// applyBounds moves the window to s.rect.
+// applyBounds moves the strip and its icon overlay without changing either
+// window's Z-order. In floating mode the strip is repositioned when the
+// taskbar moves; promoting it on every such update also reorders the sibling
+// overlay repeatedly, making DWM thumbnails cover and uncover the icons.
 func (s *strip) applyBounds() {
 	r := s.rect
-	z := s.zOrder()
-	winapi.SetWindowPos(s.hwnd, z, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
-	s.placeThumbOverlay()
+	winapi.SetWindowPos(s.hwnd, winapi.HwndNoTopmost, r.Left, r.Top, r.W(), r.H(),
+		winapi.SwpNoActivate|winapi.SwpNoZOrder)
+	s.syncZOrder()
+	s.positionThumbOverlay()
 }
 
-// placeThumbOverlay keeps the icon-only transparent window immediately above
-// the strip in the same Z-order band. DWM thumbnails registered on s.hwnd
-// remain live, while this sibling window can draw the small icons above them.
+// positionThumbOverlay follows the strip's rectangle without touching the
+// sibling window's Z-order. Geometry updates are independent of stacking.
+func (s *strip) positionThumbOverlay() {
+	if s.thumbHWND == 0 || s.hwnd == 0 {
+		return
+	}
+	r := s.rect
+	winapi.SetWindowPos(s.thumbHWND, winapi.HwndNoTopmost, r.Left, r.Top, r.W(), r.H(),
+		winapi.SwpNoActivate|winapi.SwpNoZOrder)
+}
+
+// placeThumbOverlay restores the icon-only transparent window immediately
+// above the strip, but is called only when the strip's Z-order actually
+// changes or another window (such as the flight layer) is inserted.
 func (s *strip) placeThumbOverlay() {
 	if s.thumbHWND == 0 || s.hwnd == 0 {
 		return
@@ -222,14 +237,14 @@ func (s *strip) placeThumbOverlay() {
 	after := prev
 	if prev == s.thumbHWND {
 		// It is already immediately above the strip. Reinsert it after
-		// its own predecessor so the bounds are still updated without
-		// passing the window itself as hWndInsertAfter.
+		// its own predecessor, without passing itself as hWndInsertAfter.
 		after = winapi.PreviousWindow(s.thumbHWND)
 	}
 	if after == 0 {
 		after = winapi.HwndTop
 	}
-	winapi.SetWindowPos(s.thumbHWND, after, s.rect.Left, s.rect.Top, s.rect.W(), s.rect.H(), winapi.SwpNoActivate)
+	r := s.rect
+	winapi.SetWindowPos(s.thumbHWND, after, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
 }
 
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises

@@ -883,10 +883,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil
-	thumbsVisible := false
 	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 {
-		thumbsVisible = s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
+		s.showCardThumbnails(g, stack, box, originX, originY, verticalCompensation,
 			lift, translateX+s.viewOffsetX, translateY, scale, thumbOpacity)
 	} else {
 		s.hideCardThumbnails(g.key)

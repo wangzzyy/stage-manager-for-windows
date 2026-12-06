@@ -64,11 +64,6 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 // with the thumbnail fade, so the setting controls the whole transition.
 const cardThumbnailHoverDelay = 250 * time.Millisecond
 
-// cardThumbnailReorderSettle covers the card layout spring after a reorder.
-// DWM has no knowledge of the UI element's layout transition, so its native
-// overlays stay hidden until the still-image animation has settled.
-const cardThumbnailReorderSettle = 600 * time.Millisecond
-
 func cardThumbnailHoverDelayFor(speed float64) time.Duration {
 	return time.Duration(float64(cardThumbnailHoverDelay) / max(speed, settings.MinTiltSpeed))
 }

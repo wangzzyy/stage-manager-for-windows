@@ -678,10 +678,11 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// Above the strip, which a floating strip that just came out may be.
 		l.raise()
 	}
-	// The strip must remain above this flight layer. Reorder it explicitly:
-	// both windows may be TOPMOST, and merely retaining that flag does not
-	// guarantee their relative order.
-	if d.strip != nil {
+	// When the layer is above the stage, keep the strip immediately
+	// above it. A followed switch deliberately lowers the layer beneath
+	// the target window; inserting it after the TOPMOST strip here would
+	// promote it back into the TOPMOST band and undo that ordering.
+	if d.strip != nil && below == 0 {
 		d.strip.raiseAboveFlight(l.hwnd)
 	}
 	l.release()

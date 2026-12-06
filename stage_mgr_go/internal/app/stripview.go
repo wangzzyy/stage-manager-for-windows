@@ -948,6 +948,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// thumbnail instead of the new layout target, which can be several
 		// slots away during a reorder.
 		thumbCard := el.Bounds()
+		if a.settings.DWMContinuousCorrection && cardThumbnailNeedsCorrection(thumbCard, box) && s.win != nil {
+			s.win.Invalidate()
+		}
 		if thumbCard.W <= 0 || thumbCard.H <= 0 {
 			thumbCard = box
 		}

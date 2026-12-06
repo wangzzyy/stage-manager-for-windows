@@ -59,6 +59,18 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 	return dest, source, true
 }
 
+// cardThumbnailNeedsCorrection reports whether the rendered card center is still
+// moving toward its layout target. Center-only comparison deliberately ignores
+// scale-only animation; sub-half-pixel differences cannot change rounded DWM bounds.
+func cardThumbnailNeedsCorrection(rendered, target ui.Rect) bool {
+	if rendered.W <= 0 || rendered.H <= 0 || target.W <= 0 || target.H <= 0 {
+		return false
+	}
+	dx := float64(rendered.X+rendered.W/2-target.X-target.W/2)
+	dy := float64(rendered.Y+rendered.H/2-target.Y-target.H/2)
+	return math.Abs(dx) > 0.5 || math.Abs(dy) > 0.5
+}
+
 // cardThumbnailHoverDelay is how long a card must remain hovered before
 // its live DWM image replaces the still. TiltSpeed scales this delay along
 // with the thumbnail fade, so the setting controls the whole transition.

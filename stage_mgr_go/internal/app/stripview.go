@@ -95,6 +95,15 @@ func (s *strip) thumbView(c *ui.Context) {
 		ui.Image(c.Key("icon:"+item.key), item.icon).Absolute().
 			Left(r.X).Top(r.Y).Size(r.W, r.H).Opacity(item.opacity)
 	}
+	// DWM thumbnails are updated while the strip is being built, but this
+	// sibling HWND is painted later. Do not let the first DWM frame become
+	// visible until the matching icon overlay has actually been presented.
+	if s.iconOverlayPending {
+		s.iconOverlayPending = false
+		if s.win != nil {
+			s.win.Invalidate()
+		}
+	}
 }
 
 type follow int8
@@ -298,6 +307,12 @@ func (s *strip) view(c *ui.Context) {
 		list = s.lineupView(c, line, staged, x)
 	})
 	s.hits, s.footerHit, s.lineupHit = hits, footer, list
+	if len(s.iconOverlays) > 0 {
+		s.iconOverlayActive = true
+	} else {
+		s.iconOverlayActive = false
+		s.iconOverlayPending = false
+	}
 	if s.thumbWin != nil {
 		s.thumbWin.Invalidate()
 	}
@@ -991,6 +1006,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		thumbBlend = 1
 	}
 	thumbOpacity := op * shown * fade * thumbBlend
+	// The icon copy lives in a sibling HWND, so its first paint trails this
+	// strip frame. Arm a one-time handoff barrier before exposing DWM.
+	iconOverlayEligible := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 &&
+		!st.externalLayer && !st.externalAnimating && !g.staged && !landing &&
+		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame && thumbOpacity > 0
+	if iconOverlayEligible && !s.iconOverlayActive {
+		s.iconOverlayPending = true
+	}
 
 	// Refresh the still on the actual hover-exit edge once the live DWM
 	// preview has been visible. Do not require its fade-in to have completed:
@@ -1018,7 +1041,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		s.dropCardThumbnails(g.key)
 	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && !landing &&
 		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
-		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 {
+		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 && !s.iconOverlayPending {
 		// Bounds is the previous frame's transformed card rectangle. The
 		// element tree applies cardMotion to the still image, but DWM does not
 		// inherit that transition. Use the same rendered pose for the native
@@ -1088,7 +1111,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// In flat live-preview mode, DWM covers the strip HWND's own
 		// drawing. Mirror only the app icons into the transparent sibling
 		// overlay, using the same transformed card pose as the thumbnails.
-		if a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 && st.thumbPreviewVisible && iconOpacity > 0 {
+		if iconOverlayEligible && iconOpacity > 0 {
 			overlayCard, _ := cardThumbnailPose(el.Bounds(), box, true)
 			overlayOriginY, _ := s.cardViewpoint(overlayCard, restTilt, a.settings.Tilt)
 			overlayVertical := (0.5 - overlayOriginY) * overlayCard.H * (lift - 1)

@@ -15,10 +15,13 @@ func TestCardThumbnailBlendFadesInNearFlatPose(t *testing.T) {
 		want     float32
 	}{
 		{name: "resting tilt", tilt: 10, restTilt: 10, want: 0},
-		{name: "start of fade", tilt: 2, restTilt: 10, want: 0},
-		{name: "halfway through fade", tilt: 1, restTilt: 10, want: 0.5},
+		{name: "before fade window", tilt: 0.6, restTilt: 10, want: 0},
+		{name: "start of fade", tilt: 0.5, restTilt: 10, want: 0},
+		{name: "halfway through fade", tilt: 0.25, restTilt: 10, want: 0.5},
 		{name: "flat", tilt: 0, restTilt: 10, want: 1},
-		{name: "negative tilt", tilt: -1, restTilt: 10, want: 0.5},
+		{name: "negative tilt", tilt: -0.25, restTilt: 10, want: 0.5},
+		{name: "small configured tilt uses half-degree window", tilt: 0.5, restTilt: 2, want: 0},
+		{name: "small configured tilt halfway", tilt: 0.25, restTilt: 2, want: 0.5},
 		{name: "zero configured tilt", tilt: 0, restTilt: 0, want: 1},
 		{name: "moving away from flat", tilt: 3, restTilt: 10, want: 0},
 	} {

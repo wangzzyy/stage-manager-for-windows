@@ -457,8 +457,14 @@ var procSetLayeredWindowAttributes = user32.NewProc("SetLayeredWindowAttributes"
 // draws as it was and lets WS_EX_TRANSPARENT pass clicks through it.
 func SetLayered(h HWND) {
 	SetExStyleBits(h, WsExLayered, 0)
+	SetLayeredAlpha(h, 255)
+}
+
+// SetLayeredAlpha sets the whole layered window's opacity without changing
+// the alpha of the pixels it draws.
+func SetLayeredAlpha(h HWND, alpha uint8) {
 	const lwaAlpha = 0x2
-	procSetLayeredWindowAttributes.Call(uintptr(h), 0, 255, lwaAlpha)
+	procSetLayeredWindowAttributes.Call(uintptr(h), 0, uintptr(alpha), lwaAlpha)
 }
 
 // SetExStyleBits adds and removes extended styles without touching the frame.

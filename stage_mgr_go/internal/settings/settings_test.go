@@ -66,6 +66,28 @@ func TestEdgeParkingAndDWMContinuousCorrectionPreference(t *testing.T) {
 	}
 }
 
+func TestShowCardTitlesPreference(t *testing.T) {
+	st := NewStore(t.TempDir())
+	if !st.Load().ShowCardTitles {
+		t.Fatal("card titles should be shown by default")
+	}
+	s := Default()
+	s.ShowCardTitles = false
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	if st.Load().ShowCardTitles {
+		t.Fatal("disabled card titles came back on")
+	}
+	// Settings saved before this preference existed retain the old behavior.
+	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Load().ShowCardTitles {
+		t.Fatal("older settings should inherit visible card titles")
+	}
+}
+
 func TestStoreRoundTrip(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if got := st.Load(); !got.Equal(Default()) {

@@ -922,14 +922,19 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if !dwmSuppressed {
 		st.dwmSuppressedUntil = time.Time{}
 	}
+	flatAlwaysLive := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0
 	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
 	if flatMode {
 		thumbTarget = cardThumbnailFlatBlendTarget(st.thumbDelayReady)
 	}
-	// The UI element's layout spring is not visible to DWM. During a reorder
-	// keep its native layer at zero; once the still image has settled, this
-	// target rises and the ordinary thumbnail fade brings DWM back in.
-	if dwmSuppressed {
+	// With correction enabled and zero inward rotation, every visible card
+	// keeps its live DWM image fully opaque without waiting for hover.
+	// Nonzero tilt retains the existing hover/tilt transition behavior.
+	if flatAlwaysLive {
+		thumbTarget = 1
+	} else if dwmSuppressed {
+		// The UI element's layout spring is not visible to DWM. During a
+		// reorder keep its native layer at zero until the still has settled.
 		thumbTarget = 0
 	}
 	thumbFadeDuration := 600 * time.Millisecond
@@ -942,6 +947,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		max(a.settings.TiltSpeed, settings.MinTiltSpeed))
 	thumbBlend := el.AnimateTo("thumbBlend", thumbTarget,
 		ui.Animation{Duration: thumbFadeDuration})
+	if flatAlwaysLive {
+		thumbBlend = 1
+	}
 	thumbOpacity := op * shown * fade * thumbBlend
 
 	// Refresh the still on the actual hover-exit edge, but only after this
@@ -964,7 +972,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil
-	if !dwmSuppressed && !g.staged && !landing && (idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
+	if !a.settings.DWMContinuousCorrection {
+		// Disabled means no live DWM registrations, not merely hidden images.
+		s.dropCardThumbnails(g.key)
+	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && !landing &&
+		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 {
 		// Bounds is the previous frame's transformed card rectangle. The
 		// element tree applies cardMotion to the still image, but DWM does not

@@ -47,6 +47,8 @@ var zhHans = Strings{
 	Tilt:         "向内旋转",
 	TiltDesc:     "控制侧边栏向屏幕内旋转的幅度：0 为不旋转，数值越大，卡片旋转越明显、投影宽度越窄。",
 	TiltOff:      "无",
+	TiltAnimationSpeed: "卡片倾斜动画速度",
+	TiltAnimationSpeedDesc: "控制卡片在静止时的向内倾斜状态与鼠标悬停时的平铺状态之间切换的速度。数值越大，动画越快。",
 	DefaultValue: "默认值：%s，点击恢复",
 
 	CardsAtTip:       "整列卡片的中心放在侧边栏从上到下的哪个位置。",

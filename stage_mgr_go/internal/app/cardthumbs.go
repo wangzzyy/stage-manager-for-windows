@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
 )
@@ -62,6 +63,10 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 // its live DWM image replaces the still. TiltSpeed scales this delay along
 // with the thumbnail fade, so the setting controls the whole transition.
 const cardThumbnailHoverDelay = 250 * time.Millisecond
+
+func cardThumbnailHoverDelayFor(speed float64) time.Duration {
+	return time.Duration(float64(cardThumbnailHoverDelay) / max(speed, settings.MinTiltSpeed))
+}
 
 // cardThumbnailBlendTarget enables the live DWM layer after the hover delay.
 // A card configured flat needs no angle transition and keeps its live image.

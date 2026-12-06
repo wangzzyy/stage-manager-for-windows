@@ -146,11 +146,10 @@ func (a *App) start(r *switchRequest) {
 		}
 	}
 	// A live-preview card needs its click-time still before the flight
-	// starts. Give these captures longer than the ordinary switch budget.
+	// starts. Keep the bounded wait short: while a click-time capture is
+	// pending, every interrupted flight holds its last presented frame.
+	// Late captures still refresh the card after the switch has begun.
 	captureWait := 150 * time.Millisecond
-	if a.settings.DWMContinuousCorrection && len(arriving) > 0 {
-		captureWait = 600 * time.Millisecond
-	}
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
 	a.media.capture(hs, false, false, captureWait, func() {

@@ -277,9 +277,13 @@ func (s *strip) raiseAboveFlight(flight winapi.HWND) {
 	if flight == 0 || !winapi.IsWindow(flight) {
 		return
 	}
-	// Keep the flight layer behind the DWM host, with the strip UI above both.
-	winapi.SetWindowPos(flight, s.thumbHWND, 0, 0, 0, 0,
-		winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate)
+	// Rebuild the complete native order, not just the flight's position.
+	// syncZOrder may have skipped this when the strip was already topmost,
+	// even though the DWM host was no longer immediately behind the UI.
+	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate
+	winapi.SetWindowPos(s.hwnd, winapi.HwndTopmost, 0, 0, 0, 0, flags)
+	winapi.SetWindowPos(s.thumbHWND, s.hwnd, 0, 0, 0, 0, flags)
+	winapi.SetWindowPos(flight, s.thumbHWND, 0, 0, 0, 0, flags)
 }
 
 // setOverviewClosing holds the strip below the overview's closing animation.

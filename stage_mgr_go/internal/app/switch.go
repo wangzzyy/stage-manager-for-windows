@@ -104,9 +104,21 @@ func (a *App) start(r *switchRequest) {
 	// have rather than hold the flights still, unless they have no still.
 	var hs []winapi.HWND
 	for _, w := range departing {
+		// An interrupted flight already owns the still it is showing.
+		// Keep it for the next flight rather than recapturing mid-animation.
 		if _, aloft := air[w.HWND]; aloft {
 			continue
 		}
+		if a.settings.DWMContinuousCorrection {
+			// Match the incoming-flight path: refresh every valid departing
+			// window before its still is used to fly into its card.
+			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+				hs = append(hs, w.HWND)
+			}
+			continue
+		}
+		// Preserve the existing capture policy when continuous correction
+		// is disabled.
 		if st := a.media.still(w.HWND); st == nil || len(air) == 0 && (time.Since(st.at) > 2*time.Second || a.media.pending[w.HWND]) {
 			hs = append(hs, w.HWND)
 		}

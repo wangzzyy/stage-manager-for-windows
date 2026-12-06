@@ -983,7 +983,7 @@ func (a *App) applySettings(s settings.Settings) {
 	// as where they sit and the list of the stage's windows do, and the accent is drawn on
 	// the panels, the corner button and that list. The mark of the stage
 	// last left is drawn on its card.
-	if old.Language != s.Language || old.Tilt != s.Tilt || old.Spacing != s.Spacing || old.CardsAt != s.CardsAt || !maps.Equal(old.Sides, s.Sides) ||
+	if old.Language != s.Language || old.Tilt != s.Tilt || old.TiltSpeed != s.TiltSpeed || old.Spacing != s.Spacing || old.CardsAt != s.CardsAt || !maps.Equal(old.Sides, s.Sides) ||
 		old.PanelWidth != s.PanelWidth || old.PanelHeight != s.PanelHeight || old.Accent != s.Accent ||
 		old.PanelOpacity != s.PanelOpacity ||
 		old.StageList != s.StageList || old.MarkPrevious != s.MarkPrevious ||

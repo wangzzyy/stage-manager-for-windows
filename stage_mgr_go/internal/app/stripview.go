@@ -871,9 +871,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		}
 		thumbTarget = cardThumbnailBlendTarget(restTilt, st.thumbDelayReady)
 	} else {
+		if st.thumbDelayActive || st.thumbDelayReady || st.thumbDelayTimer != nil {
+			st.thumbDelayGeneration++
+		}
 		st.thumbDelayActive = false
 		st.thumbDelayReady = false
-		st.thumbDelayGeneration++
 		if st.thumbDelayTimer != nil {
 			st.thumbDelayTimer.Stop()
 			st.thumbDelayTimer = nil

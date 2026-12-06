@@ -130,6 +130,7 @@ type overview struct {
 	dimHWND  winapi.HWND
 	thumbs   map[winapi.HWND]winapi.Thumbnail
 	thumbVisible map[winapi.HWND]bool
+	thumbHandoffPending bool // hide live thumbnails after the first closing frame is built
 	d      *display // the display it shows, until it hides
 	groups []*group // that display's apps as it opened
 	rect   winapi.Rect
@@ -541,6 +542,15 @@ func (o *overview) close(pick *ovTile) {
 	e := o.eased(now)
 	for i := range o.tiles {
 		t := &o.tiles[i]
+		// Captures may finish after begin()'s timeout. Rebind the tile to
+		// the latest still before it starts flying home, rather than keeping
+		// a nil or superseded bitmap pointer from the opening frame.
+		if st := a.media.still(t.w.HWND); st != nil {
+			t.still = st.fly
+			if t.still == nil {
+				t.still = st.card
+			}
+		}
 		t.from, t.fromOp, t.fromSh = t.at(e)
 	}
 	o.spreadFrom, o.spreadTo = o.spread(e), 0
@@ -634,7 +644,9 @@ func (o *overview) close(pick *ovTile) {
 		}
 	}
 	o.phase, o.start = ovClosing, time.Time{}
-	o.hideThumbnails()
+	// Let the overview build one frame with its static panes before removing
+	// the live DWM layer underneath them.
+	o.thumbHandoffPending = true
 	if d.strip != nil {
 		d.strip.setOverviewClosing(true)
 	}
@@ -859,6 +871,10 @@ func (o *overview) view(c *ui.Context) {
 	}
 	if picked >= 0 {
 		o.drawTile(c, &o.tiles[picked], e, spread, live)
+	}
+	if o.thumbHandoffPending {
+		o.thumbHandoffPending = false
+		post(o.hideThumbnails)
 	}
 	if o.phase == ovOpen { o.syncThumbnails() }
 	// Occlusion was resolved when closing began; frames only read the result.

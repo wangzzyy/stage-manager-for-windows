@@ -125,6 +125,7 @@ type overview struct {
 	thumbWin *mygo.Window // DWM thumbnail host immediately below the overview UI
 	thumbHWND winapi.HWND
 	thumbs   map[winapi.HWND]winapi.Thumbnail
+	thumbVisible map[winapi.HWND]bool
 	d      *display // the display it shows, until it hides
 	groups []*group // that display's apps as it opened
 	rect   winapi.Rect
@@ -824,8 +825,10 @@ func (o *overview) view(c *ui.Context) {
 func (o *overview) syncThumbnails() {
 	if o.phase != ovOpen || o.d == nil || o.thumbHWND == 0 {
 		o.hideThumbnails()
+		o.thumbVisible = nil
 		return
 	}
+	o.thumbVisible = make(map[winapi.HWND]bool, len(o.tiles))
 	if o.thumbs == nil { o.thumbs = make(map[winapi.HWND]winapi.Thumbnail) }
 	want := make(map[winapi.HWND]bool, len(o.tiles))
 	for i := range o.tiles {
@@ -850,6 +853,7 @@ func (o *overview) syncThumbnails() {
 		dest := winapi.Rect{Left: int32(p.x)-o.rect.Left, Top: int32(p.y)-o.rect.Top, Right: int32(p.x+p.w)-o.rect.Left, Bottom: int32(p.y+p.h)-o.rect.Top}
 		if dest.Empty() || source.Empty() { th.Hide(); continue }
 		th.Show(dest, source, 1)
+		o.thumbVisible[h] = true
 	}
 	for h, th := range o.thumbs { if !want[h] { th.Hide() } }
 }
@@ -898,7 +902,7 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 	radius := max(min(h*0.03, 10), 3)
 	iconSize := min(max(h*0.2, 26), 48)
 	el.Children(func() {
-		drawPane := o.phase != ovOpen || t.closing
+		drawPane := o.phase != ovOpen || t.closing || !o.thumbVisible[t.w.HWND]
 		var pane ui.Element
 		if !drawPane {
 			// Live DWM content is behind the overview UI.
@@ -933,7 +937,7 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 		}
 		// The app's icon sits on the bottom edge of its windows spread out,
 		// and its title shows under the one the pointer is on.
-		if t.icon != nil && (t.still != nil || o.phase == ovOpen) {
+		if t.icon != nil && (t.still != nil || o.thumbVisible[t.w.HWND]) {
 			ui.Image(c.Key("icon"), t.icon).Absolute().Left((w-iconSize)/2).Top(h-iconSize*0.6).
 				Size(iconSize, iconSize).Opacity(spread * op)
 		}

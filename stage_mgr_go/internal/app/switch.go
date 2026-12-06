@@ -138,14 +138,22 @@ func (a *App) start(r *switchRequest) {
 			if _, aloft := air[w.HWND]; aloft {
 				continue
 			}
-			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+			if winapi.IsWindow(w.HWND) {
+				// Supersede a still hover-preview capture if it is still
+				// pending; the newest capture must be the one used to fly.
 				hs = append(hs, w.HWND)
 			}
 		}
 	}
+	// A live-preview card needs its click-time still before the flight
+	// starts. Give these captures longer than the ordinary switch budget.
+	captureWait := 150 * time.Millisecond
+	if a.settings.DWMContinuousCorrection && len(arriving) > 0 {
+		captureWait = 600 * time.Millisecond
+	}
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
-	a.media.capture(hs, false, false, 150*time.Millisecond, func() {
+	a.media.capture(hs, false, false, captureWait, func() {
 		debugf("switch: captured %d in %v", len(hs), time.Since(t0))
 		sw := newStopwatch()
 		defer sw.report("switch: setting the flights off")

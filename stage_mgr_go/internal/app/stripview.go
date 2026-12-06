@@ -67,6 +67,7 @@ type cardState struct {
 
 type cardIconOverlay struct {
 	key string
+	cardKey string
 	rect ui.Rect
 	icon *ui.Bitmap
 	shadow *ui.Bitmap
@@ -98,8 +99,14 @@ func (s *strip) thumbView(c *ui.Context) {
 	// DWM thumbnails are updated while the strip is being built, but this
 	// sibling HWND is painted later. Do not let the first DWM frame become
 	// visible until the matching icon overlay has actually been presented.
-	if s.iconOverlayPending {
-		s.iconOverlayPending = false
+	if len(s.iconOverlayPending) > 0 {
+		if s.iconOverlayPresented == nil {
+			s.iconOverlayPresented = make(map[string]bool)
+		}
+		for key := range s.iconOverlayPending {
+			s.iconOverlayPresented[key] = true
+		}
+		clear(s.iconOverlayPending)
 		if s.win != nil {
 			s.win.Invalidate()
 		}
@@ -307,11 +314,19 @@ func (s *strip) view(c *ui.Context) {
 		list = s.lineupView(c, line, staged, x)
 	})
 	s.hits, s.footerHit, s.lineupHit = hits, footer, list
-	if len(s.iconOverlays) > 0 {
-		s.iconOverlayActive = true
-	} else {
-		s.iconOverlayActive = false
-		s.iconOverlayPending = false
+	visibleOverlayCards := make(map[string]bool)
+	for _, item := range s.iconOverlays {
+		visibleOverlayCards[item.cardKey] = true
+	}
+	for key := range s.iconOverlayPresented {
+		if !visibleOverlayCards[key] {
+			delete(s.iconOverlayPresented, key)
+		}
+	}
+	for key := range s.iconOverlayPending {
+		if !visibleOverlayCards[key] {
+			delete(s.iconOverlayPending, key)
+		}
 	}
 	if s.thumbWin != nil {
 		s.thumbWin.Invalidate()
@@ -1011,8 +1026,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	iconOverlayEligible := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 &&
 		!st.externalLayer && !st.externalAnimating && !g.staged && !landing &&
 		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame && thumbOpacity > 0
-	if iconOverlayEligible && !s.iconOverlayActive {
-		s.iconOverlayPending = true
+	if iconOverlayEligible && !s.iconOverlayPresented[g.key] {
+		if s.iconOverlayPending == nil {
+			s.iconOverlayPending = make(map[string]bool)
+		}
+		s.iconOverlayPending[g.key] = true
 	}
 
 	// Refresh the still on the actual hover-exit edge once the live DWM
@@ -1041,7 +1059,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		s.dropCardThumbnails(g.key)
 	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && !landing &&
 		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
-		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 && !s.iconOverlayPending {
+		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 && !s.iconOverlayPending[g.key] {
 		// Bounds is the previous frame's transformed card rectangle. The
 		// element tree applies cardMotion to the still image, but DWM does not
 		// inherit that transition. Use the same rendered pose for the native
@@ -1123,7 +1141,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
 				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
-					key: g.key + ":" + app,
+					key: g.key + ":" + app, cardKey: g.key,
 					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
 					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
 				})

@@ -1020,6 +1020,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if flatAlwaysLive {
 		thumbBlend = 1
 	}
+	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
+	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
+	idleCard := !st.dragging && a.cardDrag == nil
 	thumbOpacity := op * shown * fade * thumbBlend
 	// The icon copy lives in a sibling HWND, so its first paint trails this
 	// strip frame. Arm a one-time handoff barrier before exposing DWM.
@@ -1050,9 +1053,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		}
 	}
 
-	draggingCard := st.dragging && cardThumbnailDragAllowed(a.cardDrag, d, g.key)
-	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
-	idleCard := !st.dragging && a.cardDrag == nil
 	st.thumbPreviewVisible = false
 	if !a.settings.DWMContinuousCorrection {
 		// Disabled means no live DWM registrations, not merely hidden images.

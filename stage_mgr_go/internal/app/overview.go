@@ -898,8 +898,9 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 	radius := max(min(h*0.03, 10), 3)
 	iconSize := min(max(h*0.2, 26), 48)
 	el.Children(func() {
+		drawPane := o.phase != ovOpen || t.closing
 		var pane ui.Element
-		if o.phase == ovOpen && !t.closing {
+		if !drawPane {
 			// Live DWM content is behind the overview UI.
 		} else if t.still != nil {
 			pane = ui.Image(c.Key("still"), t.still).Absolute().Left(0).Top(0).Size(w, h).Fit(ui.FillBox).Radius(radius)
@@ -920,7 +921,7 @@ func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32,
 		if perspective <= 0 {
 			originY, perspective = 0.5, cardPerspective
 		}
-		if pane != nil {
+		if drawPane {
 			sh.cast(pane).TransformOrigin(originX, originY).RotateY(at.tilt).Perspective(perspective).Opacity(op)
 		}
 		if ring > 0.01 {

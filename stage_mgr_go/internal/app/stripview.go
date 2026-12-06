@@ -947,12 +947,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// inherit that transition. Use the same rendered pose for the native
 		// thumbnail instead of the new layout target, which can be several
 		// slots away during a reorder.
-		thumbCard := el.Bounds()
-		if a.settings.DWMContinuousCorrection && cardThumbnailNeedsCorrection(thumbCard, box) && s.win != nil {
+		thumbCard, needsCorrection := cardThumbnailPose(el.Bounds(), box, a.settings.DWMContinuousCorrection)
+		if needsCorrection && s.win != nil {
 			s.win.Invalidate()
-		}
-		if thumbCard.W <= 0 || thumbCard.H <= 0 {
-			thumbCard = box
 		}
 		thumbOriginY, _ := s.cardViewpoint(thumbCard, restTilt, a.settings.Tilt)
 		thumbVerticalCompensation := (0.5 - thumbOriginY) * thumbCard.H * (lift - 1)

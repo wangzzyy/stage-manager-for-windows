@@ -59,6 +59,15 @@ func clipCardThumbnail(dest, source, clip winapi.Rect) (winapi.Rect, winapi.Rect
 	return dest, source, true
 }
 
+// cardThumbnailPose keeps the rendered thumbnail bounds identical in both modes.
+// The switch controls only whether another frame is requested while the card moves.
+func cardThumbnailPose(rendered, target ui.Rect, continuousCorrection bool) (ui.Rect, bool) {
+	if rendered.W <= 0 || rendered.H <= 0 {
+		rendered = target
+	}
+	return rendered, continuousCorrection && cardThumbnailNeedsCorrection(rendered, target)
+}
+
 // cardThumbnailNeedsCorrection reports whether the rendered card center is still
 // moving toward its layout target. Center-only comparison deliberately ignores
 // scale-only animation; sub-half-pixel differences cannot change rounded DWM bounds.

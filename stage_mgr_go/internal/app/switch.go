@@ -120,6 +120,12 @@ func (a *App) start(r *switchRequest) {
 	// not the one from before the live preview appeared.
 	if a.settings.DWMContinuousCorrection {
 		for _, w := range arriving {
+			// An interrupted flight already owns the still it is showing.
+			// Keep using that image when the next switch takes over rather
+			// than recapturing it in the middle of the animation.
+			if _, aloft := air[w.HWND]; aloft {
+				continue
+			}
 			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
 				hs = append(hs, w.HWND)
 			}

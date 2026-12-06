@@ -28,8 +28,8 @@ type strip struct {
 	thumbWin *mygo.Window // transparent icon overlay above the strip and its DWM thumbnails
 	thumbHWND winapi.HWND
 	iconOverlays []cardIconOverlay
-	iconOverlayActive bool // the sibling HWND has a presented icon frame
-	iconOverlayPending bool // hold DWM until the first matching icon frame is painted
+	iconOverlayPresented map[string]bool // cards whose first icon frame reached the sibling HWND
+	iconOverlayPending map[string]bool // cards waiting for that first frame before DWM is shown
 	bar  winapi.AppBar
 
 	rect    winapi.Rect // where the window is

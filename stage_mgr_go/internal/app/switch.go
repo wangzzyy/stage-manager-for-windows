@@ -113,6 +113,18 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw.lap("sort")
 	sw.report("switch: starting")
+	// A card may have stayed under the pointer long enough to show a live
+	// DWM preview while its still remains deliberately preserved underneath.
+	// When that card is picked, refresh its still before cardPoses builds the
+	// incoming flight, so the animation starts from the image just captured,
+	// not the one from before the live preview appeared.
+	if a.settings.DWMContinuousCorrection {
+		for _, w := range arriving {
+			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+				hs = append(hs, w.HWND)
+			}
+		}
+	}
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
 	a.media.capture(hs, false, false, 150*time.Millisecond, func() {

@@ -264,12 +264,26 @@ func (s *strip) view(c *ui.Context) {
 	}
 
 	root := ui.Box(c).Absolute().Left(0).Top(0).Size(w, h)
+	// Keep the hidden position explicit. A native window may stop presenting
+	// frames while hidden, and MyGo's first target starts at that target.
+	revealStart := -(w + 32) * turnSign(right)
 	out := float32(0)
 	if !s.shown {
 		// A floating strip slides out over its display's edge.
-		out = -(w + 32) * turnSign(right)
+		out = revealStart
 	}
-	x := root.AnimateTo("reveal", out, ui.Snappy)
+	var x float32
+	if s.revealFromHidden {
+		// Draw one off-screen frame first. Invalidating here makes the next
+		// frame start the animation from this position, independent of how
+		// long the window was hidden or how quickly the pointer reached it.
+		root.Jump("reveal", revealStart)
+		s.revealFromHidden = false
+		c.Invalidate()
+		x = revealStart
+	} else {
+		x = root.AnimateTo("reveal", out, ui.Snappy)
+	}
 	// Past where it goes, a strip sliding out is out of sight: it stops
 	// there rather than bounce back out of sight for a second more, and
 	// its window hides once a frame finds it stopped (strip.poll). The

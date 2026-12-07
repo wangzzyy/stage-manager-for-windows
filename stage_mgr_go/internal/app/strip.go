@@ -40,6 +40,10 @@ type strip struct {
 	// away reports that a floating strip has slid all the way out and
 	// stopped, as its last frame drew it: only then does its window hide.
 	away bool
+	// revealFromHidden primes the first frame after a native Hide/Show cycle.
+	// MyGo starts a new animation at its first target, so that frame must
+	// explicitly establish the off-screen position before AnimateTo runs.
+	revealFromHidden bool
 
 	clickThrough bool
 	lastInside   time.Time
@@ -732,6 +736,10 @@ func (s *strip) setShown(v bool) {
 	s.shown = v
 	debugf("strip %s shown=%v groups=%d covered=%v", s.d.mon.Device, v, len(s.d.sets), s.d.covered)
 	if v && !s.visible {
+		// A hidden native window can lose its animation channel while it is
+		// not presenting frames. Prime it off-screen on the first frame after
+		// Show, then let the following frame animate toward the visible edge.
+		s.revealFromHidden = true
 		s.win.ShowInactive()
 		s.thumbWin.ShowInactive()
 		s.visible = true

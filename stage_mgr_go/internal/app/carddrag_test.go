@@ -98,10 +98,12 @@ func TestMergePreviewKeepsReorderSlotsWithoutMovingUnrelatedCards(t *testing.T) 
 	for i := 1; i <= 9; i++ {
 		s.d.sets = append(s.d.sets, &set{key: string(rune('0' + i))})
 	}
-	// Original card 6 is being dragged to the slot immediately after card 2.
-	// While merge is armed, that exact sorting layout must remain in place:
-	// card 6 overlays card 2, slot 2 is empty, cards 3-5 stay in slots 3-5,
-	// and cards 7-9 stay in slots 6-8.
+	// Original card 6 is dragged to new position 3, immediately after card 2.
+	// The held merge preview must read visually as:
+	// 1, (2 6), empty, 3, 4, 5, 7, 8, 9.
+	// Cards 3-5 stay shifted to zero-based slots 3-5; they must not slide
+	// back into slots 2-4 while the mouse is still held. The source follows
+	// the pointer over card 2, leaving its sorting destination (slot 2) empty.
 	s.a.cardDrag = &cardDrag{from: s.d, key: "6", aim: aimMerge, to: s.d, at: 2}
 	slots, n, order := s.room()
 	wantSlots := []int{0, 1, 3, 4, 5, 5, 6, 7, 8}
@@ -109,6 +111,14 @@ func TestMergePreviewKeepsReorderSlotsWithoutMovingUnrelatedCards(t *testing.T) 
 	if !slices.Equal(slots, wantSlots) || n != 9 || !slices.Equal(order, wantOrder) {
 		t.Fatalf("merge preview: slots %v of %d, order %v; want %v of 9, order %v",
 			slots, n, order, wantSlots, wantOrder)
+	}
+	for _, i := range []int{0, 1, 3, 4, 5, 6, 7, 8} {
+		if slices.Contains(slots, i) != (i != 2) {
+			t.Fatalf("merge preview slot %d occupancy = %v, want %v; slots=%v", i, slices.Contains(slots, i), i != 2, slots)
+		}
+	}
+	if slots[2] != 5 {
+		t.Fatalf("held source card layout slot = %d, want its original slot 5 while it follows the pointer", slots[2])
 	}
 }
 

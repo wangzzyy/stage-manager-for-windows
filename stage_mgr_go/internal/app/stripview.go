@@ -282,7 +282,14 @@ func (s *strip) view(c *ui.Context) {
 		c.Invalidate()
 		x = revealStart
 	} else {
-		x = root.AnimateTo("reveal", out, ui.Snappy)
+		revealMotion := ui.Snappy
+		if s.revealFast {
+			revealMotion = ui.Animation{Duration: 140 * time.Millisecond}
+		}
+		x = root.AnimateTo("reveal", out, revealMotion)
+		if s.shown && root.Settled("reveal") {
+			s.revealFast = false
+		}
 	}
 	// Past where it goes, a strip sliding out is out of sight: it stops
 	// there rather than bounce back out of sight for a second more, and

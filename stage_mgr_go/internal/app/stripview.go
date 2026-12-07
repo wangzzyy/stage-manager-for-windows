@@ -179,7 +179,7 @@ var (
 	// shakes it again: the shake takes under a second, and has the card back
 	// under the pointer, which is then no news.
 	shakeGap    = 800 * time.Millisecond
-	shakeSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 140 * time.Millisecond, Bounce: 0.8}}
+	shakeSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 100 * time.Millisecond, Bounce: 0.8}}
 	// The badge on the card of the stage is a small green button of glass, as
 	// the checks of macOS and Windows settings are: lit from the upper left,
 	// with a gloss on its top, a shadow it casts on the card, and a white check

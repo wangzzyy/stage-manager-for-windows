@@ -52,7 +52,6 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
-	mergePreview      bool
 	// Keep one trailing layout slot for each card absorbed by this card.
 	// This preserves the strip's scale/origin after a merge, so the remaining
 	// cards close the gap without resizing or shifting the leading cards.
@@ -282,34 +281,6 @@ func (s *strip) view(c *ui.Context) {
 	shown := l
 	if n != len(d.sets) {
 		shown = layoutStrip(n, w, h, d.scroll, gap, p, line.extent, at, right)
-	}
-
-	// While a merge is armed, the held card remains under the pointer but
-	// no longer occupies a layout slot. Animate the cards after it into the
-	// vacated slot; if the pointer leaves before release, animate them back.
-	mergeHeld := -1
-	if drag := a.cardDrag; drag != nil && drag.from == d && !drag.done && drag.aim == aimMerge {
-		mergeHeld = slices.IndexFunc(d.sets, func(g *set) bool { return g.key == drag.key })
-	}
-	for i, g := range d.sets {
-		st := d.card(g.key)
-		preview := mergeHeld >= 0 && i > mergeHeld
-		target := shown.cards[slots[i]]
-		if preview && !st.mergePreview || !preview && st.mergePreview {
-			from := st.visualBox
-			if from.W <= 0 || from.H <= 0 {
-				from = st.box
-			}
-			if from.W > 0 && from.H > 0 {
-				st.mergeFrom = from
-				st.mergeStarted = c.Now()
-				st.mergeAnimating = true
-			}
-		}
-		if preview || st.mergePreview {
-			st.mergeTo = target
-		}
-		st.mergePreview = preview
 	}
 
 	root := ui.Box(c).Absolute().Left(0).Top(0).Size(w, h)

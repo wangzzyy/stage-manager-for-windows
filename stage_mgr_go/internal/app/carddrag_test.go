@@ -38,3 +38,21 @@ func TestCardOverlapTargetFallsBackToLayout(t *testing.T) {
 		t.Fatalf("cardOverlapTarget() = %#v, want layout bounds %#v", got, layout)
 	}
 }
+
+func TestDraggedCardOverlapsOnPartialVisibleIntersection(t *testing.T) {
+	st := &cardState{box: ui.Rect{X: 0, Y: 0, W: 100, H: 100}}
+	target := ui.Rect{X: 95, Y: 0, W: 100, H: 100}
+
+	if !draggedCardOverlaps(st, target) {
+		t.Fatal("draggedCardOverlaps() = false, want true for a 5px visible overlap")
+	}
+}
+
+func TestDraggedCardDoesNotOverlapWhenBoundsAreSeparate(t *testing.T) {
+	st := &cardState{box: ui.Rect{X: 0, Y: 0, W: 100, H: 100}}
+	target := ui.Rect{X: 101, Y: 0, W: 100, H: 100}
+
+	if draggedCardOverlaps(st, target) {
+		t.Fatal("draggedCardOverlaps() = true, want false for separate bounds")
+	}
+}

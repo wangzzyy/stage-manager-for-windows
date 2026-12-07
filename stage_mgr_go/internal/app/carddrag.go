@@ -157,7 +157,7 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 		if j == i || j >= len(d.layout.cards) {
 			continue
 		}
-		if draggedCardOverlaps(st, d.layout.cards[j]) {
+		if draggedCardOverlaps(st, cardOverlapTarget(d, other.key, d.layout.cards[j])) {
 			target = other.key
 			break
 		}
@@ -176,7 +176,8 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 					return
 				}
 				for j, other := range d.sets {
-					if other.key == target && j < len(d.layout.cards) && draggedCardOverlaps(st, d.layout.cards[j]) {
+					if other.key == target && j < len(d.layout.cards) &&
+						draggedCardOverlaps(st, cardOverlapTarget(d, other.key, d.layout.cards[j])) {
 						drag.aim, drag.to, drag.target = aimMerge, nil, target
 						// Re-register the held card's DWM thumbnails so they
 						// stack above the receiving card while the mouse remains down.
@@ -223,6 +224,23 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 	}
 	c.out = !g.staged && (c.aim == aimMove || c.aim == aimJoin || a.headsAcross(d, st, cur))
 	a.setCardDrag(c)
+}
+
+// cardOverlapTarget returns the target card's last rendered bounds. During
+// make-room reflow its layout slot can be ahead of the card on screen; using
+// that destination would let the dwell timer merge cards before they touch.
+func cardOverlapTarget(d *display, key string, fallback ui.Rect) ui.Rect {
+	if d != nil {
+		if st := d.cards[key]; st != nil {
+			if st.visualBox.W > 0 && st.visualBox.H > 0 {
+				return st.visualBox
+			}
+			if st.box.W > 0 && st.box.H > 0 {
+				return st.box
+			}
+		}
+	}
+	return fallback
 }
 
 // draggedCardOverlaps requires the dragged card's central area to overlap

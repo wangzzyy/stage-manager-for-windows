@@ -591,10 +591,8 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	a.windows = a.cat.Windows()
 	debugf("merge card %q into %q on %s", source.title(), target, d.mon.Device)
 	a.arrange(d, a.groupsOf(d), time.Now())
-	// arrange updates d.sets to the surviving post-merge order, while
-	// d.layout still holds the pre-merge slot geometry. Resolve every
-	// reflow destination now, before the next paint rebuilds that layout.
-	a.finishMergeReflow(d)
+	// The first post-merge paint resolves each destination from the actual
+	// layout box passed to card(), not the previous frame's cached layout.
 	a.redraw()
 	a.refreshSoon()
 }

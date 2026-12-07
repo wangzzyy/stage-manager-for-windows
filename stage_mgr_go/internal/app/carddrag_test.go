@@ -39,12 +39,21 @@ func TestCardOverlapTargetFallsBackToLayout(t *testing.T) {
 	}
 }
 
-func TestDraggedCardOverlapsOnPartialVisibleIntersection(t *testing.T) {
+func TestDraggedCardOverlapsAtThirtyPercent(t *testing.T) {
 	st := &cardState{box: ui.Rect{X: 0, Y: 0, W: 100, H: 100}}
-	target := ui.Rect{X: 95, Y: 0, W: 100, H: 100}
+	target := ui.Rect{X: 70, Y: 0, W: 100, H: 100}
 
 	if !draggedCardOverlaps(st, target) {
-		t.Fatal("draggedCardOverlaps() = false, want true for a 5px visible overlap")
+		t.Fatal("draggedCardOverlaps() = false, want true at exactly 30% overlap")
+	}
+}
+
+func TestDraggedCardDoesNotOverlapBelowThirtyPercent(t *testing.T) {
+	st := &cardState{box: ui.Rect{X: 0, Y: 0, W: 100, H: 100}}
+	target := ui.Rect{X: 71, Y: 0, W: 100, H: 100}
+
+	if draggedCardOverlaps(st, target) {
+		t.Fatal("draggedCardOverlaps() = true, want false below 30% overlap")
 	}
 }
 

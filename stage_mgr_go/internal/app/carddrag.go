@@ -243,10 +243,10 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 	a.setCardDrag(c)
 }
 
-// mergeDestinationSlot preserves the target's current visual slot while
-// leaving the dragged card's old slot empty. When dragging from below the
-// target, the source occupies the slot immediately after the target; when
-// dragging from above, it occupies the target's former slot.
+// mergeDestinationSlot returns the source card's sorting destination beside
+// the target. During the held merge preview that destination is deliberately
+// left empty: the source stays attached to the pointer and overlays the target,
+// while the other cards keep the positions makeRoom assigned around it.
 func mergeDestinationSlot(sourceIndex, targetIndex int) int {
 	if sourceIndex > targetIndex {
 		return targetIndex + 1

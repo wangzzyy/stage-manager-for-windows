@@ -193,6 +193,8 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 				for j, other := range d.sets {
 					if other.key == target && j < len(d.layout.cards) &&
 						draggedCardOverlaps(st, cardOverlapTarget(d, other.key, d.layout.cards[j])) {
+						sourceIndex := slices.IndexFunc(d.sets, func(card *set) bool { return card.key == drag.key })
+						drag.at = mergeDestinationSlot(sourceIndex, j)
 						drag.aim, drag.to, drag.target = aimMerge, d, target
 						// Re-register the held card's DWM thumbnails so they
 						// stack above the receiving card while the mouse remains down.
@@ -239,6 +241,17 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 	}
 	c.out = !g.staged && (c.aim == aimMove || c.aim == aimJoin || a.headsAcross(d, st, cur))
 	a.setCardDrag(c)
+}
+
+// mergeDestinationSlot preserves the target's current visual slot while
+// leaving the dragged card's old slot empty. When dragging from below the
+// target, the source occupies the slot immediately after the target; when
+// dragging from above, it occupies the target's former slot.
+func mergeDestinationSlot(sourceIndex, targetIndex int) int {
+	if sourceIndex > targetIndex {
+		return targetIndex + 1
+	}
+	return targetIndex
 }
 
 // cardOverlapTarget returns the target card's last rendered bounds. During

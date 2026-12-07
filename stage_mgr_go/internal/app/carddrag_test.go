@@ -79,25 +79,34 @@ func TestDraggedCardDoesNotOverlapWhenBoundsAreSeparate(t *testing.T) {
 	}
 }
 
-func TestMergeReflowTargetIndexClosesSourceSlotForLaterCards(t *testing.T) {
-	// Dragging original card 6 (index 5) into card 2 leaves cards 1–5
-	// in their original slots after merge, while original cards 7–9
-	// move up to fill the source's old slot.
+func TestMergeReflowTargetIndexUsesPostMergeCardOrder(t *testing.T) {
+	// Original card 6 was merged into card 2. The surviving order is now
+	// 1, 2, 3, 4, 5, 7, 8, 9. Cards 7–9 must resolve to slots 5–7.
+	sets := []*set{
+		{key: "1"},
+		{key: "2"},
+		{key: "3"},
+		{key: "4"},
+		{key: "5"},
+		{key: "7"},
+		{key: "8"},
+		{key: "9"},
+	}
 	for _, tc := range []struct {
-		cardIndex int
-		want      int
+		key  string
+		want int
 	}{
-		{cardIndex: 0, want: 0},
-		{cardIndex: 1, want: 1},
-		{cardIndex: 2, want: 2},
-		{cardIndex: 3, want: 3},
-		{cardIndex: 4, want: 4},
-		{cardIndex: 6, want: 5},
-		{cardIndex: 7, want: 6},
-		{cardIndex: 8, want: 7},
+		{key: "1", want: 0},
+		{key: "2", want: 1},
+		{key: "3", want: 2},
+		{key: "4", want: 3},
+		{key: "5", want: 4},
+		{key: "7", want: 5},
+		{key: "8", want: 6},
+		{key: "9", want: 7},
 	} {
-		if got := mergeReflowTargetIndex(tc.cardIndex, 5); got != tc.want {
-			t.Errorf("mergeReflowTargetIndex(%d, 5) = %d, want %d", tc.cardIndex, got, tc.want)
+		if got := mergeReflowTargetIndex(sets, tc.key); got != tc.want {
+			t.Errorf("mergeReflowTargetIndex(sets, %q) = %d, want %d", tc.key, got, tc.want)
 		}
 	}
 }

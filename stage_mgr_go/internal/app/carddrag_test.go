@@ -57,6 +57,19 @@ func TestDraggedCardDoesNotOverlapBelowTwentyPercent(t *testing.T) {
 	}
 }
 
+
+func TestDraggedCardOverlapHysteresisKeepsMergeTarget(t *testing.T) {
+	st := &cardState{box: ui.Rect{X: 0, Y: 0, W: 100, H: 100}}
+	target := ui.Rect{X: 85, Y: 0, W: 100, H: 100}
+
+	if draggedCardOverlaps(st, target) {
+		t.Fatal("draggedCardOverlaps() = true, want false below the 20% entry threshold")
+	}
+	if !draggedCardOverlapsAt(st, target, 0.10) {
+		t.Fatal("draggedCardOverlapsAt() = false, want true above the 10% merge-retention threshold")
+	}
+}
+
 func TestDraggedCardDoesNotOverlapWhenBoundsAreSeparate(t *testing.T) {
 	st := &cardState{box: ui.Rect{X: 0, Y: 0, W: 100, H: 100}}
 	target := ui.Rect{X: 101, Y: 0, W: 100, H: 100}

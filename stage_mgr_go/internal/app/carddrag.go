@@ -246,22 +246,29 @@ func cardOverlapTarget(d *display, key string, fallback ui.Rect) ui.Rect {
 // draggedCardOverlaps requires the dragged card's central area to overlap
 // the target's inset area, avoiding merges from shallow edge contact.
 func draggedCardOverlaps(st *cardState, target ui.Rect) bool {
-	if st == nil || st.box.W <= 0 || st.box.H <= 0 {
+	if st == nil || st.box.W <= 0 || st.box.H <= 0 || target.W <= 0 || target.H <= 0 {
 		return false
 	}
 	lift := max(st.lift, float32(1))
 	w, h := st.box.W*lift, st.box.H*lift
-	// Use the full visible card bounds: even a partial intersection is
-	// enough to start the merge dwell timer. The target is its last rendered
-	// box, not the possibly-ahead layout destination.
+	// Measure overlap against the full visible bounds. Require the
+	// intersection to cover at least 30% of the smaller card's area.
 	dragged := ui.Rect{
 		X: st.box.X + st.dx + (st.box.W-w)/2,
 		Y: st.box.Y + st.dy + (st.box.H-h)/2,
 		W: w,
 		H: h,
 	}
-	return dragged.X < target.X+target.W && dragged.X+dragged.W > target.X &&
-		dragged.Y < target.Y+target.H && dragged.Y+dragged.H > target.Y
+	left := max(dragged.X, target.X)
+	top := max(dragged.Y, target.Y)
+	right := min(dragged.X+dragged.W, target.X+target.W)
+	bottom := min(dragged.Y+dragged.H, target.Y+target.H)
+	if right <= left || bottom <= top {
+		return false
+	}
+	intersection := (right - left) * (bottom - top)
+	smallerArea := min(dragged.W*dragged.H, target.W*target.H)
+	return intersection >= smallerArea*0.3
 }
 
 // headsAcross reports whether a card of display d's strip, dragged as st

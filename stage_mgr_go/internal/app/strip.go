@@ -465,7 +465,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			dt := now.Sub(s.lastPointerAt).Seconds()
 			if dt > 0 {
 				dx, dy := float64(cur.X-s.lastPointer.X), float64(cur.Y-s.lastPointer.Y)
-				pointerFast = math.Hypot(dx, dy)/dt >= 1600
+				pointerFast = math.Hypot(dx, dy)/dt >= 1200
 			}
 		}
 		s.lastPointer, s.lastPointerAt = cur, now

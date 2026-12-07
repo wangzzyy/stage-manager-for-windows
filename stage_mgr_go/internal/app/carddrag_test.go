@@ -78,3 +78,26 @@ func TestDraggedCardDoesNotOverlapWhenBoundsAreSeparate(t *testing.T) {
 		t.Fatal("draggedCardOverlaps() = true, want false for separate bounds")
 	}
 }
+
+func TestMergeReflowTargetIndexClosesSourceSlotForLaterCards(t *testing.T) {
+	// Dragging original card 6 (index 5) into card 2 leaves cards 1–5
+	// in their original slots after merge, while original cards 7–9
+	// move up to fill the source's old slot.
+	for _, tc := range []struct {
+		cardIndex int
+		want      int
+	}{
+		{cardIndex: 0, want: 0},
+		{cardIndex: 1, want: 1},
+		{cardIndex: 2, want: 2},
+		{cardIndex: 3, want: 3},
+		{cardIndex: 4, want: 4},
+		{cardIndex: 6, want: 5},
+		{cardIndex: 7, want: 6},
+		{cardIndex: 8, want: 7},
+	} {
+		if got := mergeReflowTargetIndex(tc.cardIndex, 5); got != tc.want {
+			t.Errorf("mergeReflowTargetIndex(%d, 5) = %d, want %d", tc.cardIndex, got, tc.want)
+		}
+	}
+}

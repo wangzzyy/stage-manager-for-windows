@@ -594,10 +594,10 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	a.refreshSoon()
 }
 
-// startMergeReflow captures the last rendered bounds of idle cards before
-// arrange changes the layout. The strip interpolates from these exact
-// rectangles to each card's new layout bounds. Cards already participating
-// in another interaction keep their existing motion.
+// startMergeReflow captures every unaffected card's last rendered bounds
+// before arrange changes the layout. A merge commits the new order in one
+// step, so even cards that were just making room for the dragged card must
+// join the same reflow instead of being left at their intermediate slots.
 func (a *App) startMergeReflow(d *display, source, target string, now time.Time) {
 	if d == nil || len(d.sets) == 0 {
 		return
@@ -606,7 +606,7 @@ func (a *App) startMergeReflow(d *display, source, target string, now time.Time)
 		d.cards = make(map[string]*cardState)
 	}
 	for _, card := range d.sets {
-		if card == nil || card.key == source || card.key == target {
+		if card == nil || card.key == source || card.key == target || d.landingOf(card) {
 			continue
 		}
 		st := d.cards[card.key]
@@ -614,22 +614,32 @@ func (a *App) startMergeReflow(d *display, source, target string, now time.Time)
 			st = &cardState{}
 			d.cards[card.key] = st
 		}
-		// Hover, drag, external handoff, return, landing, or another
-		// animation means this card already has motion of its own.
-		if d.landingOf(card) || st.dragging || st.moved || st.external ||
-			st.externalAnimating || st.externalLayer || st.returning || st.over ||
-			st.mergeAnimating || st.poses != nil || st.dx != 0 || st.dy != 0 || st.lift > 1.001 {
+		// External native-window handoffs have their own independent layer
+		// and cannot be safely folded into the strip's card reflow.
+		if st.external || st.externalAnimating || st.externalLayer {
 			continue
 		}
-		// The last rendered box is the true on-screen origin. Cards that
-		// have never been laid out cannot take part in this reflow.
-		if st.box.W <= 0 || st.box.H <= 0 {
+		// Bounds() includes the last frame's drag/hover transform. Starting
+		// from it avoids a jump when we take ownership of the card's motion.
+		from := st.visualBox
+		if from.W <= 0 || from.H <= 0 {
+			from = st.box
+		}
+		if from.W <= 0 || from.H <= 0 {
 			continue
 		}
-		st.mergeFrom = st.box
+		st.mergeFrom = from
 		st.mergeTo = ui.Rect{}
 		st.mergeStarted = now
 		st.mergeAnimating = true
+		// The merge reflow now owns this card's position. Clear transient
+		// drag/return state so it cannot offset or compete with interpolation.
+		st.dragging, st.moved, st.returning = false, false, false
+		st.dx, st.dy = 0, 0
+		st.poses = nil
+		st.follow = followNone
+		st.ox, st.oy = 0, 0
+		st.lift = 1
 	}
 }
 

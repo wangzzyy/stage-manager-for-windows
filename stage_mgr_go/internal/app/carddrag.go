@@ -578,6 +578,7 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 		targetState = &cardState{}
 		d.cards[target] = targetState
 	}
+	targetState.mergeLayoutSlots++
 	targetState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,

@@ -81,6 +81,16 @@ func TestDraggedCardDoesNotOverlapWhenBoundsAreSeparate(t *testing.T) {
 
 
 
+
+func TestMergeDestinationSlotKeepsTargetPosition(t *testing.T) {
+	if got := mergeDestinationSlot(5, 1); got != 2 {
+		t.Fatalf("dragging card 6 onto card 2: destination slot = %d, want 2", got)
+	}
+	if got := mergeDestinationSlot(1, 5); got != 5 {
+		t.Fatalf("dragging card 2 onto card 6: destination slot = %d, want 5", got)
+	}
+}
+
 func TestMergePreviewKeepsReorderSlotsWithoutMovingUnrelatedCards(t *testing.T) {
 	s, _, _ := testStrip(t)
 	s.d.sets = nil

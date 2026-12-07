@@ -650,6 +650,12 @@ func (a *App) startMergeReflow(d *display, source, target string, now time.Time)
 	}
 }
 
+// mergeReflowTargetIndex returns a surviving card's slot in the actual
+// post-merge order. Looking up by key avoids relying on pre-drag indices.
+func mergeReflowTargetIndex(sets []*set, key string) int {
+	return slices.IndexFunc(sets, func(card *set) bool { return card != nil && card.key == key })
+}
+
 // finishMergeReflow assigns destinations using the actual post-merge order.
 // Cards after the source therefore use their compacted indices, rather than
 // their old indices or their temporary drag-placeholder slots.
@@ -657,15 +663,19 @@ func (a *App) finishMergeReflow(d *display) {
 	if d == nil {
 		return
 	}
-	for i, card := range d.sets {
-		if card == nil || i >= len(d.layout.cards) {
+	for _, card := range d.sets {
+		if card == nil {
+			continue
+		}
+		targetIndex := mergeReflowTargetIndex(d.sets, card.key)
+		if targetIndex < 0 || targetIndex >= len(d.layout.cards) {
 			continue
 		}
 		st := d.cards[card.key]
 		if st == nil || !st.mergeAnimating {
 			continue
 		}
-		st.mergeTo = d.layout.cards[i]
+		st.mergeTo = d.layout.cards[targetIndex]
 	}
 }
 

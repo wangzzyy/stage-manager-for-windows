@@ -113,12 +113,15 @@ func TestMergePreviewKeepsReorderSlotsWithoutMovingUnrelatedCards(t *testing.T) 
 			slots, n, order, wantSlots, wantOrder)
 	}
 	for _, i := range []int{0, 1, 3, 4, 5, 6, 7, 8} {
-		if slices.Contains(slots, i) != (i != 2) {
-			t.Fatalf("merge preview slot %d occupancy = %v, want %v; slots=%v", i, slices.Contains(slots, i), i != 2, slots)
+		if !slices.Contains(slots, i) {
+			t.Fatalf("merge preview slot %d is empty, want it occupied; slots=%v", i, slots)
 		}
 	}
-	if slots[2] != 5 {
-		t.Fatalf("held source card layout slot = %d, want its original slot 5 while it follows the pointer", slots[2])
+	if slices.Contains(slots, 2) {
+		t.Fatalf("merge preview destination slot 2 is occupied, want the visible gap; slots=%v", slots)
+	}
+	if slots[5] != 5 {
+		t.Fatalf("held source card layout slot = %d, want its original slot 5 while it follows the pointer", slots[5])
 	}
 }
 

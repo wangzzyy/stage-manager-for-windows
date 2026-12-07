@@ -465,6 +465,7 @@ func (s *strip) leaving(g *set) bool {
 func (s *strip) room() (slots []int, n int, order []int) {
 	d := s.d
 	held, from, to := -1, -1, -1
+	mergePreview := false
 	if c := s.a.cardDrag; c != nil {
 		i := slices.IndexFunc(d.sets, func(set *set) bool { return set.key == c.key })
 		switch {
@@ -476,6 +477,7 @@ func (s *strip) room() (slots []int, n int, order []int) {
 		default:
 			if !c.done {
 				held = i
+				mergePreview = c.aim == aimMerge
 			}
 			if c.to == d {
 				from, to = i, c.at
@@ -483,6 +485,13 @@ func (s *strip) room() (slots []int, n int, order []int) {
 		}
 	}
 	slots, n = makeRoom(len(d.sets), from, to)
+	if mergePreview && held >= 0 {
+		// The held card is still drawn over its merge target, but its old
+		// slot is vacated so every following card closes the gap immediately.
+		for i := held + 1; i < len(slots); i++ {
+			slots[i]--
+		}
+	}
 	order = make([]int, 0, len(d.sets))
 	for i := range d.sets {
 		if i != held {

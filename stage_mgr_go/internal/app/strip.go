@@ -44,6 +44,10 @@ type strip struct {
 	// MyGo starts a new animation at its first target, so that frame must
 	// explicitly establish the off-screen position before AnimateTo runs.
 	revealFromHidden bool
+	// lastPointer and lastPointerAt estimate approach speed at the display edge.
+	lastPointer winapi.Point
+	lastPointerAt time.Time
+	revealFast bool // use a shorter slide-in after a fast pointer approach
 
 	clickThrough bool
 	lastInside   time.Time
@@ -454,6 +458,17 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	}
 	s.wasInside = inside
 	if s.a.settings.Mode == settings.Floating {
+		// Estimate pointer speed from the previous poll. A quick approach
+		// should feel responsive, but still visibly animate into the strip.
+		pointerFast := false
+		if !s.lastPointerAt.IsZero() {
+			dt := now.Sub(s.lastPointerAt).Seconds()
+			if dt > 0 {
+				dx, dy := float64(cur.X-s.lastPointer.X), float64(cur.Y-s.lastPointer.Y)
+				pointerFast = math.Hypot(dx, dy)/dt >= 1600
+			}
+		}
+		s.lastPointer, s.lastPointerAt = cur, now
 		edgeWake := false
 		m := s.d.mon.Monitor
 		x0 := m.Left
@@ -517,6 +532,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		s.wasFullyCovered = fullyCovered
 		if edgeWake {
+			s.revealFast = pointerFast
 			// Reaching the screen edge is an explicit request to reveal the
 			// sidebar again after an overview has lowered it.
 			s.overviewLowered = false

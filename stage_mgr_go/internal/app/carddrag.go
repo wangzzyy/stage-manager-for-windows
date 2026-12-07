@@ -251,15 +251,15 @@ func draggedCardOverlaps(st *cardState, target ui.Rect) bool {
 	}
 	lift := max(st.lift, float32(1))
 	w, h := st.box.W*lift, st.box.H*lift
+	// Use the full visible card bounds: even a partial intersection is
+	// enough to start the merge dwell timer. The target is its last rendered
+	// box, not the possibly-ahead layout destination.
 	dragged := ui.Rect{
 		X: st.box.X + st.dx + (st.box.W-w)/2,
 		Y: st.box.Y + st.dy + (st.box.H-h)/2,
-		W: w * 0.6,
-		H: h * 0.6,
+		W: w,
+		H: h,
 	}
-	dragged.X += (w - dragged.W) / 2
-	dragged.Y += (h - dragged.H) / 2
-	target = ui.Rect{X: target.X + target.W*0.2, Y: target.Y + target.H*0.2, W: target.W*0.6, H: target.H*0.6}
 	return dragged.X < target.X+target.W && dragged.X+dragged.W > target.X &&
 		dragged.Y < target.Y+target.H && dragged.Y+dragged.H > target.Y
 }

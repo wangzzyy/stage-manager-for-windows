@@ -543,6 +543,15 @@ func (a *App) arrange(d *display, groups []*group, now time.Time) {
 		// A strip that lists every stage has the stage's own set in it.
 		s.staged = d.model.OnStage(names[0])
 		d.sets = append(d.sets, s)
+		// A card that has been split no longer owns the empty slots kept
+		// for its absorbed cards. Leaving that history on the surviving
+		// card makes layoutStrip count phantom cards and shrink the whole
+		// strip again on every later split/merge cycle.
+		if len(apps) == 1 {
+			if st := d.cards[s.key]; st != nil {
+				st.mergeLayoutSlots = 0
+			}
+		}
 	}
 	d.onStage = d.onStage[:0]
 	for _, app := range d.model.Stage() {

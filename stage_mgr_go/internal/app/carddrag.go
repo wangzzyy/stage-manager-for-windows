@@ -598,6 +598,16 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 // before arrange changes the layout. A merge commits the new order in one
 // step, so even cards that were just making room for the dragged card must
 // join the same reflow instead of being left at their intermediate slots.
+// mergeReflowTargetIndex returns the slot a card occupies after source is
+// merged into target. Cards before source keep their original slot; cards
+// after source move up one slot to close the source's old position.
+func mergeReflowTargetIndex(cardIndex, sourceIndex int) int {
+	if sourceIndex >= 0 && cardIndex > sourceIndex {
+		return cardIndex - 1
+	}
+	return cardIndex
+}
+
 func (a *App) startMergeReflow(d *display, source, target string, now time.Time) {
 	if d == nil || len(d.sets) == 0 {
 		return
@@ -605,7 +615,8 @@ func (a *App) startMergeReflow(d *display, source, target string, now time.Time)
 	if d.cards == nil {
 		d.cards = make(map[string]*cardState)
 	}
-	for _, card := range d.sets {
+	sourceIndex := slices.IndexFunc(d.sets, func(card *set) bool { return card != nil && card.key == source })
+	for i, card := range d.sets {
 		if card == nil || card.key == source || card.key == target || d.landingOf(card) {
 			continue
 		}
@@ -629,7 +640,14 @@ func (a *App) startMergeReflow(d *display, source, target string, now time.Time)
 			continue
 		}
 		st.mergeFrom = from
+		// Use the pre-merge strip geometry for the destination. Recomputing
+		// an 8-card layout immediately would also change scale/origin, which
+		// can cancel the one-slot movement of cards after the source.
+		targetIndex := mergeReflowTargetIndex(i, sourceIndex)
 		st.mergeTo = ui.Rect{}
+		if targetIndex >= 0 && targetIndex < len(d.layout.cards) {
+			st.mergeTo = d.layout.cards[targetIndex]
+		}
 		st.mergeStarted = now
 		st.mergeAnimating = true
 		// The merge reflow now owns this card's position. Clear transient

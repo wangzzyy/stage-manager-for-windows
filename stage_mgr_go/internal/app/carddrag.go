@@ -591,17 +591,15 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	a.windows = a.cat.Windows()
 	debugf("merge card %q into %q on %s", source.title(), target, d.mon.Device)
 	a.arrange(d, a.groupsOf(d), time.Now())
-	// d.layout still contains the pre-merge slot geometry. Assign targets
-	// against the new d.sets order before the next frame rebuilds the layout.
-	a.finishMergeReflow(d)
+	// The first post-merge paint resolves each destination from the actual
+	// layout box passed to card(), not the previous frame's cached layout.
 	a.redraw()
 	a.refreshSoon()
 }
 
 // startMergeReflow captures every unaffected card's last rendered bounds
-// before arrange rebuilds the list. Destinations are assigned only after
-// arrange, from the new card order, so cards shifted by the drag placeholder
-// and cards beyond the source settle into their actual post-merge slots.
+// before arrange rebuilds the list. card() resolves each destination lazily
+// from its actual post-merge layout box on the first paint.
 
 func (a *App) startMergeReflow(d *display, source, target string, now time.Time) {
 	if d == nil || len(d.sets) == 0 {

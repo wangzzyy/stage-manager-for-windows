@@ -252,7 +252,7 @@ func draggedCardOverlaps(st *cardState, target ui.Rect) bool {
 	lift := max(st.lift, float32(1))
 	w, h := st.box.W*lift, st.box.H*lift
 	// Measure overlap against the full visible bounds. Require the
-	// intersection to cover at least 30% of the smaller card's area.
+	// intersection to cover at least 20% of the smaller card's area.
 	dragged := ui.Rect{
 		X: st.box.X + st.dx + (st.box.W-w)/2,
 		Y: st.box.Y + st.dy + (st.box.H-h)/2,
@@ -268,7 +268,7 @@ func draggedCardOverlaps(st *cardState, target ui.Rect) bool {
 	}
 	intersection := (right - left) * (bottom - top)
 	smallerArea := min(dragged.W*dragged.H, target.W*target.H)
-	return intersection >= smallerArea*0.3
+	return intersection >= smallerArea*0.2
 }
 
 // headsAcross reports whether a card of display d's strip, dragged as st

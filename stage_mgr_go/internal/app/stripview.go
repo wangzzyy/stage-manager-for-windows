@@ -52,6 +52,10 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// Keep one trailing layout slot for each card absorbed by this card.
+	// This preserves the strip's scale/origin after a merge, so the remaining
+	// cards close the gap without resizing or shifting the leading cards.
+	mergeLayoutSlots int
 	// A card switches from its still to live DWM content only after
 	// remaining hovered for the configured delay, independent of tilt.
 	thumbDelayTimer      *time.Timer
@@ -251,10 +255,26 @@ func (s *strip) view(c *ui.Context) {
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
 	line := layoutLineup(len(staged), w, h, right)
-	l := layoutStrip(len(d.sets), w, h, d.scroll, gap, p, line.extent, at, right)
+	// A merge removes a card from the model, but the strip keeps its old
+	// slot count as trailing empty space. That way the remaining cards keep
+	// the same scale and origin while every card after the source moves up.
+	mergeSlots := 0
+	for _, card := range d.sets {
+		if st := d.cards[card.key]; st != nil {
+			mergeSlots += st.mergeLayoutSlots
+		}
+	}
+	layoutCount := len(d.sets) + mergeSlots
+	l := layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	if d.scroll > l.maxScroll(h) {
 		d.scroll = l.maxScroll(h)
-		l = layoutStrip(len(d.sets), w, h, d.scroll, gap, p, line.extent, at, right)
+		l = layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
+		if len(l.cards) > len(d.sets) {
+			l.cards = l.cards[:len(d.sets)]
+		}
 	}
 	d.layout = l
 	slots, n, order := s.room()

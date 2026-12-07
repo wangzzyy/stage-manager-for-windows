@@ -79,6 +79,28 @@ func TestDraggedCardDoesNotOverlapWhenBoundsAreSeparate(t *testing.T) {
 	}
 }
 
+
+
+func TestMergePreviewKeepsReorderSlotsWithoutMovingUnrelatedCards(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.d.sets = nil
+	for i := 1; i <= 9; i++ {
+		s.d.sets = append(s.d.sets, &set{key: string(rune('0' + i))})
+	}
+	// Original card 6 is being dragged to the slot immediately after card 2.
+	// While merge is armed, that exact sorting layout must remain in place:
+	// card 6 overlays card 2, slot 2 is empty, cards 3-5 stay in slots 3-5,
+	// and cards 7-9 stay in slots 6-8.
+	s.a.cardDrag = &cardDrag{from: s.d, key: "6", aim: aimMerge, to: s.d, at: 2}
+	slots, n, order := s.room()
+	wantSlots := []int{0, 1, 3, 4, 5, 5, 6, 7, 8}
+	wantOrder := []int{0, 1, 2, 3, 4, 6, 7, 8, 5}
+	if !slices.Equal(slots, wantSlots) || n != 9 || !slices.Equal(order, wantOrder) {
+		t.Fatalf("merge preview: slots %v of %d, order %v; want %v of 9, order %v",
+			slots, n, order, wantSlots, wantOrder)
+	}
+}
+
 func TestMergeReflowTargetIndexUsesPostMergeCardOrder(t *testing.T) {
 	// Original card 6 was merged into card 2. The surviving order is now
 	// 1, 2, 3, 4, 5, 7, 8, 9. Cards 7–9 must resolve to slots 5–7.

@@ -153,13 +153,28 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 	i := slices.IndexFunc(d.sets, func(s *set) bool { return s.key == g.key })
 	cur := winapi.Cursor()
 	target := ""
-	for j, other := range d.sets {
-		if j == i || j >= len(d.layout.cards) {
-			continue
+	// Once the dwell timer has armed a merge, keep that target through
+	// small animation-driven changes in the rendered overlap. Use a lower
+	// release threshold than the 20% needed to enter a merge, so the
+	// target cannot flicker as its card settles or lifts.
+	if c.aim == aimMerge && c.hoverKey != "" {
+		for j, other := range d.sets {
+			if other.key == c.hoverKey && j != i && j < len(d.layout.cards) &&
+				draggedCardOverlapsAt(st, cardOverlapTarget(d, other.key, d.layout.cards[j]), 0.10) {
+				target = other.key
+				break
+			}
 		}
-		if draggedCardOverlaps(st, cardOverlapTarget(d, other.key, d.layout.cards[j])) {
-			target = other.key
-			break
+	}
+	if target == "" {
+		for j, other := range d.sets {
+			if j == i || j >= len(d.layout.cards) {
+				continue
+			}
+			if draggedCardOverlaps(st, cardOverlapTarget(d, other.key, d.layout.cards[j])) {
+				target = other.key
+				break
+			}
 		}
 	}
 	if target != c.hoverKey {
@@ -246,6 +261,10 @@ func cardOverlapTarget(d *display, key string, fallback ui.Rect) ui.Rect {
 // draggedCardOverlaps requires the dragged card's central area to overlap
 // the target's inset area, avoiding merges from shallow edge contact.
 func draggedCardOverlaps(st *cardState, target ui.Rect) bool {
+	return draggedCardOverlapsAt(st, target, 0.20)
+}
+
+func draggedCardOverlapsAt(st *cardState, target ui.Rect, threshold float32) bool {
 	if st == nil || st.box.W <= 0 || st.box.H <= 0 || target.W <= 0 || target.H <= 0 {
 		return false
 	}
@@ -268,7 +287,7 @@ func draggedCardOverlaps(st *cardState, target ui.Rect) bool {
 	}
 	intersection := (right - left) * (bottom - top)
 	smallerArea := min(dragged.W*dragged.H, target.W*target.H)
-	return intersection >= smallerArea*0.2
+	return intersection >= smallerArea*threshold
 }
 
 // headsAcross reports whether a card of display d's strip, dragged as st

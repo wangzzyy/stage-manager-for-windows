@@ -931,6 +931,29 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	l.pace.frame(l.win)
 	return true
 }
+
+// cancelDragIntoCard removes a landing overlay when native move-loop
+// cancellation or real-HWND parking fails. The actual window stays visible;
+// the static card is revealed instead of presenting a false completed flight.
+func (f *flights) cancelDragIntoCard(h winapi.HWND) {
+	for _, l := range f.layers {
+		landing := l.landing
+		if landing == nil || landing.hwnd != h { continue }
+		l.landing = nil
+		if landing.d != nil && landing.d.strip != nil {
+			if card := landing.d.card(landing.key); card != nil {
+				card.externalLayer = false
+				card.externalPresented = false
+				card.externalAnimating = false
+			}
+			landing.d.strip.win.Invalidate()
+		}
+		l.win.Invalidate()
+		f.hideLater(l)
+		return
+	}
+}
+
 // dragged shows the windows of a card being dragged out of display d's
 // strip where they are now: on d's layer, and on that of every other
 // display they reach, as they are dragged toward its strip.

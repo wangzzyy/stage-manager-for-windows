@@ -91,7 +91,15 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.peekEnd()
 			return
 		}
+		// A destroyed HWND ends its drag transaction. Do not let a delayed
+		// dwell timer or restarted native loop act on a later drag session.
+		if g := a.drag; g != nil && g.h == h {
+			if g.dwell != nil { g.dwell.Stop() }
+			if g.transitionsDisabled { winapi.SetTransitionsDisabled(h, false) }
+			a.drag = nil
+		}
 		delete(a.handoffHidden, h)
+		a.park.Forget(h)
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
 		if until, ok := a.handoffHidden[h]; ok {
@@ -420,6 +428,13 @@ func (a *App) poll() {
 	}
 	cur := winapi.Cursor()
 	now := time.Now()
+	// Recover a missed MOVE-SIZE-START on maximized/Snap paths where a shell
+	// or helper thread, rather than the foreground thread, owns the loop.
+	if a.drag == nil && winapi.LeftButtonDown() {
+		if h := winapi.MoveSizeWindow(); h != 0 { a.startDrag(h) }
+	}
+	// Location-change notifications can be sparse during the native loop.
+	if a.drag != nil { a.dragOver() }
 	a.watchTaskbar(cur)
 	for _, d := range a.displays {
 		if d.strip != nil {

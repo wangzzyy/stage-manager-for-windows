@@ -17,15 +17,25 @@ const dwell = 150 * time.Millisecond
 // end.
 type drag struct {
 	h    winapi.HWND
-	from winapi.Rect // where it was as the move began
-	home *display    // the display it was on then
-	// at is the display it is over, since since; over the one whose stage
-	// made way for it, and stage what was on that stage.
+	from winapi.Rect // card home rectangle, not necessarily the live drag rectangle
+	home *display
+	state windowDragState
+
 	at, over *display
-	since    time.Time
-	stage    []string
-	dwell    *time.Timer
-	toStrip  bool // the strip handoff has begun; ignore the eventual move-size-end
+	since time.Time
+	stage []string
+	dwell *time.Timer
+	toStrip bool
+
+	// Fullscreen normalization starts a fresh native caption loop, then
+	// rejoins this same drag session and the common handoff path.
+	restartPending bool
+	captureAtDragStart bool
+	dragStartCaptureDone bool
+	dragStartCaptureOK bool
+	dragStartCaptureWaiters []func(bool)
+	transitionsDisabled bool
+	originStage []string
 }
 
 // startDrag follows window h, which the user began to move.
@@ -36,11 +46,43 @@ func (a *App) startDrag(h winapi.HWND) {
 		debugf("drag %x ignored: excluded", h)
 		return
 	}
-	if a.drag != nil && a.drag.dwell != nil {
-		a.drag.dwell.Stop()
+	// Reuse the original snapshot when a borderless fullscreen gesture
+	// restarts as a native caption drag.
+	if previous := a.drag; previous != nil && previous.h == h && previous.restartPending {
+		previous.restartPending = false
+		previous.state.NativeRestarted = true
+		previous.at = a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
+		previous.since = time.Now()
+		debugf("fullscreen drag resumed through shared session %x", h)
+		return
 	}
+	if a.drag != nil {
+		if a.drag.dwell != nil { a.drag.dwell.Stop() }
+		if a.drag.transitionsDisabled { winapi.SetTransitionsDisabled(a.drag.h, false) }
+	}
+	state := captureWindowDragState(h)
 	home := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
-	a.drag = &drag{h: h, from: winapi.WindowRect(h), home: home, at: home}
+	g := &drag{h:h, from:state.homeRect(), home:home, at:home, state:state}
+	if state.WasMaximized {
+		winapi.SetTransitionsDisabled(h, true)
+		g.transitionsDisabled = true
+	}
+	if state.WasMaximized || state.WasFullscreen {
+		g.captureAtDragStart = true
+		before := time.Time{}
+		if still := a.media.still(h); still != nil { before = still.at }
+		a.media.capture([]winapi.HWND{h}, true, true, 2*time.Second, func() {
+			still := a.media.still(h)
+			g.dragStartCaptureOK = still != nil && still.at.After(before)
+			g.dragStartCaptureDone = true
+			waiters := g.dragStartCaptureWaiters
+			g.dragStartCaptureWaiters = nil
+			for _, waiter := range waiters { waiter(g.dragStartCaptureOK) }
+		})
+	}
+	a.drag = g
+	debugf("move-size start %x rect=%v frame=%v maximized=%v snapped=%v fullscreen=%v placement=%v",
+		h,state.OriginalRect,state.OriginalFrame,state.WasMaximized,state.WasSnapped,state.WasFullscreen,state.PlacementValid)
 }
 
 // dragOver makes way for a window dragged onto another display, as macOS
@@ -55,16 +97,33 @@ func (a *App) dragOver() {
 	// window for one of the stage it leaves, and park it under the pointer.
 	// Not by its size: crossing to a display of another DPI resizes it.
 	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(g.h)))
-	if d != g.at {
-		g.at, g.since = d, time.Now()
+	if d != g.at { g.at, g.since = d, time.Now() }
+	// Windows restores maximized caption drags automatically. Retain the
+	// first normal-size rectangle as the card's home; keep the original
+	// WINDOWPLACEMENT separately for restoration after the card is opened.
+	if g.state.WasMaximized && g.state.RestoredRect.Empty() && !winapi.IsZoomed(g.h) && !winapi.IsIconic(g.h) {
+		if r := winapi.WindowRect(g.h); !r.Empty() {
+			g.state.RestoredRect = r
+			debugf("maximized drag restored %x to %v",g.h,r)
+		}
+	}
+	if g.state.WasMaximized && !g.state.NativeRestarted && !g.state.RestoredRect.Empty() && winapi.LeftButtonDown() {
+		// Restart once after Windows converts the maximized window to its
+		// normal-size drag rectangle, then continue through this same session.
+		if a.restartNativeDrag(g,g.state.RestoredRect,"maximized") { return }
+		return
 	}
 	// Preserve the native drag gesture, but begin the card handoff as soon
 	// as the pointer reaches a visible strip. The flight covers the live HWND
 	// before its handoff callback ends the native move loop and parks it.
 	if strip := a.stripUnder(winapi.Cursor()); strip != nil && !g.toStrip {
-		if a.beginDraggedStripDrop(g, strip) {
+		if g.state.WasFullscreen && !g.state.NativeRestarted && winapi.LeftButtonDown() {
+			// Normalize the native gesture only. The restarted loop re-enters
+			// this same dragOver and common window-to-card handoff.
+			if a.restartNativeDrag(g,g.state.FullscreenNormal,"fullscreen") { return }
 			return
 		}
+		if a.beginDraggedStripDrop(g, strip) { return }
 	}
 	if d == g.over {
 		return
@@ -107,22 +166,25 @@ func (a *App) dragOver() {
 func (a *App) windowMoved(h winapi.HWND) {
 	g := a.drag
 	moved := g != nil && g.h == h
+	if moved && g.restartPending {
+		// CancelMoveSize ends the first fullscreen loop before the replacement
+		// caption loop posts its own MOVE-SIZE-START notification.
+		return
+	}
 	if moved && g.toStrip {
-		// The handoff may cancel the native move loop, or the user may
-		// release while the captured flight is being prepared.
-		if g.dwell != nil {
-			g.dwell.Stop()
-		}
+		if g.dwell != nil { g.dwell.Stop() }
+		if g.transitionsDisabled { winapi.SetTransitionsDisabled(h, false) }
 		a.drag = nil
 		return
 	}
 	if moved {
-		// Where it was let go.
+		// Where it was let go. dragOver may already have started the common
+		// strip handoff or restarted the native gesture.
 		a.dragOver()
+		if g.toStrip || g.restartPending { return }
 	}
-	if g != nil && g.dwell != nil {
-		g.dwell.Stop()
-	}
+	if g != nil && g.dwell != nil { g.dwell.Stop() }
+	if g != nil && g.transitionsDisabled { winapi.SetTransitionsDisabled(h, false) }
 	a.drag = nil
 	if !moved {
 		// A move whose start went unseen.
@@ -154,8 +216,8 @@ func (a *App) windowMoved(h winapi.HWND) {
 		origin := winapi.FrameBounds(h)
 		if d == g.home && slices.Contains(a.heading(d), key) {
 			// A resize that ends over the strip is not a drag into it.
-			if r := winapi.WindowRect(h); r.W() == g.from.W() && r.H() == g.from.H() {
-				a.sendDraggedToStrip(d, w, slices.DeleteFunc(a.heading(d), func(app string) bool { return app == key }), g.from, origin, false)
+			if r := winapi.WindowRect(h); r.W() == g.state.homeRect().W() && r.H() == g.state.homeRect().H() {
+				a.sendDraggedToStrip(d, w, slices.DeleteFunc(a.heading(d), func(app string) bool { return app == key }), g.state.homeRect(), origin, false, g)
 				return
 			}
 		}
@@ -164,11 +226,17 @@ func (a *App) windowMoved(h winapi.HWND) {
 			if d != g.over {
 				stage = a.heading(d)
 			}
+			g.originStage = slices.Clone(a.heading(g.home))
 			a.leave(g.home, w)
-			fit := winapi.FitInto(w.Frame, d.mon.Handle)
-			x, y := w.Rect.Left+fit.Left-w.Frame.Left, w.Rect.Top+fit.Top-w.Frame.Top
-			home := winapi.Rect{Left: x, Top: y, Right: x + w.Rect.W(), Bottom: y + w.Rect.H()}
-			a.sendDraggedToStrip(d, w, slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key }), home, origin, false)
+			var home winapi.Rect
+			if g.state.WasMaximized || g.state.WasSnapped || g.state.WasFullscreen {
+				home = winapi.FitInto(g.state.homeRect(), d.mon.Handle)
+			} else {
+				fit := winapi.FitInto(w.Frame, d.mon.Handle)
+				x, y := w.Rect.Left+fit.Left-w.Frame.Left, w.Rect.Top+fit.Top-w.Frame.Top
+				home = winapi.Rect{Left:x,Top:y,Right:x+w.Rect.W(),Bottom:y+w.Rect.H()}
+			}
+			a.sendDraggedToStrip(d, w, slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key }), home, origin, false, g)
 			return
 		}
 	}
@@ -200,28 +268,27 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 	var home winapi.Rect
 	var stage []string
 	if d == g.home {
-		// A same-display strip drop is a move, not a resize, and only applies
-		// to a window belonging to that strip.
-		if !slices.Contains(a.heading(d), key) {
-			return false
+		if !slices.Contains(a.heading(d), key) { return false }
+		if !g.state.WasMaximized && !g.state.WasSnapped && !g.state.WasFullscreen {
+			if r := winapi.WindowRect(g.h); r.W() != g.from.W() || r.H() != g.from.H() { return false }
 		}
-		if r := winapi.WindowRect(g.h); r.W() != g.from.W() || r.H() != g.from.H() {
-			return false
-		}
-		home = g.from
+		home = g.state.homeRect()
 		stage = slices.DeleteFunc(a.heading(d), func(app string) bool { return app == key })
 	} else {
 		if !a.settings.HideInactive {
 			return false
 		}
 		stage = g.stage
-		if d != g.over {
-			stage = a.heading(d)
-		}
+		if d != g.over { stage = a.heading(d) }
+		g.originStage = slices.Clone(a.heading(g.home))
 		a.leave(g.home, w)
-		fit := winapi.FitInto(w.Frame, d.mon.Handle)
-		x, y := w.Rect.Left+fit.Left-w.Frame.Left, w.Rect.Top+fit.Top-w.Frame.Top
-		home = winapi.Rect{Left: x, Top: y, Right: x + w.Rect.W(), Bottom: y + w.Rect.H()}
+		if g.state.WasMaximized || g.state.WasSnapped || g.state.WasFullscreen {
+			home = winapi.FitInto(g.state.homeRect(), d.mon.Handle)
+		} else {
+			fit := winapi.FitInto(w.Frame, d.mon.Handle)
+			x, y := w.Rect.Left+fit.Left-w.Frame.Left, w.Rect.Top+fit.Top-w.Frame.Top
+			home = winapi.Rect{Left:x,Top:y,Right:x+w.Rect.W(),Bottom:y+w.Rect.H()}
+		}
 		stage = slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key })
 	}
 	g.toStrip = true
@@ -234,7 +301,7 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 	// the pointer and can still be sorted, moved, joined, or merged before
 	// the user releases the mouse.
 	a.beginWindowCardDrag(d, key)
-	a.sendDraggedToStrip(d, w, stage, home, origin, true)
+	a.sendDraggedToStrip(d, w, stage, home, origin, true, g)
 	return true
 }
 
@@ -297,10 +364,11 @@ func (a *App) stripUnder(p winapi.Point) *display {
 // sendDraggedToStrip prepares a card handoff. For an ordinary release the
 // native move loop has already ended; for an in-drag handoff it is cancelled
 // only after the flight layer has drawn its first frame over the real window.
-func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool) {
+func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, session *drag) {
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. In particular, Invalidate alone is only a paint request.
+	var rollback func(string)
 	handoff := func() {
 			// The first flight frame now covers the live window. End an active
 		// native move loop only after that frame exists, so Windows cannot
@@ -312,7 +380,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
-			debugf("drag into card: could not end native move loop for %v; leaving HWND untouched", w.HWND)
+			rollback("native move loop could not be cancelled")
 			return
 		}
 		if cancelMove && !liveWindow.Empty() {
@@ -350,20 +418,22 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		if a.settings.HideInactive {
 			parked = a.parkWindow(w.HWND, false)
 			if parked {
-				// The drop's intended home may differ from the live rectangle
-				// sampled after the native move loop. Keep the normal parking
-				// spot, but make the restore position match the card handoff.
+				// Keep PR #98's single parking path; attach the state-specific
+				// restore policy only after the real HWND is safely parked.
 				a.park.Rehome(w.HWND, home)
+				if session != nil { a.rememberDragRestore(w.HWND, session.state, home, d) }
 			}
 		}
 		if !parked {
-			// With hiding disabled, or if parking fails, leave the real window
-			// visible at its intended home. The native move loop has ended, so
-			// no special hide/cancel/show sequence is needed.
-			winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
+			// With hiding disabled, keep the real HWND at home and let the
+			// card represent it. If hiding was requested but parking failed,
+			// abort the overlay flight instead of claiming a successful handoff.
+			winapi.SetWindowPos(w.HWND,0,home.Left,home.Top,0,0,
 				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+			if session != nil { a.restoreDragStateNow(w.HWND,session.state,home,d) }
 			if a.settings.HideInactive {
-				debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+				rollback("real HWND could not be parked")
+				return
 			}
 		}
 	}
@@ -372,6 +442,23 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	// it immediately rather than waiting for a fresh capture before showing
 	// the handoff animation.
 	from := poseOf(origin)
+	targetStageBefore := slices.Clone(a.heading(d))
+	rollback = func(reason string) {
+		debugf("drag into card: rolling back failed handoff for %v: %s",w.HWND,reason)
+		d.model.Switch(targetStageBefore,time.Now())
+		if session != nil && session.home != nil && session.home != d && session.originStage != nil {
+			session.home.model.Switch(session.originStage,time.Now())
+		}
+		if a.flights != nil { a.flights.cancelDragIntoCard(w.HWND) }
+		if card := d.card(a.groupKey(w)); card != nil {
+			card.externalLayer,card.externalPresented,card.externalAnimating = false,false,false
+		}
+		if session != nil && session.transitionsDisabled { winapi.SetTransitionsDisabled(w.HWND,false) }
+		a.setCardDrag(nil)
+		a.windows = a.cat.Windows()
+		a.refresh()
+		a.redraw()
+	}
 	d.model.Switch(next, time.Now())
 	// Suppress the destination's real strip card before refresh can draw it.
 	// Previously refresh presented the resting card before the async capture
@@ -387,23 +474,23 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	a.windows = a.cat.Windows()
 	a.refresh()
 
-	startFlight := func() bool {
-		return a.flights != nil && a.flights.dragIntoCard(d, w, from, handoff)
-	}
-	// Capture only the dragged HWND. A desktop BitBlt is not a window
-	// capture: it includes whichever windows happen to overlap its rectangle.
-	// Use the window's PrintWindow capture path and let its timeout keep a
-	// hung application from holding up the handoff.
-	a.media.capture([]winapi.HWND{w.HWND}, true, false, 300*time.Millisecond, func() {
-		if !startFlight() {
-			// No overlay will take over; restore the real card after a failed
-			// capture so externalLayer cannot leave it permanently invisible.
-			card.externalLayer = false
-			card.externalPresented = false
-			debugf("drag into card: capture produced no drawable animation; restored real card")
+	startFlight := func(captured bool) {
+		if !captured || a.flights == nil || !a.flights.dragIntoCard(d, w, from, handoff) {
+			rollback("window capture or flight layer could not be prepared")
+			return
 		}
 		a.redraw()
-	})
+	}
+	if session != nil && session.captureAtDragStart {
+		if session.dragStartCaptureDone {
+			startFlight(session.dragStartCaptureOK)
+		} else {
+			session.dragStartCaptureWaiters = append(session.dragStartCaptureWaiters, startFlight)
+		}
+	} else {
+		// Capture only the dragged HWND, never the desktop behind it.
+		a.media.capture([]winapi.HWND{w.HWND}, true, false, 300*time.Millisecond, func() { startFlight(true) })
+	}
 }
 
 // sendToStrip takes the app of a window dragged into a display's strip off

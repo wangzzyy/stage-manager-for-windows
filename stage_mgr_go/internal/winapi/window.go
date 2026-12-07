@@ -315,6 +315,28 @@ type guiThreadInfo struct {
 	CaretRect Rect
 }
 
+// MoveSizeWindow finds the HWND participating in a native move/size loop on
+// any GUI thread. The foreground thread is not necessarily the dragged
+// window's owner (for example, shell/helper activation paths).
+func MoveSizeWindow() HWND {
+	getInfo := syscall.NewLazyDLL("user32.dll").NewProc("GetGUIThreadInfo")
+	seen := make(map[uint32]bool)
+	var moving HWND
+	EnumWindows(func(h HWND) bool {
+		_, tid := ProcessID(h)
+		if tid == 0 || seen[tid] { return true }
+		seen[tid] = true
+		info := guiThreadInfo{Size: uint32(unsafe.Sizeof(guiThreadInfo{}))}
+		if r, _, _ := getInfo.Call(uintptr(tid), uintptr(unsafe.Pointer(&info))); r != 0 && info.MoveSize != 0 {
+			moving = Root(info.MoveSize)
+			return false
+		}
+		return true
+	})
+	return moving
+}
+
+
 // CancelMoveSize asks Windows to end its native modal move/size loop and
 // waits until the owning GUI thread confirms that the loop has actually
 // ended. WM_CANCELMODE can return before the modal loop has unwound; moving
@@ -368,6 +390,8 @@ func Close(h HWND) {
 	procPostMessageW.Call(uintptr(h), wmClose, 0, 0)
 }
 
+// WINDOWPLACEMENT is the exact 44-byte Win32 structure. The trailing
+// Device field found in older implementations is not part of the ABI.
 type windowPlacement struct {
 	Length         uint32
 	Flags          uint32
@@ -375,8 +399,107 @@ type windowPlacement struct {
 	MinPosition    Point
 	MaxPosition    Point
 	NormalPosition Rect
-	Device         Rect
 }
+
+// WindowPlacementSnapshot is the complete native placement state. NormalPosition
+// is in workspace coordinates for ordinary top-level windows.
+type WindowPlacementSnapshot struct {
+	Flags          uint32
+	ShowCmd        uint32
+	MinPosition    Point
+	MaxPosition    Point
+	NormalPosition Rect
+}
+
+func CaptureWindowPlacement(h HWND) (WindowPlacementSnapshot, bool) {
+	if !IsWindow(h) { return WindowPlacementSnapshot{}, false }
+	wp := windowPlacement{Length: uint32(unsafe.Sizeof(windowPlacement{}))}
+	if !boolCall(procGetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) {
+		return WindowPlacementSnapshot{}, false
+	}
+	return WindowPlacementSnapshot{Flags: wp.Flags, ShowCmd: wp.ShowCmd, MinPosition: wp.MinPosition,
+		MaxPosition: wp.MaxPosition, NormalPosition: wp.NormalPosition}, !wp.NormalPosition.Empty()
+}
+
+func SetWindowPlacementSnapshot(h HWND, snapshot WindowPlacementSnapshot) bool {
+	if !IsWindow(h) || snapshot.NormalPosition.Empty() { return false }
+	wp := windowPlacement{Length: uint32(unsafe.Sizeof(windowPlacement{})), Flags: snapshot.Flags,
+		ShowCmd: snapshot.ShowCmd, MinPosition: snapshot.MinPosition, MaxPosition: snapshot.MaxPosition,
+		NormalPosition: snapshot.NormalPosition}
+	return boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp)))
+}
+
+// NormalRect returns the saved non-maximized rectangle in physical screen
+// coordinates, including while the live HWND is maximized.
+// Placement coordinates are relative to the monitor work area for ordinary
+// top-level windows. Do not pass NormalPosition to MonitorFromRect: it is in
+// workspace coordinates, not physical screen coordinates.
+func placementToScreen(r Rect, m Monitor, toolWindow bool) Rect {
+	if !toolWindow {
+		r = r.Offset(m.Work.Left-m.Monitor.Left, m.Work.Top-m.Monitor.Top)
+	}
+	return r
+}
+
+func screenToPlacement(r Rect, m Monitor, toolWindow bool) Rect {
+	if !toolWindow {
+		r = r.Offset(m.Monitor.Left-m.Work.Left, m.Monitor.Top-m.Work.Top)
+	}
+	return r
+}
+
+func placementAtScreenPoint(normal Rect, source, target Monitor, p Point, toolWindow bool) Rect {
+	screen := placementToScreen(normal,source,toolWindow)
+	screen = screen.Offset(p.X-screen.Left,p.Y-screen.Top)
+	return screenToPlacement(screen,target,toolWindow)
+}
+
+// NormalRect returns the saved non-maximized rectangle in physical screen
+// coordinates, including while the live HWND is maximized.
+func NormalRect(h HWND) (Rect, bool) {
+	snapshot, ok := CaptureWindowPlacement(h)
+	if !ok { return Rect{}, false }
+	m := MonitorInfo(MonitorFromWindow(h))
+	r := placementToScreen(snapshot.NormalPosition, m, ExStyle(h)&WsExToolWindow != 0)
+	return r, !r.Empty()
+}
+
+func ShowMaximizedPlacementNoActivate(h HWND, snapshot WindowPlacementSnapshot) bool {
+	if !IsWindow(h) || snapshot.NormalPosition.Empty() { return false }
+	wp := windowPlacement{Length: uint32(unsafe.Sizeof(windowPlacement{})), Flags: snapshot.Flags,
+		ShowCmd: 1, MinPosition: snapshot.MinPosition, MaxPosition: snapshot.MaxPosition,
+		NormalPosition: snapshot.NormalPosition}
+	if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { return false }
+	wp.ShowCmd = 3
+	if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { return false }
+	return boolCall(procSetWindowPos, uintptr(h), 0, 0, 0, 0, 0,
+		uintptr(SwpNoMove|SwpNoSize|SwpNoZOrder|SwpNoActivate|SwpShowWindow))
+}
+
+// ShowSnappedRectNoActivate restores the observable snap-cell geometry.
+// Windows does not expose a supported API for reconstructing Snap Group membership.
+func ShowSnappedRectNoActivate(h HWND, rect Rect) bool {
+	if !IsWindow(h) || rect.Empty() { return false }
+	return SetWindowPos(h, 0, rect.Left, rect.Top, rect.W(), rect.H(),
+		SwpNoZOrder|SwpNoActivate|SwpFrameChanged|SwpShowWindow)
+}
+
+func ShowSnappedPlacementNoActivate(h HWND, snapshot WindowPlacementSnapshot, rect Rect) bool {
+	if !IsWindow(h) || rect.Empty() { return false }
+	if !snapshot.NormalPosition.Empty() {
+		wp := windowPlacement{Length: uint32(unsafe.Sizeof(windowPlacement{})), Flags: snapshot.Flags,
+			ShowCmd: 1, MinPosition: snapshot.MinPosition, MaxPosition: snapshot.MaxPosition,
+			NormalPosition: snapshot.NormalPosition}
+		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { return false }
+	}
+	return ShowSnappedRectNoActivate(h, rect)
+}
+
+func ShowFullscreenRectNoActivate(h HWND, rect Rect) bool {
+	return ShowSnappedRectNoActivate(h, rect)
+}
+
+func MaximizeNoActivate(h HWND) { procShowWindowAsync.Call(uintptr(h), 3) }
 
 // RestoredRect returns where a minimized window goes back to, in screen
 // coordinates, and whether it returns maximized.
@@ -386,17 +509,12 @@ func RestoredRect(h HWND) (r Rect, maximized bool, ok bool) {
 		return Rect{}, false, false
 	}
 	const restoreToMaximized = 0x2
-	n := wp.NormalPosition
-	mon := MonitorFromRect(n)
-	mi := monitorInfo(mon)
+	mi := MonitorInfo(MonitorFromWindow(h))
+	n := placementToScreen(wp.NormalPosition, mi, ExStyle(h)&WsExToolWindow != 0)
 	if wp.Flags&restoreToMaximized != 0 {
 		return mi.Work, true, true
 	}
-	// Placement is in workspace coordinates unless the window is a tool window.
-	if ExStyle(h)&WsExToolWindow == 0 {
-		n = n.Offset(mi.Work.Left-mi.Monitor.Left, mi.Work.Top-mi.Monitor.Top)
-	}
-	return n, false, true
+	return n, false, !n.Empty()
 }
 
 // MoveRestored changes where a minimized window goes back to, p in screen
@@ -407,14 +525,9 @@ func MoveRestored(h HWND, p Point) bool {
 	if IsHung(h) || !boolCall(procGetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) {
 		return false
 	}
-	n := wp.NormalPosition
-	at := n.Offset(p.X-n.Left, p.Y-n.Top)
-	// Placement is in workspace coordinates unless the window is a tool window.
-	if ExStyle(h)&WsExToolWindow == 0 {
-		mi := monitorInfo(MonitorFromRect(at))
-		at = at.Offset(mi.Monitor.Left-mi.Work.Left, mi.Monitor.Top-mi.Work.Top)
-	}
-	wp.NormalPosition = at
+	source := MonitorInfo(MonitorFromWindow(h))
+	target := MonitorInfo(MonitorFromPoint(p))
+	wp.NormalPosition = placementAtScreenPoint(wp.NormalPosition,source,target,p,ExStyle(h)&WsExToolWindow != 0)
 	if wp.ShowCmd == swShowMinimized {
 		wp.ShowCmd = swShowMinNoActive
 	}

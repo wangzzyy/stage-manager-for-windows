@@ -771,7 +771,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	}
 	tiltAnimation := ui.Smooth
 	tiltAnimation.Spring.Duration = time.Duration(float64(tiltAnimation.Spring.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
-	if !mergeFrame {\n\t\ttilt = el.AnimateTo("tilt", tilt, tiltAnimation)\n\t}
+	if !mergeFrame {
+		tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
+	}
 	lift := float32(1)
 	switch {
 	case held && !st.moved && !g.staged:
@@ -788,7 +790,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if drag := a.cardDrag; drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == g.key {
 		lift = 1.12
 	}
-	if mergeFrame {\n\t\tlift = 1\n\t} else {\n\t\tlift = el.AnimateTo("lift", lift, ui.Snappy)\n\t}
+	if mergeFrame {
+		lift = 1
+	} else {
+		lift = el.AnimateTo("lift", lift, ui.Snappy)
+	}
 	st.tilt, st.lift = tilt, lift
 	var ox, oy float32
 	// Moved up or down the strip, the card stays in it, whatever way the

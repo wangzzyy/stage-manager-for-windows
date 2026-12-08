@@ -404,6 +404,9 @@ func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
 // parkWindow uses PR #93's two-pixel edge parking only while continuous
 // correction is enabled. Turning it off restores PR #96's off-screen parking.
 func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	statefulDrag := a.drag != nil && a.drag.h == h && a.drag.state.isStateful()
+	if statefulDrag { traceWindowState("park-window-entry", h, &a.drag.state) }
+	defer func() { if statefulDrag { traceWindowState("park-window-exit", h, &a.drag.state) } }()
 	if !a.settings.DWMContinuousCorrection {
 		if immediate {
 			return a.park.ParkImmediate(h)
@@ -529,7 +532,13 @@ func (a *App) exclude(card *set, permanent bool) {
 	if a.settings.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true
 	}
+	for _, h := range hs {
+		if _, ok := a.park.RestoreFrame(h); ok { traceWindowState("card-restore-before-unpark", h, nil) }
+	}
 	a.park.Unpark(hs...)
+	for _, h := range hs {
+		if _, ok := a.park.RestoreFrame(h); ok { traceWindowState("card-restore-after-unpark", h, nil) }
+	}
 	a.refresh()
 }
 

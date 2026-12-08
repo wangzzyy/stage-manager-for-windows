@@ -181,7 +181,7 @@ func (s *windowDragState) applyDragRestoreHint(hint parking.DragRestoreHint) {
 		}
 	case parking.RestoreModeFullscreen:
 		s.mode = dragWindowFullscreen
-		s.FullscreenNormal, s.RestoreRect = hint.Rect, hint.Rect
+		s.FullscreenNormal, s.RestoreRect = hint.NormalRect, hint.NormalRect
 		if !hint.Frame.Empty() {
 			s.FullscreenFrame, s.OriginalFrame = hint.Frame, hint.Frame
 		}

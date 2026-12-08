@@ -8,6 +8,21 @@ import (
 )
 
 
+// windowStateTraceKey is a compact fingerprint used to suppress duplicate
+// diagnostics. It is checked on every stateful drag callback, so even brief
+// changes are observed without logging every pointer movement.
+func windowStateTraceKey(h winapi.HWND) string {
+	if h == 0 || !winapi.IsWindow(h) {
+		return "invalid"
+	}
+	r, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
+	p, placementOK := winapi.CaptureWindowPlacement(h)
+	return fmt.Sprintf("rect=%v frame=%v visible=%t iconic=%t zoomed=%t snapped=%t placementOK=%t flags=%#x show=%d normal=%v min=%v max=%v dpi=%d monitor=%v",
+		r, frame, winapi.IsWindowVisible(h), winapi.IsIconic(h), winapi.IsZoomed(h), winapi.IsSnapped(h),
+		placementOK, p.Flags, p.ShowCmd, p.NormalPosition, p.MinPosition, p.MaxPosition,
+		winapi.DpiForWindow(h), winapi.MonitorFromRect(frame))
+}
+
 func traceWindowState(phase string, h winapi.HWND, snapshot *windowDragState) {
 	if !debugOn || h == 0 { return }
 	if !winapi.IsWindow(h) { debugf("window-trace phase=%s hwnd=%x valid=false", phase, h); return }

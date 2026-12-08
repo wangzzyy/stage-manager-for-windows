@@ -44,9 +44,13 @@ func (a *App) startDrag(h winapi.HWND) {
 		debugf("drag %x ignored: excluded", h)
 		return
 	}
+	// A successful card restore leaves a one-shot native-state hint. Read it
+	// before the ordinary fast path: Windows may already have normalized a
+	// maximized/snapped HWND by the time MOVE-SIZE-START is delivered.
+	restoreHint, hasRestoreHint := a.park.TakeDragRestoreHint(h)
 	// Keep the original ordinary-window start path independent from stateful
-	// window snapshots and drag bookkeeping.
-	if !winapi.IsZoomed(h) && !winapi.IsSnapped(h) {
+	// window snapshots and drag bookkeeping when no prior stateful restore exists.
+	if !hasRestoreHint && !winapi.IsZoomed(h) && !winapi.IsSnapped(h) {
 		normal, _, fullscreen := winapi.FullscreenRestoreRect(h)
 		if !fullscreen && normal.Empty() {
 			if a.drag != nil && a.drag.state.isStateful() {
@@ -77,6 +81,10 @@ func (a *App) startDrag(h winapi.HWND) {
 		if a.drag.state.isStateful() { a.media.setDragging(a.drag.h, false) }
 	}
 	state := captureWindowDragState(h)
+	if hasRestoreHint {
+		state.applyDragRestoreHint(restoreHint)
+		debugf("drag %x recovered prior card state hint mode=%d frame=%v normal=%v", h, restoreHint.Mode, restoreHint.Frame, restoreHint.NormalRect)
+	}
 	if state.isStateful() {
 		// A new title-bar gesture owns a new immutable snapshot. Discard any
 		// restore metadata left by an earlier handoff; it must never become

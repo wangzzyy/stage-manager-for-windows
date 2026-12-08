@@ -209,7 +209,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				placementOK := !state.placementOK || (valid && current.NormalPosition == state.placement.NormalPosition)
 				if winapi.IsZoomed(h) && placementOK {
 					s.logf("restore result h=%x kind=max method=fallback ok=true rect=%v normal=%v want=%v", h, winapi.WindowRect(h), current.NormalPosition, state.placement.NormalPosition)
-					s.rememberDragHint(h, state)
+					s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
 					delete(s.restore,h)
 					delete(s.homing,h)
 					winapi.Redraw(h)

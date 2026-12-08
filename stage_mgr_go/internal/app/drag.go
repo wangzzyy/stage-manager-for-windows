@@ -117,15 +117,6 @@ func (a *App) startDrag(h winapi.HWND) {
 // does: the stage there flies into the strip once the window comes over,
 // and back out should the window leave again before it is let go.
 func (a *App) dragOver() {
-	g := a.drag
-	if g == nil || !g.state.isStateful() {
-		a.dragOverOrdinary()
-		return
-	}
-	a.dragOverSession()
-}
-
-func (a *App) dragOver() {
 	a.dragOverSession()
 }
 

@@ -146,6 +146,32 @@ func (s *Service) TakeDragRestoreHint(h winapi.HWND) (DragRestoreHint, bool) {
 	return hint, ok
 }
 
+// PruneDragRestoreHints expires a hint when the restored native state has
+// changed outside a mouse drag. During a caption drag Windows can normalize
+// the HWND before MOVE-SIZE-START; while the left button is down, retain the
+// hint until startDrag consumes it.
+func (s *Service) PruneDragRestoreHints() {
+	leftDown := winapi.LeftButtonDown()
+	for h, hint := range s.dragHints {
+		if !winapi.IsWindow(h) {
+			delete(s.dragHints, h)
+			continue
+		}
+		matches := false
+		switch hint.Mode {
+		case RestoreModeMaximized:
+			matches = winapi.IsZoomed(h)
+		case RestoreModeSnapped:
+			matches = winapi.IsSnapped(h)
+		case RestoreModeFullscreen:
+			_, _, matches = winapi.FullscreenRestoreRect(h)
+		}
+		if !matches && !leftDown {
+			delete(s.dragHints, h)
+		}
+	}
+}
+
 func (s *Service) rememberDragHint(h winapi.HWND, state restoreState, normal winapi.Rect) {
 	s.dragHints[h] = DragRestoreHint{
 		Mode: state.kind, Placement: state.placement, PlacementValid: state.placementOK,

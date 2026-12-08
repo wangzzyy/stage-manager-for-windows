@@ -52,6 +52,8 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// Suppress the UI element transition on the merge target while the merge settles.
+	mergeTargetUntil time.Time
 	// Keep one trailing layout slot for each card absorbed by this card.
 	// This preserves the strip's scale/origin after a merge, so the remaining
 	// cards close the gap without resizing or shifting the leading cards.
@@ -655,6 +657,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	st := d.card(g.key)
 	layoutBox := box
 	mergeFrame := st.mergeAnimating
+	// The merge owns the card's position while it reflows. Stop any velocity
+	// left in the drag-offset channels so their springs cannot keep moving
+	// the card underneath the manually interpolated layout bounds.
+	mergePositionLocked := mergeFrame || c.Now().Before(st.mergeTargetUntil)
 	if mergeFrame {
 		if st.mergeTo.W <= 0 || st.mergeTo.H <= 0 {
 			st.mergeTo = layoutBox
@@ -721,7 +727,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		Cursor(cursor)
 	// The explicit rectangle interpolation above owns the merge frame.
 	// Do not let a second element transition compete with those bounds.
-	if !mergeFrame {
+	// The target is not part of the manual reflow, but its element transition
+	// must not compete with the merge animation around it.
+	suppressCardTransition := mergePositionLocked
+	if !suppressCardTransition {
 		el.Transition(motion)
 	}
 
@@ -839,7 +848,15 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		ox, oy = el.Jump("dx", tx+el.AnimateTo("gap", 0, catchUp)), el.Jump("dy", ty)
 	} else {
 		st.follow = followNone
-		ox, oy = el.AnimateTo("dx", 0, ui.Smooth), el.AnimateTo("dy", 0, ui.Smooth)
+		if mergePositionLocked {
+			// The merge reflow supplies the position directly. Jump both
+			// offsets to zero on every frame, clearing any velocity retained
+			// by the drag springs before it can leak into the reflow.
+			ox, oy = el.Jump("dx", 0), el.Jump("dy", 0)
+		} else {
+			ox = el.AnimateTo("dx", 0, ui.Smooth)
+			oy = el.AnimateTo("dy", 0, ui.Smooth)
+		}
 	}
 	st.ox = ox
 	st.oy = oy

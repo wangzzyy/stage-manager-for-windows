@@ -586,13 +586,14 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	if d.cards == nil {
 		d.cards = make(map[string]*cardState)
 	}
-	targetState := d.cards[target]
-	if targetState == nil {
-		targetState = &cardState{}
-		d.cards[target] = targetState
-	}
-	targetState.mergeLayoutSlots++
-	targetState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
+	// newSet keys a merged card by its first app. Merge appends the target's
+	// apps after the source's, so the surviving card uses source as its key.
+	// Keep the absorbed slot and suppress the source card's old drag/position
+	// animations on that surviving state, not on the now-removed target key.
+	mergedState := d.card(source.key)
+	mergedState.mergeLayoutSlots++
+	mergedState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
+	mergedState.mergeTargetUntil = mergeStarted.Add(mergeReflow)
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,
 	// keeping the current front-to-back order inside both cards.

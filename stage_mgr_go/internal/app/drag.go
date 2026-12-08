@@ -177,6 +177,10 @@ func (a *App) dragOverOrdinary() {
 
 func (a *App) dragOverStateful() {
 	g := a.drag
+	if g != nil && (g.traceAt.IsZero() || time.Since(g.traceAt) >= 100*time.Millisecond) {
+		g.traceAt = time.Now()
+		traceWindowState("drag-motion-sample", g.h, &g.state)
+	}
 	if !a.ready || g == nil || g.toStrip || a.excludedHandle(g.h) {
 		return
 	}

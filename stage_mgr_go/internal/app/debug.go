@@ -36,7 +36,7 @@ type boundedDebugWriter struct {
 }
 
 func newBoundedDebugWriter(path string) (*boundedDebugWriter, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,16 @@ func logToFile(dataDir string) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return
 	}
-	_ = os.Rename(name, filepath.Join(dataDir, "debug.prev.log"))
+	previous := filepath.Join(dataDir, "debug.prev.log")
+	if info, statErr := os.Stat(name); statErr == nil {
+		_ = os.Remove(previous)
+		if info.Size() <= debugLogMaxBytes {
+			_ = os.Rename(name, previous)
+		} else {
+			// Do not preserve an oversized log from an older, uncapped build.
+			_ = os.Remove(name)
+		}
+	}
 	writer, err := newBoundedDebugWriter(name)
 	if err != nil {
 		return

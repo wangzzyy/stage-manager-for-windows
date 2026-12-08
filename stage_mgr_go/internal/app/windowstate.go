@@ -6,7 +6,25 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
-type dragWindowMode uint8
+
+func traceWindowState(phase string, h winapi.HWND, snapshot *windowDragState) {
+	if !debugOn || h == 0 { return }
+	if !winapi.IsWindow(h) { debugf("window-trace phase=%s hwnd=%x valid=false", phase, h); return }
+	rect, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
+	placement, placementOK := winapi.CaptureWindowPlacement(h)
+	normal, normalOK := winapi.NormalRect(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	pid, tid := winapi.ProcessID(h)
+	mode := dragWindowNormal
+	snapshotText := "none"
+	if snapshot != nil {
+		mode = snapshot.mode
+		snapshotText = fmt.Sprintf("origRect=%v origFrame=%v normal=%v restore=%v snap=%v fullscreenNormal=%v fullscreenFrame=%v snapshotPlacementValid=%v snapshotPlacement={flags:%#x show:%d normal:%v} monitor={%s work:%v dpi:%d}", snapshot.OriginalRect, snapshot.OriginalFrame, snapshot.NormalRect, snapshot.RestoreRect, snapshot.SnapRect, snapshot.FullscreenNormal, snapshot.FullscreenFrame, snapshot.PlacementValid, snapshot.Placement.Flags, snapshot.Placement.ShowCmd, snapshot.Placement.NormalPosition, snapshot.MonitorDevice, snapshot.MonitorWork, snapshot.MonitorDPI)
+	}
+	debugf("window-trace phase=%s hwnd=%x pid=%d tid=%d title=%q class=%q mode=%d rect=%v size=%dx%d frame=%v frameSize=%dx%d visible=%v iconic=%v zoomed=%v snapped=%v hung=%v dpi=%d monitor=%q work=%v monitorRect=%v placementOK=%v placement={flags:%#x show:%d normal:%v min:%v max:%v} normalOK=%v normalRect=%v style=%#x exStyle=%#x foreground=%x cursor=%v snapshot={%s}",
+		phase, h, pid, tid, winapi.Title(h), winapi.ClassName(h), mode, rect, rect.W(), rect.H(), frame, frame.W(), frame.H(), winapi.IsWindowVisible(h), winapi.IsIconic(h), winapi.IsZoomed(h), winapi.IsSnapped(h), winapi.IsHung(h), winapi.DpiForWindow(h), monitor.Device, monitor.Work, monitor.Monitor, placementOK, placement.Flags, placement.ShowCmd, placement.NormalPosition, placement.MinPosition, placement.MaxPosition, normalOK, normal, winapi.Style(h), winapi.ExStyle(h), winapi.Foreground(), winapi.Cursor(), snapshotText)
+}
+\ntype dragWindowMode uint8
 
 const (
 	dragWindowNormal dragWindowMode = iota
@@ -125,7 +143,7 @@ func (s windowDragState) placementFor(h winapi.HWND, target *display) winapi.Win
 // restartFullscreenDrag normalizes a borderless fullscreen window, then
 // starts a native caption loop. Maximized and snapped windows deliberately
 // stay in Windows' original caption loop; restarting those loses the first drag.
-func (a *App) restartFullscreenDrag(g *drag, rect winapi.Rect) bool {
+func (a *App) restartFullscreenDrag(g *drag, rect winapi.Rect) bool {\n\tif g != nil { traceWindowState("fullscreen-restart-before", g.h, &g.state) }
 	if g == nil || rect.Empty() || g.state.NativeRestarted {
 		return false
 	}
@@ -211,7 +229,7 @@ func (a *App) rememberDragRestore(h winapi.HWND, state windowDragState, home win
 	}
 }
 
-func (a *App) restoreDragStateNow(h winapi.HWND, state windowDragState, home winapi.Rect, target *display) {
+func (a *App) restoreDragStateNow(h winapi.HWND, state windowDragState, home winapi.Rect, target *display) {\n\ttraceWindowState("restore-drag-state-before", h, &state)\n\tdefer traceWindowState("restore-drag-state-after", h, &state)
 	switch state.mode {
 	case dragWindowMaximized:
 		placement := state.placementFor(h, target)

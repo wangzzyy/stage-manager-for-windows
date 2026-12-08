@@ -106,7 +106,7 @@ func (a *App) startDrag(h winapi.HWND) {
 		})
 	}
 	debugf("move-size start %x rect=%v frame=%v mode=%d placement=%v",
-		h, state.OriginalRect, state.OriginalFrame, state.mode, state.PlacementValid)
+		h, state.OriginalRect, state.OriginalFrame, state.mode, state.PlacementValid)\n\ttraceWindowState("move-size-start", h, &g.state)
 }
 
 // dragOver makes way for a window dragged onto another display, as macOS

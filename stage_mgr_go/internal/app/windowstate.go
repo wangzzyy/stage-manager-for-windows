@@ -16,10 +16,10 @@ func traceWindowState(phase string, h winapi.HWND, snapshot *windowDragState) {
 	normal, normalOK := winapi.NormalRect(h)
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
 	pid, tid := winapi.ProcessID(h)
-	mode := dragWindowNormal
+	mode := -1 // Unknown when tracing a restore after the parking snapshot was consumed.
 	snapshotText := "none"
 	if snapshot != nil {
-		mode = snapshot.mode
+		mode = int(snapshot.mode)
 		snapshotText = fmt.Sprintf("origRect=%v origFrame=%v normal=%v restore=%v snap=%v fullscreenNormal=%v fullscreenFrame=%v snapshotPlacementValid=%v snapshotPlacement={flags:%#x show:%d normal:%v} monitor={%s work:%v dpi:%d}", snapshot.OriginalRect, snapshot.OriginalFrame, snapshot.NormalRect, snapshot.RestoreRect, snapshot.SnapRect, snapshot.FullscreenNormal, snapshot.FullscreenFrame, snapshot.PlacementValid, snapshot.Placement.Flags, snapshot.Placement.ShowCmd, snapshot.Placement.NormalPosition, snapshot.MonitorDevice, snapshot.MonitorWork, snapshot.MonitorDPI)
 	}
 	debugf("window-trace phase=%s hwnd=%x pid=%d tid=%d title=%q class=%q mode=%d rect=%v size=%dx%d frame=%v frameSize=%dx%d visible=%v iconic=%v zoomed=%v snapped=%v hung=%v dpi=%d monitor=%q work=%v monitorRect=%v placementOK=%v placement={flags:%#x show:%d normal:%v min:%v max:%v} normalOK=%v normalRect=%v style=%#x exStyle=%#x foreground=%x cursor=%v snapshot={%s}",

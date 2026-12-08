@@ -224,8 +224,10 @@ func (a *App) restartFullscreenDrag(g *drag, rect winapi.Rect) bool {
 	cursor := winapi.Cursor()
 	if !winapi.CancelMoveSize(g.h) {
 		debugf("fullscreen drag %x: native move loop did not end; HWND left untouched", g.h)
+		traceWindowState("fullscreen-restart-cancel-failed", g.h, &g.state)
 		return false
 	}
+	traceWindowState("fullscreen-restart-cancelled", g.h, &g.state)
 	if !winapi.SetWindowPos(g.h, 0, rect.Left, rect.Top, rect.W(), rect.H(),
 		winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged) ||
 		!winapi.StartCaptionDrag(g.h, cursor) {
@@ -238,10 +240,12 @@ func (a *App) restartFullscreenDrag(g *drag, rect winapi.Rect) bool {
 		a.media.setDragging(g.h, false)
 		a.drag = nil
 		debugf("fullscreen drag %x: restart failed; restored the captured window state", g.h)
+		traceWindowState("fullscreen-restart-failed", g.h, &g.state)
 		return false
 	}
 	g.state.NativeRestarted = true
 	g.restartPending = true
+	traceWindowState("fullscreen-restart-started", g.h, &g.state)
 	debugf("fullscreen drag %x: restarted caption-drag session at %v", g.h, rect)
 	return true
 }

@@ -819,8 +819,10 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 			fit := winapi.FitInto(liveFrame, d.mon.Handle)
 			dx, dy := fit.Left-liveFrame.Left, fit.Top-liveFrame.Top
 			if dx != 0 || dy != 0 {
+				trace(fmt.Sprintf("fit-position-correction delta=%d,%d before=%v", dx, dy, winapi.WindowRect(w.HWND)))
 				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left+dx, liveWindow.Top+dy, 0, 0,
 					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				trace(fmt.Sprintf("fit-position-correction-after actual=%v", winapi.WindowRect(w.HWND)))
 				// DwmFlush can wait for a compositor frame. The flight layer
 				// already covers the source HWND, so wait off the UI thread and
 				// resume parking on the main thread when composition is ready.
@@ -829,7 +831,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 					winapi.DwmFlush()
 					elapsed := time.Since(started)
 					post(func() {
-						debugf("stateful drag handoff DwmFlush took %v", elapsed)
+						trace(fmt.Sprintf("dwm-flush-complete elapsed=%v", elapsed))
 						finishHandoff(true)
 					})
 				}()
@@ -862,7 +864,9 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		a.refresh()
 		a.redraw()
 	}
+	trace("model-switch-begin")
 	d.model.Switch(next, time.Now())
+	trace("model-switch-end")
 	// Suppress the destination's real strip card before refresh can draw it.
 	// Previously refresh presented the resting card before the async capture
 	// completed and dragIntoCard enabled externalLayer, causing a visible
@@ -887,6 +891,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		a.redraw()
 	}
 	if session != nil && session.captureAtDragStart {
+		trace("capture-reused-from-drag-start")
 		startFlight(session.dragStartCaptureOK)
 	} else {
 		trace("capture-screen-begin")

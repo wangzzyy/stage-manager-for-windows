@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -704,6 +705,7 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 	card.externalAnimating = false
 	card.externalFrom = pose{}
 	card.externalStarted = time.Time{}
+	trace("real-card-suppressed")
 	a.windows = a.cat.Windows()
 	a.refresh()
 
@@ -728,7 +730,15 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 
 
 func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, session *drag) {
-	if session != nil { traceWindowState("strip-handoff-prepared", w.HWND, &session.state) }
+	traceID := fmt.Sprintf("%x-%x", w.HWND, time.Now().UnixNano())
+	trace := func(event string) {
+		if debugOn {
+			r, fr := winapi.WindowRect(w.HWND), winapi.FrameBounds(w.HWND)
+			debugf("shrink[%s] %s rect=%v frame=%v visible=%t iconic=%t zoomed=%t snapped=%t", traceID, event, r, fr, winapi.IsWindowVisible(w.HWND), winapi.IsIconic(w.HWND), winapi.IsZoomed(w.HWND), winapi.IsSnapped(w.HWND))
+		}
+	}
+	trace("trigger")
+	if session != nil { traceWindowState("shrink-trigger-state", w.HWND, &session.state) }
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. In particular, Invalidate alone is only a paint request.
@@ -745,11 +755,14 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		// the synchronous drag-only mover here; toggling visibility and
 		// forcing an immediate move can discard the DWM-composed client
 		// surface, leaving live thumbnails with only a blank client area.
+		trace("park-begin")
 		parked := false
 		if a.settings.HideInactive {
-			traceWindowState("before-park-window", w.HWND, &session.state)
+			traceWindowState("shrink-before-park", w.HWND, &session.state)
 			parked = a.parkWindow(w.HWND, false)
-			traceWindowState("after-park-window", w.HWND, &session.state)
+			traceWindowState("shrink-after-park", w.HWND, &session.state)
+		}
+		trace(fmt.Sprintf("park-end success=%t", parked))
 			if parked {
 				// Keep PR #98's single parking path; attach the state-specific
 				// restore policy only after the real HWND is safely parked.
@@ -784,19 +797,21 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		// flight layer so that this rollback is never presented.
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
+		trace(fmt.Sprintf("first-overlay-frame handoff live=%v frame=%v cancelMove=%t", liveWindow, liveFrame, cancelMove))
 		if cancelMove {
-			traceWindowState("strip-handoff-before-cancel", w.HWND, &session.state)
+			traceWindowState("shrink-before-cancel-move", w.HWND, &session.state)
 			if !winapi.CancelMoveSize(w.HWND) {
 				traceWindowState("strip-handoff-cancel-failed", w.HWND, &session.state)
 				rollback("native move loop could not be cancelled")
 				return
 			}
-			traceWindowState("strip-handoff-after-cancel", w.HWND, &session.state)
+			traceWindowState("shrink-after-cancel-move", w.HWND, &session.state)
 		}
 		if cancelMove && !liveWindow.Empty() {
 			if now := winapi.WindowRect(w.HWND); now != liveWindow {
-				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
-					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				trace(fmt.Sprintf("cancel-position-correction before=%v target=%v", now, liveWindow))
+				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0, winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				trace(fmt.Sprintf("cancel-position-correction-after actual=%v", winapi.WindowRect(w.HWND)))
 			}
 		}
 		// DWM thumbnails can contain an unpainted client region when the
@@ -834,7 +849,8 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	from := poseOf(origin)
 	targetStageBefore := slices.Clone(a.heading(d))
 	rollback = func(reason string) {
-		if session != nil { traceWindowState("strip-handoff-rollback", w.HWND, &session.state) }
+		trace("rollback: " + reason)
+		if session != nil { traceWindowState("shrink-rollback", w.HWND, &session.state) }
 		debugf("drag into card: rolling back failed handoff for %v: %s",w.HWND,reason)
 		d.model.Switch(targetStageBefore,time.Now())
 		if session != nil && session.home != nil && session.home != d && session.originStage != nil {
@@ -866,7 +882,8 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	a.refresh()
 
 	startFlight := func(captured bool) {
-		if !captured || a.flights == nil || !a.flights.dragIntoCard(d, w, from, handoff) {
+		trace(fmt.Sprintf("capture-complete success=%t", captured))
+		if !captured || a.flights == nil || !a.flights.dragIntoCard(d, w, from, traceID, handoff) {
 			rollback("window capture or flight layer could not be prepared")
 			return
 		}
@@ -875,6 +892,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	if session != nil && session.captureAtDragStart {
 		startFlight(session.dragStartCaptureOK)
 	} else {
+		trace("capture-screen-begin")
 		// The native move loop is still active here. Capture the visible,
 		// already-composited frame instead of PrintWindow, which asks the
 		// dragged application's UI thread to paint and can stall its caption drag.

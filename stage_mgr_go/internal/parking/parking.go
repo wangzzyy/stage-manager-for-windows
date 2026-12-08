@@ -243,7 +243,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			current, currentOK := winapi.CaptureWindowPlacement(h)
 			s.logf("restore result h=%x kind=snap ok=%v target=%v actual=%v snapped=%v placeOK=%v normal=%v want=%v", h, restored, r, winapi.WindowRect(h), winapi.IsSnapped(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
 			if restored {
-				s.rememberDragHint(h, state)
+				s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -255,7 +255,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			applied := winapi.ShowFullscreenRectNoActivate(h,r)
 			s.logf("restore result h=%x kind=full ok=%v target=%v actual=%v", h, applied, r, winapi.WindowRect(h))
 			if applied {
-				s.rememberDragHint(h, state)
+				s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)

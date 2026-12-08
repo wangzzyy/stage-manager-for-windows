@@ -464,6 +464,12 @@ func (a *App) home(w catalog.Window) winapi.Rect {
 	// Such windows are not parked, so their frame is their stage position.
 	if a != nil && a.park != nil {
 		parkedHome, parked = a.park.Home(w.HWND)
+		// A stateful parked window's catalog frame is its temporary
+		// normal-size parking geometry. Use the saved final visible frame
+		// instead, so incoming flights land where Unpark will restore it.
+		if frame, ok := a.park.RestoreFrame(w.HWND); ok {
+			return frame
+		}
 	}
 	maximized := winapi.IsZoomed(w.HWND)
 	var work winapi.Rect

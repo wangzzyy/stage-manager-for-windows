@@ -72,6 +72,7 @@ type still struct {
 type media struct {
 	stills   map[winapi.HWND]*still
 	pending  map[winapi.HWND]bool
+	dragging map[winapi.HWND]bool // HWNDs whose native move loop must not receive PrintWindow
 	captureSeq map[winapi.HWND]uint64 // newer captures supersede older in-flight ones
 	tried    map[winapi.HWND]time.Time
 	icons       map[string]*ui.Bitmap // by app
@@ -91,6 +92,7 @@ func newMedia() *media {
 	m := &media{
 		stills:  map[winapi.HWND]*still{},
 		pending:    map[winapi.HWND]bool{},
+		dragging:   map[winapi.HWND]bool{},
 		captureSeq: map[winapi.HWND]uint64{},
 		tried:      map[winapi.HWND]time.Time{},
 		icons:       map[string]*ui.Bitmap{},
@@ -115,6 +117,93 @@ func (m *media) apply(s settings.Settings) {
 }
 
 func (m *media) still(h winapi.HWND) *still { return m.stills[h] }
+
+func (m *media) setDragging(h winapi.HWND, dragging bool) {
+	if dragging {
+		m.dragging[h] = true
+		// Invalidate any capture that started before the move loop began.
+		m.captureSeq[h]++
+		delete(m.pending, h)
+	} else {
+		delete(m.dragging, h)
+	}
+}
+
+// captureScreen snapshots the already-composited pixels of a visible window.
+// Unlike Capture/PrintWindow, it never asks the target application's UI
+// thread to paint, so it is safe while that thread is inside WM_ENTERSIZEMOVE.
+func (m *media) captureScreen(h winapi.HWND, frame winapi.Rect) bool {
+	if frame.Empty() || !winapi.IsWindow(h) {
+		return false
+	}
+	// CaptureScreen may wait for DWM's next composition frame. Run the
+	// GDI read on a worker, and bound how long the event thread can wait.
+	result := make(chan *image.RGBA, 1)
+	go func() { result <- winapi.CaptureScreen(frame) }()
+	var img *image.RGBA
+	select {
+	case img = <-result:
+	case <-time.After(100 * time.Millisecond):
+		return false
+	}
+	if img == nil {
+		return false
+	}
+	// Supersede any older asynchronous PrintWindow capture for this HWND.
+	m.captureSeq[h]++
+	seq := m.captureSeq[h]
+	delete(m.pending, h)
+	m.tried[h] = time.Now()
+	card := img
+	if img.Rect.Dy() > cardStillHeight {
+		card = shrink(img, cardStillHeight)
+	}
+	m.take([]shot{{h:h, seq:seq, img:img, card:card}}, false)
+	return true
+}
+
+// captureScreenAsync captures the already-composited frame without holding
+// the WinEvent/main thread. done runs on the main thread after the pixels are
+// installed, and receives false if the request was superseded or failed.
+func (m *media) captureScreenAsync(h winapi.HWND, frame winapi.Rect, done func(bool)) {
+	if frame.Empty() || !winapi.IsWindow(h) {
+		if done != nil {
+			done(false)
+		}
+		return
+	}
+	m.captureSeq[h]++
+	seq := m.captureSeq[h]
+	go func() {
+		img := winapi.CaptureScreen(frame)
+		var card *image.RGBA
+		if img != nil {
+			card = img
+			if img.Rect.Dy() > cardStillHeight {
+				card = shrink(img, cardStillHeight)
+			}
+		}
+		post(func() {
+			if m.captureSeq[h] != seq {
+				if done != nil {
+					done(false)
+				}
+				return
+			}
+			if img == nil {
+				if done != nil {
+					done(false)
+				}
+				return
+			}
+			m.tried[h] = time.Now()
+			m.take([]shot{{h: h, seq: seq, img: img, card: card}}, false)
+			if done != nil {
+				done(true)
+			}
+		})
+	}()
+}
 
 // preview takes the stills of the windows of a card the pointer rests on,
 // at the size the windows show: a switch may follow, and a flight is only
@@ -151,6 +240,16 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
+	// PrintWindow synchronously asks the target window's UI thread to draw.
+	// Never send it to an HWND while Windows is running that window's native
+	// move/size loop; drag handoffs use captureScreen instead.
+	filtered := make([]winapi.HWND, 0, len(hs))
+	for _, h := range hs {
+		if !m.dragging[h] {
+			filtered = append(filtered, h)
+		}
+	}
+	hs = filtered
 	if len(hs) == 0 {
 		if done != nil {
 			done()
@@ -310,6 +409,7 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 			delete(m.stills, h)
 			delete(m.captureSeq, h)
 			delete(m.pending, h)
+			delete(m.dragging, h)
 		}
 	}
 	for h := range m.tried {

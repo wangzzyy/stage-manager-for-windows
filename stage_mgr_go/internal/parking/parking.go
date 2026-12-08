@@ -52,17 +52,20 @@ type parked struct {
 	At    time.Time
 }
 
-type restoreKind uint8
+type RestoreMode uint8
+
 const (
-	restoreMaximized restoreKind = iota + 1
-	restoreSnapped
-	restoreFullscreen
+	RestoreModeMaximized RestoreMode = iota + 1
+	RestoreModeSnapped
+	RestoreModeFullscreen
 )
+
 type restoreState struct {
-	kind restoreKind
+	kind RestoreMode
 	placement winapi.WindowPlacementSnapshot
 	placementOK bool
 	rect winapi.Rect
+	frame winapi.Rect // visible target frame used by the card-to-window flight
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
@@ -108,28 +111,32 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 	return p.Home, ok
 }
 
-// RestoreMaximized stores the original native placement for a parked HWND.
-func (s *Service) RestoreMaximized(h winapi.HWND, p winapi.WindowPlacementSnapshot, valid bool) {
-	if s.IsParked(h) { s.restore[h] = restoreState{kind:restoreMaximized, placement:p, placementOK:valid} }
-}
-
-// RestoreSnapped stores the original observable snap-cell geometry. Snap Group
-// membership itself is managed by Windows and cannot be reconstructed publicly.
-func (s *Service) RestoreSnapped(h winapi.HWND, p winapi.WindowPlacementSnapshot, valid bool, rect winapi.Rect) {
-	if s.IsParked(h) && !rect.Empty() {
-		s.restore[h] = restoreState{kind:restoreSnapped, placement:p, placementOK:valid, rect:rect}
+// RestoreWindowState records the pre-drag state for a parked window. Maximized
+// and snapped windows share this exact storage path; mode is consulted only
+// when the card is opened and the original native state must be reconstructed.
+func (s *Service) RestoreWindowState(h winapi.HWND, mode RestoreMode, p winapi.WindowPlacementSnapshot, valid bool, rect, frame winapi.Rect) {
+	if !s.IsParked(h) || mode == 0 || frame.Empty() {
+		return
 	}
+	s.restore[h] = restoreState{kind:mode, placement:p, placementOK:valid, rect:rect, frame:frame}
 }
 
-func (s *Service) RestoreFullscreen(h winapi.HWND, rect winapi.Rect) {
-	if s.IsParked(h) && !rect.Empty() { s.restore[h] = restoreState{kind:restoreFullscreen, rect:rect} }
+// RestoreFrame returns the visible frame the parked window will occupy after
+// its saved maximized, snapped or fullscreen state is restored. Flights use
+// this target before Unpark consumes the restore metadata.
+func (s *Service) RestoreFrame(h winapi.HWND) (winapi.Rect, bool) {
+	state, ok := s.restore[h]
+	if !ok || state.frame.Empty() {
+		return winapi.Rect{}, false
+	}
+	return state.frame, true
 }
 
 func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 	if state, ok := s.restore[h]; ok {
 		delete(s.restore,h)
 		switch state.kind {
-		case restoreMaximized:
+		case RestoreModeMaximized:
 			if state.placementOK && winapi.ShowMaximizedPlacementNoActivate(h,state.placement) {
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -149,13 +156,13 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			delete(s.homing,h)
 			winapi.Redraw(h)
 			return
-		case restoreSnapped:
+		case RestoreModeSnapped:
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
 			var restored bool
 			if state.placementOK { restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,r) } else { restored = winapi.ShowSnappedRectNoActivate(h,r) }
 			if restored { delete(s.homing,h); winapi.Redraw(h); return }
-		case restoreFullscreen:
+		case RestoreModeFullscreen:
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
 			if winapi.ShowFullscreenRectNoActivate(h,r) { delete(s.homing,h); winapi.Redraw(h); return }
@@ -184,11 +191,11 @@ func (s *Service) Repark(h winapi.HWND) bool {
 	state, hasState := s.restore[h]
 	if hasState {
 		switch state.kind {
-		case restoreSnapped, restoreFullscreen:
+		case RestoreModeSnapped, RestoreModeFullscreen:
 			expectedW, expectedH = state.rect.W(), state.rect.H()
 		}
 	}
-	maximizedAgain := hasState && state.kind == restoreMaximized && winapi.IsZoomed(h)
+	maximizedAgain := hasState && state.kind == RestoreModeMaximized && winapi.IsZoomed(h)
 	if r.Left == p.Spot.X && r.Top == p.Spot.Y && r.W() == expectedW && r.H() == expectedH && !maximizedAgain {
 		return true
 	}
@@ -199,7 +206,7 @@ func (s *Service) Repark(h winapi.HWND) bool {
 	defer winapi.SetTransitionsDisabled(h,false)
 	if state, exists := s.restore[h]; exists {
 		switch state.kind {
-		case restoreMaximized:
+		case RestoreModeMaximized:
 			if state.placementOK {
 				normal := state.placement
 				normal.ShowCmd = 1 // SW_SHOWNORMAL while it is parked
@@ -207,11 +214,11 @@ func (s *Service) Repark(h winapi.HWND) bool {
 			} else {
 				return false
 			}
-		case restoreSnapped:
+		case RestoreModeSnapped:
 			var restored bool
 			if state.placementOK { restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,state.rect) } else { restored = winapi.ShowSnappedRectNoActivate(h,state.rect) }
 			if !restored { return false }
-		case restoreFullscreen:
+		case RestoreModeFullscreen:
 			if !winapi.ShowFullscreenRectNoActivate(h,state.rect) { return false }
 		}
 	}

@@ -448,6 +448,13 @@ func screenToPlacement(r Rect, m Monitor, toolWindow bool) Rect {
 	return r
 }
 
+// PlacementAtScreenRect adapts a saved placement to a new screen-space normal
+// rectangle on the target monitor, preserving the monitor's workspace offset.
+func PlacementAtScreenRect(snapshot WindowPlacementSnapshot, rect Rect, monitor Monitor, toolWindow bool) WindowPlacementSnapshot {
+	snapshot.NormalPosition = screenToPlacement(rect, monitor, toolWindow)
+	return snapshot
+}
+
 func placementAtScreenPoint(normal Rect, source, target Monitor, p Point, toolWindow bool) Rect {
 	screen := placementToScreen(normal,source,toolWindow)
 	screen = screen.Offset(p.X-screen.Left,p.Y-screen.Top)

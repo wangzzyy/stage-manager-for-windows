@@ -96,6 +96,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		if g := a.drag; g != nil && g.h == h {
 			if g.dwell != nil { g.dwell.Stop() }
 			if g.transitionsDisabled { winapi.SetTransitionsDisabled(h, false) }
+			a.media.setDragging(h, false)
 			a.drag = nil
 		}
 		delete(a.handoffHidden, h)

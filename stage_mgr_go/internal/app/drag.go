@@ -27,14 +27,10 @@ type drag struct {
 	dwell *time.Timer
 	toStrip bool
 
-	// Fullscreen normalization starts a fresh native caption loop, then
-	// rejoins this same drag session and the common handoff path.
-	restartPending bool
 	captureAtDragStart bool
-	dragStartCaptureDone bool
 	dragStartCaptureOK bool
-	dragStartCaptureWaiters []func(bool)
 	transitionsDisabled bool
+	restartPending bool
 	originStage []string
 }
 
@@ -46,8 +42,8 @@ func (a *App) startDrag(h winapi.HWND) {
 		debugf("drag %x ignored: excluded", h)
 		return
 	}
-	// Reuse the original snapshot when a borderless fullscreen gesture
-	// restarts as a native caption drag.
+	// A fullscreen gesture still needs a fresh caption loop after its
+	// borderless frame is normalized. Rejoin that same session here.
 	if previous := a.drag; previous != nil && previous.h == h && previous.restartPending {
 		previous.restartPending = false
 		previous.state.NativeRestarted = true
@@ -59,30 +55,33 @@ func (a *App) startDrag(h winapi.HWND) {
 	if a.drag != nil {
 		if a.drag.dwell != nil { a.drag.dwell.Stop() }
 		if a.drag.transitionsDisabled { winapi.SetTransitionsDisabled(a.drag.h, false) }
+		a.media.setDragging(a.drag.h, false)
 	}
 	state := captureWindowDragState(h)
+	a.media.setDragging(h, true)
 	home := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
 	g := &drag{h:h, from:state.homeRect(), home:home, at:home, state:state}
-	if state.WasMaximized {
+	if state.needsTransitionSuppression() {
 		winapi.SetTransitionsDisabled(h, true)
 		g.transitionsDisabled = true
 	}
-	if state.WasMaximized || state.WasFullscreen {
+	a.drag = g
+	if state.isMaximizedOrSnapped() || state.mode == dragWindowFullscreen {
 		g.captureAtDragStart = true
-		before := time.Time{}
-		if still := a.media.still(h); still != nil { before = still.at }
-		a.media.capture([]winapi.HWND{h}, true, true, 2*time.Second, func() {
-			still := a.media.still(h)
-			g.dragStartCaptureOK = still != nil && still.at.After(before)
-			g.dragStartCaptureDone = true
-			waiters := g.dragStartCaptureWaiters
-			g.dragStartCaptureWaiters = nil
-			for _, waiter := range waiters { waiter(g.dragStartCaptureOK) }
+		// Keep MOVE-SIZE-START completely non-blocking. Even a bounded
+		// synchronous screen read stalls Windows' first caption-drag loop
+		// long enough to lose the initial mouse gesture on some windows.
+		g.dragStartCaptureOK = a.media.still(h) != nil
+		a.media.captureScreenAsync(h, state.OriginalFrame, func(ok bool) {
+			// A late capture may finish after this drag was cancelled or
+			// replaced. Only attach it to the session that requested it.
+			if a.drag == g && ok {
+				g.dragStartCaptureOK = true
+			}
 		})
 	}
-	a.drag = g
-	debugf("move-size start %x rect=%v frame=%v maximized=%v snapped=%v fullscreen=%v placement=%v",
-		h,state.OriginalRect,state.OriginalFrame,state.WasMaximized,state.WasSnapped,state.WasFullscreen,state.PlacementValid)
+	debugf("move-size start %x rect=%v frame=%v mode=%d placement=%v",
+		h, state.OriginalRect, state.OriginalFrame, state.mode, state.PlacementValid)
 }
 
 // dragOver makes way for a window dragged onto another display, as macOS
@@ -98,29 +97,17 @@ func (a *App) dragOver() {
 	// Not by its size: crossing to a display of another DPI resizes it.
 	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(g.h)))
 	if d != g.at { g.at, g.since = d, time.Now() }
-	// Windows restores maximized caption drags automatically. Retain the
-	// first normal-size rectangle as the card's home; keep the original
-	// WINDOWPLACEMENT separately for restoration after the card is opened.
-	if g.state.WasMaximized && g.state.RestoredRect.Empty() && !winapi.IsZoomed(g.h) && !winapi.IsIconic(g.h) {
-		if r := winapi.WindowRect(g.h); !r.Empty() {
-			g.state.RestoredRect = r
-			debugf("maximized drag restored %x to %v",g.h,r)
-		}
-	}
-	if g.state.WasMaximized && !g.state.NativeRestarted && !g.state.RestoredRect.Empty() && winapi.LeftButtonDown() {
-		// Restart once after Windows converts the maximized window to its
-		// normal-size drag rectangle, then continue through this same session.
-		if a.restartNativeDrag(g,g.state.RestoredRect,"maximized") { return }
-		return
-	}
+	// Windows automatically converts a maximized or snapped caption drag
+	// into a normal window. Capture that first restored rectangle, then
+	// restart the native caption loop once so both states rejoin one gesture.
 	// Preserve the native drag gesture, but begin the card handoff as soon
 	// as the pointer reaches a visible strip. The flight covers the live HWND
 	// before its handoff callback ends the native move loop and parks it.
 	if strip := a.stripUnder(winapi.Cursor()); strip != nil && !g.toStrip {
-		if g.state.WasFullscreen && !g.state.NativeRestarted && winapi.LeftButtonDown() {
+		if g.state.mode == dragWindowFullscreen && !g.state.NativeRestarted && winapi.LeftButtonDown() {
 			// Normalize the native gesture only. The restarted loop re-enters
 			// this same dragOver and common window-to-card handoff.
-			if a.restartNativeDrag(g,g.state.FullscreenNormal,"fullscreen") { return }
+			if a.restartFullscreenDrag(g,g.state.FullscreenNormal) { return }
 			return
 		}
 		if a.beginDraggedStripDrop(g, strip) { return }
@@ -167,13 +154,14 @@ func (a *App) windowMoved(h winapi.HWND) {
 	g := a.drag
 	moved := g != nil && g.h == h
 	if moved && g.restartPending {
-		// CancelMoveSize ends the first fullscreen loop before the replacement
+		// The first native move loop ends before the replacement fullscreen
 		// caption loop posts its own MOVE-SIZE-START notification.
 		return
 	}
 	if moved && g.toStrip {
 		if g.dwell != nil { g.dwell.Stop() }
 		if g.transitionsDisabled { winapi.SetTransitionsDisabled(h, false) }
+		a.media.setDragging(h, false)
 		a.drag = nil
 		return
 	}
@@ -184,7 +172,8 @@ func (a *App) windowMoved(h winapi.HWND) {
 		if g.toStrip || g.restartPending { return }
 	}
 	if g != nil && g.dwell != nil { g.dwell.Stop() }
-	if g != nil && g.transitionsDisabled { winapi.SetTransitionsDisabled(h, false) }
+	if g != nil && g.transitionsDisabled { winapi.SetTransitionsDisabled(g.h, false) }
+	if g != nil { a.media.setDragging(g.h, false) }
 	a.drag = nil
 	if !moved {
 		// A move whose start went unseen.
@@ -229,7 +218,7 @@ func (a *App) windowMoved(h winapi.HWND) {
 			g.originStage = slices.Clone(a.heading(g.home))
 			a.leave(g.home, w)
 			var home winapi.Rect
-			if g.state.WasMaximized || g.state.WasSnapped || g.state.WasFullscreen {
+			if g.state.isStateful() {
 				home = winapi.FitInto(g.state.homeRect(), d.mon.Handle)
 			} else {
 				fit := winapi.FitInto(w.Frame, d.mon.Handle)
@@ -269,7 +258,7 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 	var stage []string
 	if d == g.home {
 		if !slices.Contains(a.heading(d), key) { return false }
-		if !g.state.WasMaximized && !g.state.WasSnapped && !g.state.WasFullscreen {
+		if !g.state.isStateful() {
 			if r := winapi.WindowRect(g.h); r.W() != g.from.W() || r.H() != g.from.H() { return false }
 		}
 		home = g.state.homeRect()
@@ -282,7 +271,7 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 		if d != g.over { stage = a.heading(d) }
 		g.originStage = slices.Clone(a.heading(g.home))
 		a.leave(g.home, w)
-		if g.state.WasMaximized || g.state.WasSnapped || g.state.WasFullscreen {
+		if g.state.isStateful() {
 			home = winapi.FitInto(g.state.homeRect(), d.mon.Handle)
 		} else {
 			fit := winapi.FitInto(w.Frame, d.mon.Handle)
@@ -482,14 +471,16 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		a.redraw()
 	}
 	if session != nil && session.captureAtDragStart {
-		if session.dragStartCaptureDone {
-			startFlight(session.dragStartCaptureOK)
-		} else {
-			session.dragStartCaptureWaiters = append(session.dragStartCaptureWaiters, startFlight)
-		}
+		startFlight(session.dragStartCaptureOK)
 	} else {
-		// Capture only the dragged HWND, never the desktop behind it.
-		a.media.capture([]winapi.HWND{w.HWND}, true, false, 300*time.Millisecond, func() { startFlight(true) })
+		// The native move loop is still active here. Capture the visible,
+		// already-composited frame instead of PrintWindow, which asks the
+		// dragged application's UI thread to paint and can stall its caption drag.
+		captured := a.media.captureScreen(w.HWND, origin)
+		if !captured {
+			captured = a.media.still(w.HWND) != nil
+		}
+		startFlight(captured)
 	}
 }
 

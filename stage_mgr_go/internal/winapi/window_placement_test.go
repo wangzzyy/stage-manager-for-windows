@@ -58,3 +58,17 @@ func TestPlacementAtScreenPointAcrossDisplays(t *testing.T) {
 	want := Rect{Left:800,Top:300,Right:1600,Bottom:900}
 	if got != want { t.Fatalf("placementAtScreenPoint = %#v, want %#v",got,want) }
 }
+
+func TestPlacementAtScreenRectUsesTargetWorkspaceCoordinates(t *testing.T) {
+	target := Monitor{
+		Monitor: Rect{Left: 1920, Top: 0, Right: 3840, Bottom: 1080},
+		Work:    Rect{Left: 1920, Top: 40, Right: 3840, Bottom: 1040},
+	}
+	screen := Rect{Left: 2000, Top: 120, Right: 2800, Bottom: 720}
+	snapshot := WindowPlacementSnapshot{NormalPosition: Rect{Left: 10, Top: 20, Right: 810, Bottom: 620}}
+	got := PlacementAtScreenRect(snapshot, screen, target, false)
+	want := screen.Offset(target.Monitor.Left-target.Work.Left, target.Monitor.Top-target.Work.Top)
+	if got.NormalPosition != want {
+		t.Fatalf("NormalPosition = %#v, want %#v", got.NormalPosition, want)
+	}
+}

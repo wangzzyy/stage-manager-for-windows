@@ -1,89 +1,155 @@
 package app
 
-import "github.com/e1roy/stage_manager_for_windows/internal/winapi"
+import (
+	"github.com/e1roy/stage_manager_for_windows/internal/parking"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+)
+
+type dragWindowMode uint8
+
+const (
+	dragWindowNormal dragWindowMode = iota
+	dragWindowMaximized
+	dragWindowSnapped
+	dragWindowFullscreen
+)
 
 // windowDragState is the immutable pre-drag snapshot plus the native state
-// changes Windows may apply inside its modal move/size loop. The flags are
-// independent rather than mutually-exclusive window modes.
+// changes Windows may apply inside its modal move/size loop. Maximized and
+// snapped windows deliberately share one mode-driven drag path; the mode is
+// only needed to capture and reconstruct their different final states.
 type windowDragState struct {
-	OriginalRect winapi.Rect
+	mode dragWindowMode
+
+	OriginalRect  winapi.Rect
 	OriginalFrame winapi.Rect
-	NormalRect winapi.Rect
-	Placement winapi.WindowPlacementSnapshot
+	NormalRect    winapi.Rect
+	RestoreRect   winapi.Rect
+	Placement     winapi.WindowPlacementSnapshot
 	PlacementValid bool
 
-	SnapRect winapi.Rect
+	SnapRect        winapi.Rect
 	FullscreenNormal winapi.Rect
-	FullscreenFrame winapi.Rect
-	WasMaximized bool
-	WasSnapped bool
-	WasFullscreen bool
-	NativeRestarted bool
-	RestoredRect winapi.Rect
-	MonitorDevice string
-	MonitorWork winapi.Rect
-	MonitorDPI uint32
+	FullscreenFrame  winapi.Rect
+	NativeRestarted  bool
+	MonitorDevice    string
+	MonitorWork      winapi.Rect
+	MonitorDPI       uint32
 }
 
 func captureWindowDragState(h winapi.HWND) windowDragState {
 	s := windowDragState{OriginalRect:winapi.WindowRect(h), OriginalFrame:winapi.FrameBounds(h)}
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(s.OriginalFrame))
 	s.MonitorDevice, s.MonitorWork, s.MonitorDPI = monitor.Device, monitor.Work, monitor.DPI
-	s.WasMaximized = winapi.IsZoomed(h)
+
 	if p, ok := winapi.CaptureWindowPlacement(h); ok {
 		s.Placement, s.PlacementValid = p, true
-		s.WasMaximized = s.WasMaximized || p.ShowCmd == 3 || p.Flags&0x2 != 0
 	}
-	if r, ok := winapi.NormalRect(h); ok { s.NormalRect = r }
+	if r, ok := winapi.NormalRect(h); ok {
+		s.NormalRect = r
+	}
 	if normal, frame, ok := winapi.FullscreenRestoreRect(h); ok {
-		s.WasFullscreen, s.FullscreenNormal, s.FullscreenFrame = true, normal, frame
-	}
-	if !s.WasMaximized && !s.WasFullscreen && !winapi.IsIconic(h) {
-		s.WasSnapped = winapi.IsSnapped(h)
-		if s.WasSnapped { s.SnapRect = s.OriginalRect }
+		s.mode, s.FullscreenNormal, s.FullscreenFrame = dragWindowFullscreen, normal, frame
+		s.RestoreRect = normal
+	} else {
+		maximized := winapi.IsZoomed(h)
+		if s.PlacementValid {
+			maximized = maximized || s.Placement.ShowCmd == 3 || s.Placement.Flags&0x2 != 0
+		}
+		switch {
+		case maximized:
+			s.mode, s.RestoreRect = dragWindowMaximized, s.NormalRect
+		case !winapi.IsIconic(h) && winapi.IsSnapped(h):
+			s.mode, s.SnapRect, s.RestoreRect = dragWindowSnapped, s.OriginalRect, s.OriginalRect
+		}
 	}
 	return s
 }
 
+func (s windowDragState) isMaximizedOrSnapped() bool {
+	return s.mode == dragWindowMaximized || s.mode == dragWindowSnapped
+}
+
+func (s windowDragState) isStateful() bool {
+	return s.mode != dragWindowNormal
+}
+
+func (s windowDragState) needsTransitionSuppression() bool {
+	return s.isMaximizedOrSnapped()
+}
+
 func (s windowDragState) homeRect() winapi.Rect {
-	switch {
-	case s.WasMaximized:
-		if !s.RestoredRect.Empty() { return s.RestoredRect }
-		if !s.NormalRect.Empty() { return s.NormalRect }
-	case s.WasSnapped:
-		if !s.SnapRect.Empty() { return s.SnapRect }
-	case s.WasFullscreen:
-		if !s.FullscreenNormal.Empty() { return s.FullscreenNormal }
+	if !s.RestoreRect.Empty() {
+		return s.RestoreRect
 	}
 	return s.OriginalRect
 }
 
-// restartNativeDrag normalizes a stateful window and starts a fresh native
-// caption loop. Maximized and borderless-fullscreen windows use this same
-// gesture transition, then rejoin the shared tracking and handoff path.
-func (a *App) restartNativeDrag(g *drag, rect winapi.Rect, reason string) bool {
-	if g == nil || rect.Empty() || g.state.NativeRestarted { return false }
-	cursor := winapi.Cursor()
-	if !winapi.CancelMoveSize(g.h) {
-		debugf("%s drag %x: native move loop did not end; HWND left untouched",reason,g.h)
+// restoreFrameFor is the final visible frame after the saved state is restored.
+// It is deliberately distinct from homeRect: maximized windows are parked at
+// their normal rectangle but their card flight lands at the maximized frame.
+func (s windowDragState) restoreFrameFor(home winapi.Rect, target *display) winapi.Rect {
+	switch s.mode {
+	case dragWindowMaximized:
+		if target != nil && target.mon.Device != s.MonitorDevice && !s.MonitorWork.Empty() {
+			return scaleRectBetweenWorkAreas(s.OriginalFrame, s.MonitorWork, target.mon.Work)
+		}
+		return s.OriginalFrame
+	case dragWindowSnapped:
+		if target != nil && target.mon.Device != s.MonitorDevice && !s.MonitorWork.Empty() {
+			return scaleRectBetweenWorkAreas(s.OriginalFrame, s.MonitorWork, target.mon.Work)
+		}
+		snap := s.snapRectFor(home, target)
+		return s.OriginalFrame.Offset(snap.Left-s.SnapRect.Left, snap.Top-s.SnapRect.Top)
+	case dragWindowFullscreen:
+		if target != nil && target.mon.Device != s.MonitorDevice {
+			return target.mon.Monitor
+		}
+		return s.FullscreenFrame
+	}
+	return s.OriginalFrame
+}
+
+// placementFor keeps the saved normal rectangle on the destination monitor
+// when a stateful window is dragged across displays.
+func (s windowDragState) placementFor(h winapi.HWND, target *display) winapi.WindowPlacementSnapshot {
+	if !s.PlacementValid || target == nil || target.mon.Device == s.MonitorDevice ||
+		s.NormalRect.Empty() || s.MonitorWork.Empty() {
+		return s.Placement
+	}
+	normal := scaleRectBetweenWorkAreas(s.NormalRect, s.MonitorWork, target.mon.Work)
+	return winapi.PlacementAtScreenRect(s.Placement, normal, target.mon, winapi.ExStyle(h)&winapi.WsExToolWindow != 0)
+}
+
+// restartFullscreenDrag normalizes a borderless fullscreen window, then
+// starts a native caption loop. Maximized and snapped windows deliberately
+// stay in Windows' original caption loop; restarting those loses the first drag.
+func (a *App) restartFullscreenDrag(g *drag, rect winapi.Rect) bool {
+	if g == nil || rect.Empty() || g.state.NativeRestarted {
 		return false
 	}
-	if !winapi.SetWindowPos(g.h,0,rect.Left,rect.Top,rect.W(),rect.H(),
+	cursor := winapi.Cursor()
+	if !winapi.CancelMoveSize(g.h) {
+		debugf("fullscreen drag %x: native move loop did not end; HWND left untouched", g.h)
+		return false
+	}
+	if !winapi.SetWindowPos(g.h, 0, rect.Left, rect.Top, rect.W(), rect.H(),
 		winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged) ||
-		!winapi.StartCaptionDrag(g.h,cursor) {
-		if g.state.WasFullscreen {
-			winapi.SetWindowPos(g.h,0,g.state.FullscreenFrame.Left,g.state.FullscreenFrame.Top,
-				g.state.FullscreenFrame.W(),g.state.FullscreenFrame.H(),
-				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged)
+		!winapi.StartCaptionDrag(g.h, cursor) {
+		winapi.SetWindowPos(g.h, 0, g.state.FullscreenFrame.Left, g.state.FullscreenFrame.Top,
+			g.state.FullscreenFrame.W(), g.state.FullscreenFrame.H(),
+			winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged)
+		if g.transitionsDisabled {
+			winapi.SetTransitionsDisabled(g.h, false)
 		}
-		if g.transitionsDisabled { winapi.SetTransitionsDisabled(g.h,false) }
-		a.drag=nil
-		debugf("%s drag %x: restart failed; left the real HWND visible",reason,g.h)
+		a.media.setDragging(g.h, false)
+		a.drag = nil
+		debugf("fullscreen drag %x: restart failed; restored the captured window state", g.h)
 		return false
 	}
 	g.state.NativeRestarted = true
 	g.restartPending = true
-	debugf("%s drag %x: restarted shared caption-drag session at %v",reason,g.h,rect)
+	debugf("fullscreen drag %x: restarted caption-drag session at %v", g.h, rect)
 	return true
 }
 
@@ -91,11 +157,16 @@ func (s windowDragState) snapRectFor(home winapi.Rect, target *display) winapi.R
 	if target != nil && target.mon.Device != s.MonitorDevice && !s.MonitorWork.Empty() && !s.SnapRect.Empty() {
 		return scaleRectBetweenWorkAreas(s.SnapRect, s.MonitorWork, target.mon.Work)
 	}
-	return s.SnapRect.Offset(home.Left-s.SnapRect.Left, home.Top-s.SnapRect.Top)
+	// The saved snap cell is already in screen coordinates. Do not translate
+	// it by the transient restored drag rectangle; that rectangle is only
+	// used to restart the native caption loop.
+	return s.SnapRect
 }
 
 func scaleRectBetweenWorkAreas(r, from, to winapi.Rect) winapi.Rect {
-	if r.Empty() || from.Empty() || to.Empty() { return r }
+	if r.Empty() || from.Empty() || to.Empty() {
+		return r
+	}
 	scale := func(v, start, oldSize, newStart, newSize int32) int32 {
 		return newStart + int32(int64(v-start)*int64(newSize)/int64(oldSize))
 	}
@@ -107,33 +178,66 @@ func scaleRectBetweenWorkAreas(r, from, to winapi.Rect) winapi.Rect {
 	}
 }
 
+func (s windowDragState) parkingRestoreMode() parking.RestoreMode {
+	switch s.mode {
+	case dragWindowMaximized:
+		return parking.RestoreModeMaximized
+	case dragWindowSnapped:
+		return parking.RestoreModeSnapped
+	case dragWindowFullscreen:
+		return parking.RestoreModeFullscreen
+	default:
+		return 0
+	}
+}
+
 func (a *App) rememberDragRestore(h winapi.HWND, state windowDragState, home winapi.Rect, target *display) {
-	switch {
-	case state.WasMaximized:
-		a.park.RestoreMaximized(h, state.Placement, state.PlacementValid)
+	mode := state.parkingRestoreMode()
+	if mode == 0 {
+		return
+	}
+	var rect winapi.Rect
+	switch state.mode {
+	case dragWindowSnapped:
+		rect = state.snapRectFor(home, target)
+	case dragWindowFullscreen:
+		rect = state.restoreFrameFor(home, target)
+	}
+	a.park.RestoreWindowState(h, mode, state.placementFor(h, target),
+		state.PlacementValid, rect, state.restoreFrameFor(home, target))
+	if state.isMaximizedOrSnapped() {
 		a.park.Protect(h)
-	case state.WasSnapped:
-		a.park.RestoreSnapped(h, state.Placement, state.PlacementValid, state.snapRectFor(home, target))
-		a.park.Protect(h)
-	case state.WasFullscreen:
-		r := state.FullscreenFrame
-		if target != nil && target.mon.Device != state.MonitorDevice { r = target.mon.Monitor }
-		a.park.RestoreFullscreen(h, r)
 	}
 }
 
 func (a *App) restoreDragStateNow(h winapi.HWND, state windowDragState, home winapi.Rect, target *display) {
-	switch {
-	case state.WasMaximized:
-		if state.PlacementValid { winapi.ShowMaximizedPlacementNoActivate(h, state.Placement) } else { winapi.MaximizeNoActivate(h) }
-	case state.WasSnapped:
+	switch state.mode {
+	case dragWindowMaximized:
+		placement := state.placementFor(h, target)
+		if state.PlacementValid {
+			winapi.ShowMaximizedPlacementNoActivate(h, placement)
+		} else {
+			winapi.MaximizeNoActivate(h)
+		}
+	case dragWindowSnapped:
 		r := state.snapRectFor(home, target)
-		if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
-		if state.PlacementValid { winapi.ShowSnappedPlacementNoActivate(h, state.Placement, r) } else { winapi.ShowSnappedRectNoActivate(h, r) }
-	case state.WasFullscreen:
+		if !winapi.OnAnyMonitor(r) {
+			r = winapi.FitOnScreen(r)
+		}
+		placement := state.placementFor(h, target)
+		if state.PlacementValid {
+			winapi.ShowSnappedPlacementNoActivate(h, placement, r)
+		} else {
+			winapi.ShowSnappedRectNoActivate(h, r)
+		}
+	case dragWindowFullscreen:
 		r := state.FullscreenFrame
-		if target != nil && target.mon.Device != state.MonitorDevice { r = target.mon.Monitor }
-		if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
+		if target != nil && target.mon.Device != state.MonitorDevice {
+			r = target.mon.Monitor
+		}
+		if !winapi.OnAnyMonitor(r) {
+			r = winapi.FitOnScreen(r)
+		}
 		winapi.ShowFullscreenRectNoActivate(h, r)
 	}
 }

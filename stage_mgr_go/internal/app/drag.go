@@ -624,7 +624,6 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		// move loop. WM_CANCELMODE can restore the rectangle from the start
 		// of the drag; put the HWND straight back under the full-screen
 		// flight layer so that this rollback is never presented.
-		trace("handoff-begin")
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
@@ -643,10 +642,8 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		// inside the destination monitor once so DWM composes the whole
 		// surface. The parked home remains the original drop position.
 		if cancelMove && !liveFrame.Empty() && d != nil {
-			trace("fit-check-begin")
 			fit := winapi.FitInto(liveFrame, d.mon.Handle)
 			dx, dy := fit.Left-liveFrame.Left, fit.Top-liveFrame.Top
-			trace(fmt.Sprintf("fit-check-result delta=%d,%d fitted=%v", dx, dy, fit))
 			if dx != 0 || dy != 0 {
 				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left+dx, liveWindow.Top+dy, 0, 0,
 					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
@@ -655,7 +652,6 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 					// Force the next card frame to register fresh thumbnails
 					// against the fully composed source surface.
 					d.strip.dropCardThumbnails(a.groupKey(w))
-			trace("thumbnail-refresh-end")
 				}
 			}
 		}
@@ -690,7 +686,6 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 	// window's last stage still is already available in the common case; use
 	// it immediately rather than waiting for a fresh capture before showing
 	// the handoff animation.
-	trace(fmt.Sprintf("handoff-context origin=%v home=%v cancelMove=%t destination=%v", origin, home, cancelMove, d.mon.Device))
 	from := poseOf(origin)
 	d.model.Switch(next, time.Now())
 	// Suppress the destination's real strip card before refresh can draw it.
@@ -699,7 +694,6 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 	// final-card flash before the window-to-card animation began.
 	key := a.groupKey(w)
 	card := d.card(key)
-	trace(fmt.Sprintf("card-suppression-begin key=%q cardFound=%t", key, card != nil))
 	card.externalLayer = true
 	card.externalPresented = false
 	card.externalAnimating = false

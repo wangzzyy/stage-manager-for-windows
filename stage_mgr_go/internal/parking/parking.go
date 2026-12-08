@@ -664,7 +664,14 @@ func (s *Service) Lower() {
 func (s *Service) RestoreAll() {
 	for h, p := range s.parked {
 		s.invalidateEdgeZ(h)
-		if winapi.IsWindow(h) { s.restoreHome(h,p,0,0); winapi.Redraw(h) }
+		if !winapi.IsWindow(h) { continue }
+		if _, stateful := s.restore[h]; stateful {
+			s.restoreHome(h, p, 0, 0)
+		} else {
+			home := onDesktop(p.Home)
+			s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
+		}
+		winapi.Redraw(h)
 	}
 	s.parked = map[winapi.HWND]parked{}
 	clear(s.restore)
@@ -672,7 +679,6 @@ func (s *Service) RestoreAll() {
 	clear(s.lifted)
 	s.save()
 }
-
 // CollectEscaped forgets windows that closed and returns the parked
 // windows something else moved back onto the desktop, as Windows does when
 // it re-maximizes windows after the work area changes.

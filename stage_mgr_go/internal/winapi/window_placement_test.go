@@ -8,7 +8,7 @@ import (
 )
 
 func TestWindowPlacementMatchesWin32ABI(t *testing.T) {
-	if got:=unsafe.Sizeof(windowPlacement{}); got!=44 { t.Fatalf("WINDOWPLACEMENT size=%d, want 44",got) }
+	if got:=unsafe.Sizeof(nativeWindowPlacement{}); got!=44 { t.Fatalf("WINDOWPLACEMENT size=%d, want 44",got) }
 }
 
 func TestIsSnappedRect(t *testing.T) {

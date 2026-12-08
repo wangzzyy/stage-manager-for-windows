@@ -240,16 +240,6 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
-	// PrintWindow synchronously asks the target window's UI thread to draw.
-	// Never send it to an HWND while Windows is running that window's native
-	// move/size loop; drag handoffs use captureScreen instead.
-	filtered := make([]winapi.HWND, 0, len(hs))
-	for _, h := range hs {
-		if !m.dragging[h] {
-			filtered = append(filtered, h)
-		}
-	}
-	hs = filtered
 	if len(hs) == 0 {
 		if done != nil {
 			done()

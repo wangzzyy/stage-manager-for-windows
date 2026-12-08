@@ -663,9 +663,7 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		// surface, leaving live thumbnails with only a blank client area.
 		parked := false
 		if a.settings.HideInactive {
-			traceWindowState("before-park-window", w.HWND, &session.state)
 			parked = a.parkWindow(w.HWND, false)
-			traceWindowState("after-park-window", w.HWND, &session.state)
 			if parked {
 				// The drop's intended home may differ from the live rectangle
 				// sampled after the native move loop. Keep the normal parking
@@ -782,7 +780,9 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		// surface, leaving live thumbnails with only a blank client area.
 		parked := false
 		if a.settings.HideInactive {
+			traceWindowState("before-park-window", w.HWND, &session.state)
 			parked = a.parkWindow(w.HWND, false)
+			traceWindowState("after-park-window", w.HWND, &session.state)
 			if parked {
 				// Keep PR #98's single parking path; attach the state-specific
 				// restore policy only after the real HWND is safely parked.

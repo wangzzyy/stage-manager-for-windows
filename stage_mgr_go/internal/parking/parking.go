@@ -111,6 +111,15 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 	return p.Home, ok
 }
 
+// ClearRestoreStateForDrag drops metadata from a completed/failed prior
+// card handoff when a fresh stateful title-bar drag begins. The live HWND is
+// the source of truth for the new snapshot; never seed it from an old gesture.
+func (s *Service) ClearRestoreStateForDrag(h winapi.HWND) {
+	if !s.IsParked(h) {
+		delete(s.restore, h)
+	}
+}
+
 // RestoreWindowState records the pre-drag state for a parked window. Maximized
 // and snapped windows share this exact storage path; mode is consulted only
 // when the card is opened and the original native state must be reconstructed.

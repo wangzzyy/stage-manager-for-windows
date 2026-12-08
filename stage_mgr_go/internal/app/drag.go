@@ -75,7 +75,13 @@ func (a *App) startDrag(h winapi.HWND) {
 		if a.drag.state.isStateful() { a.media.setDragging(a.drag.h, false) }
 	}
 	state := captureWindowDragState(h)
-	if state.isStateful() { a.media.setDragging(h, true) }
+	if state.isStateful() {
+		// A new title-bar gesture owns a new immutable snapshot. Discard any
+		// restore metadata left by an earlier handoff; it must never become
+		// the baseline for this drag or affect the card's home geometry.
+		a.park.ClearRestoreStateForDrag(h)
+		a.media.setDragging(h, true)
+	}
 	home := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
 	from := winapi.WindowRect(h)
 	if state.isStateful() { from = state.homeRect() }

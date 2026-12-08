@@ -68,10 +68,23 @@ type restoreState struct {
 	frame winapi.Rect // visible target frame used by the card-to-window flight
 }
 
+// DragRestoreHint survives consumption of the card restore record just long
+// enough for the next native title-bar drag to recover the window's original
+// state. Windows may normalize a maximized/snapped HWND before MOVE-SIZE-START
+// reaches the application.
+type DragRestoreHint struct {
+	Mode RestoreMode
+	Placement winapi.WindowPlacementSnapshot
+	PlacementValid bool
+	Rect winapi.Rect
+	Frame winapi.Rect
+}
+
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
 	parked      map[winapi.HWND]parked
 	restore     map[winapi.HWND]restoreState
+	dragHints   map[winapi.HWND]DragRestoreHint
 	protected   map[winapi.HWND]bool
 	edgeLayout  map[winapi.HWND]edgeSlot
 	edgeZTokens map[winapi.HWND]*atomic.Uint64
@@ -99,7 +112,7 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, restore: map[winapi.HWND]restoreState{}, protected: map[winapi.HWND]bool{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	return &Service{parked: map[winapi.HWND]parked{}, restore: map[winapi.HWND]restoreState{}, dragHints: map[winapi.HWND]DragRestoreHint{}, protected: map[winapi.HWND]bool{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // IsParked reports whether a window is parked.
@@ -117,6 +130,25 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 func (s *Service) ClearRestoreStateForDrag(h winapi.HWND) {
 	if !s.IsParked(h) {
 		delete(s.restore, h)
+	}
+	delete(s.dragHints, h)
+}
+
+// TakeDragRestoreHint consumes the one-shot native-state hint left by a
+// successful card restore. It is intentionally separate from restore: the
+// latter belongs to the parked card, while this hint belongs to the next drag.
+func (s *Service) TakeDragRestoreHint(h winapi.HWND) (DragRestoreHint, bool) {
+	hint, ok := s.dragHints[h]
+	if ok {
+		delete(s.dragHints, h)
+	}
+	return hint, ok
+}
+
+func (s *Service) rememberDragHint(h winapi.HWND, state restoreState) {
+	s.dragHints[h] = DragRestoreHint{
+		Mode: state.kind, Placement: state.placement, PlacementValid: state.placementOK,
+		Rect: state.rect, Frame: state.frame,
 	}
 }
 
@@ -150,6 +182,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			current, currentOK := winapi.CaptureWindowPlacement(h)
 			s.logf("restore result h=%x kind=max method=place ok=%v zoom=%v rect=%v placeOK=%v normal=%v want=%v", h, directApplied, winapi.IsZoomed(h), winapi.WindowRect(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
 			if directApplied {
+				s.rememberDragHint(h, state)
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -175,6 +208,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				placementOK := !state.placementOK || (valid && current.NormalPosition == state.placement.NormalPosition)
 				if winapi.IsZoomed(h) && placementOK {
 					s.logf("restore result h=%x kind=max method=fallback ok=true rect=%v normal=%v want=%v", h, winapi.WindowRect(h), current.NormalPosition, state.placement.NormalPosition)
+					s.rememberDragHint(h, state)
 					delete(s.restore,h)
 					delete(s.homing,h)
 					winapi.Redraw(h)
@@ -208,6 +242,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			current, currentOK := winapi.CaptureWindowPlacement(h)
 			s.logf("restore result h=%x kind=snap ok=%v target=%v actual=%v snapped=%v placeOK=%v normal=%v want=%v", h, restored, r, winapi.WindowRect(h), winapi.IsSnapped(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
 			if restored {
+				s.rememberDragHint(h, state)
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -219,6 +254,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			applied := winapi.ShowFullscreenRectNoActivate(h,r)
 			s.logf("restore result h=%x kind=full ok=%v target=%v actual=%v", h, applied, r, winapi.WindowRect(h))
 			if applied {
+				s.rememberDragHint(h, state)
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -293,6 +329,7 @@ func (s *Service) Forget(h winapi.HWND) {
 	s.invalidateEdgeZ(h)
 	delete(s.parked,h)
 	delete(s.restore,h)
+	delete(s.dragHints,h)
 	delete(s.protected,h)
 	delete(s.homing,h)
 	s.save()
@@ -748,6 +785,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			s.invalidateEdgeZ(h)
 			delete(s.parked,h)
 			delete(s.restore,h)
+			delete(s.dragHints,h)
 			delete(s.protected,h)
 			changed = true
 			continue

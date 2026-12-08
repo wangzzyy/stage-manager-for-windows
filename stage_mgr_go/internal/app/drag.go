@@ -32,8 +32,7 @@ type drag struct {
 	transitionsDisabled bool
 	restartPending bool
 	originStage []string
-	traceAt time.Time
-	traceSamples int
+	traceState string
 }
 
 // startDrag follows window h, which the user began to move.
@@ -180,10 +179,15 @@ func (a *App) dragOverOrdinary() {
 
 func (a *App) dragOverStateful() {
 	g := a.drag
-	if g != nil && g.traceSamples < 20 && (g.traceAt.IsZero() || time.Since(g.traceAt) >= 250*time.Millisecond) {
-		g.traceAt = time.Now()
-		g.traceSamples++
-		traceWindowState("drag-motion-sample", g.h, &g.state)
+	// Observe every native drag callback, but write only when the actual
+	// window state changes. This catches short-lived transitions without
+	// producing a line for every mouse movement.
+	if debugOn && g != nil {
+		key := windowStateTraceKey(g.h)
+		if key != g.traceState {
+			g.traceState = key
+			traceWindowState("drag-state-change", g.h, &g.state)
+		}
 	}
 	if !a.ready || g == nil || g.toStrip || a.excludedHandle(g.h) {
 		return

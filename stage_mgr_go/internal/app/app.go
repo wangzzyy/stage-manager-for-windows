@@ -532,12 +532,16 @@ func (a *App) exclude(card *set, permanent bool) {
 	if a.settings.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true
 	}
+	var statefulRestore []winapi.HWND
 	for _, h := range hs {
-		if _, ok := a.park.RestoreFrame(h); ok { traceWindowState("card-restore-before-unpark", h, nil) }
+		if _, ok := a.park.RestoreFrame(h); ok {
+			statefulRestore = append(statefulRestore, h)
+			traceWindowState("card-restore-before-unpark", h, nil)
+		}
 	}
 	a.park.Unpark(hs...)
-	for _, h := range hs {
-		if _, ok := a.park.RestoreFrame(h); ok { traceWindowState("card-restore-after-unpark", h, nil) }
+	for _, h := range statefulRestore {
+		traceWindowState("card-restore-after-unpark", h, nil)
 	}
 	a.refresh()
 }

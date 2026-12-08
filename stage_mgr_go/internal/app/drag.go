@@ -33,6 +33,7 @@ type drag struct {
 	restartPending bool
 	originStage []string
 	traceAt time.Time
+	traceSamples int
 }
 
 // startDrag follows window h, which the user began to move.
@@ -179,8 +180,9 @@ func (a *App) dragOverOrdinary() {
 
 func (a *App) dragOverStateful() {
 	g := a.drag
-	if g != nil && (g.traceAt.IsZero() || time.Since(g.traceAt) >= 100*time.Millisecond) {
+	if g != nil && g.traceSamples < 20 && (g.traceAt.IsZero() || time.Since(g.traceAt) >= 250*time.Millisecond) {
 		g.traceAt = time.Now()
+		g.traceSamples++
 		traceWindowState("drag-motion-sample", g.h, &g.state)
 	}
 	if !a.ready || g == nil || g.toStrip || a.excludedHandle(g.h) {
@@ -335,6 +337,10 @@ func (a *App) windowMovedOrdinary(h winapi.HWND) {
 func (a *App) windowMovedStateful(h winapi.HWND) {
 	g := a.drag
 	moved := g != nil && g.h == h
+	if moved {
+		traceWindowState("move-size-end", h, &g.state)
+		defer traceWindowState("move-size-end-final", h, &g.state)
+	}
 	if moved && g.restartPending {
 		// The first native move loop ends before the replacement fullscreen
 		// caption loop posts its own MOVE-SIZE-START notification.
@@ -657,7 +663,9 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		// surface, leaving live thumbnails with only a blank client area.
 		parked := false
 		if a.settings.HideInactive {
+			traceWindowState("before-park-window", w.HWND, &session.state)
 			parked = a.parkWindow(w.HWND, false)
+			traceWindowState("after-park-window", w.HWND, &session.state)
 			if parked {
 				// The drop's intended home may differ from the live rectangle
 				// sampled after the native move loop. Keep the normal parking
@@ -732,9 +740,14 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		// flight layer so that this rollback is never presented.
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
-		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
-			rollback("native move loop could not be cancelled")
-			return
+		if cancelMove {
+			traceWindowState("strip-handoff-before-cancel", w.HWND, &session.state)
+			if !winapi.CancelMoveSize(w.HWND) {
+				traceWindowState("strip-handoff-cancel-failed", w.HWND, &session.state)
+				rollback("native move loop could not be cancelled")
+				return
+			}
+			traceWindowState("strip-handoff-after-cancel", w.HWND, &session.state)
 		}
 		if cancelMove && !liveWindow.Empty() {
 			if now := winapi.WindowRect(w.HWND); now != liveWindow {

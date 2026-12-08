@@ -8,37 +8,47 @@ import (
 )
 
 
-// windowStateTraceKey is a compact fingerprint used to suppress duplicate
-// diagnostics. It is checked on every stateful drag callback, so even brief
-// changes are observed without logging every pointer movement.
+// windowStateTraceKey fingerprints state, not position. The native move loop
+// changes the rectangle on nearly every pointer event; logging those changes
+// would drown out the brief maximize/snap transitions we need to diagnose.
 func windowStateTraceKey(h winapi.HWND) string {
 	if h == 0 || !winapi.IsWindow(h) {
 		return "invalid"
 	}
 	r, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
 	p, placementOK := winapi.CaptureWindowPlacement(h)
-	return fmt.Sprintf("rect=%v frame=%v visible=%t iconic=%t zoomed=%t snapped=%t placementOK=%t flags=%#x show=%d normal=%v min=%v max=%v dpi=%d monitor=%v",
-		r, frame, winapi.IsWindowVisible(h), winapi.IsIconic(h), winapi.IsZoomed(h), winapi.IsSnapped(h),
-		placementOK, p.Flags, p.ShowCmd, p.NormalPosition, p.MinPosition, p.MaxPosition,
+	return fmt.Sprintf("visible=%t iconic=%t zoomed=%t snapped=%t hung=%t rect=%dx%d frame=%dx%d placement=%t/%#x/%d dpi=%d monitor=%x",
+		winapi.IsWindowVisible(h), winapi.IsIconic(h), winapi.IsZoomed(h), winapi.IsSnapped(h), winapi.IsHung(h),
+		r.W(), r.H(), frame.W(), frame.H(), placementOK, p.Flags, p.ShowCmd,
 		winapi.DpiForWindow(h), winapi.MonitorFromRect(frame))
 }
 
 func traceWindowState(phase string, h winapi.HWND, snapshot *windowDragState) {
-	if !debugOn || h == 0 { return }
-	if !winapi.IsWindow(h) { debugf("window-trace phase=%s hwnd=%x valid=false", phase, h); return }
+	if !debugOn || h == 0 {
+		return
+	}
+	if !winapi.IsWindow(h) {
+		debugf("win %s h=%x valid=false", phase, h)
+		return
+	}
 	rect, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
 	placement, placementOK := winapi.CaptureWindowPlacement(h)
-	normal, normalOK := winapi.NormalRect(h)
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
-	pid, tid := winapi.ProcessID(h)
-	mode := -1 // Unknown when tracing a restore after the parking snapshot was consumed.
-	snapshotText := "none"
+	mode := -1
+	saved := "none"
 	if snapshot != nil {
 		mode = int(snapshot.mode)
-		snapshotText = fmt.Sprintf("origRect=%v origFrame=%v normal=%v restore=%v snap=%v fullscreenNormal=%v fullscreenFrame=%v snapshotPlacementValid=%v snapshotPlacement={flags:%#x show:%d normal:%v} monitor={%s work:%v dpi:%d}", snapshot.OriginalRect, snapshot.OriginalFrame, snapshot.NormalRect, snapshot.RestoreRect, snapshot.SnapRect, snapshot.FullscreenNormal, snapshot.FullscreenFrame, snapshot.PlacementValid, snapshot.Placement.Flags, snapshot.Placement.ShowCmd, snapshot.Placement.NormalPosition, snapshot.MonitorDevice, snapshot.MonitorWork, snapshot.MonitorDPI)
+		saved = fmt.Sprintf("rect=%v frame=%v normal=%v home=%v snap=%v place=%t/%#x/%d/%v monitor=%s work=%v dpi=%d",
+			snapshot.OriginalRect, snapshot.OriginalFrame, snapshot.NormalRect, snapshot.RestoreRect,
+			snapshot.SnapRect, snapshot.PlacementValid, snapshot.Placement.Flags,
+			snapshot.Placement.ShowCmd, snapshot.Placement.NormalPosition,
+			snapshot.MonitorDevice, snapshot.MonitorWork, snapshot.MonitorDPI)
 	}
-	debugf("window-trace phase=%s hwnd=%x pid=%d tid=%d title=%q class=%q mode=%d rect=%v size=%dx%d frame=%v frameSize=%dx%d visible=%v iconic=%v zoomed=%v snapped=%v hung=%v dpi=%d monitor=%q work=%v monitorRect=%v placementOK=%v placement={flags:%#x show:%d normal:%v min:%v max:%v} normalOK=%v normalRect=%v style=%#x exStyle=%#x foreground=%x cursor=%v snapshot={%s}",
-		phase, h, pid, tid, winapi.Title(h), winapi.ClassName(h), mode, rect, rect.W(), rect.H(), frame, frame.W(), frame.H(), winapi.IsWindowVisible(h), winapi.IsIconic(h), winapi.IsZoomed(h), winapi.IsSnapped(h), winapi.IsHung(h), winapi.DpiForWindow(h), monitor.Device, monitor.Work, monitor.Monitor, placementOK, placement.Flags, placement.ShowCmd, placement.NormalPosition, placement.MinPosition, placement.MaxPosition, normalOK, normal, winapi.Style(h), winapi.ExStyle(h), winapi.Foreground(), winapi.Cursor(), snapshotText)
+	debugf("win %s h=%x mode=%d rect=%v frame=%v state=%t/%t/%t/%t hung=%t dpi=%d monitor=%s work=%v place=%t/%#x/%d/%v saved={%s}",
+		phase, h, mode, rect, frame, winapi.IsWindowVisible(h), winapi.IsIconic(h),
+		winapi.IsZoomed(h), winapi.IsSnapped(h), winapi.IsHung(h), winapi.DpiForWindow(h),
+		monitor.Device, monitor.Work, placementOK, placement.Flags, placement.ShowCmd,
+		placement.NormalPosition, saved)
 }
 
 type dragWindowMode uint8
@@ -288,6 +298,8 @@ func (a *App) rememberDragRestore(h winapi.HWND, state windowDragState, home win
 	}
 	a.park.RestoreWindowState(h, mode, state.placementFor(h, target),
 		state.PlacementValid, rect, state.restoreFrameFor(home, target))
+	debugf("drag restore saved h=%x kind=%d home=%v frame=%v snap=%v place=%t normal=%v",
+		h, mode, home, state.restoreFrameFor(home, target), rect, state.PlacementValid, state.Placement.NormalPosition)
 	if state.isMaximizedOrSnapped() {
 		a.park.Protect(h)
 	}

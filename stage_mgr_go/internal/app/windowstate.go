@@ -74,28 +74,74 @@ type windowDragState struct {
 }
 
 func captureWindowDragState(h winapi.HWND) windowDragState {
-	s := windowDragState{OriginalRect:winapi.WindowRect(h), OriginalFrame:winapi.FrameBounds(h)}
+	// Read the geometry and native state flags first. Windows can restore a
+	// maximized window as soon as its caption enters the modal move loop, so
+	// querying placement only after the geometry can otherwise combine the
+	// pre-restore rectangle with post-restore flags and misclassify the drag.
+	originalRect := winapi.WindowRect(h)
+	originalFrame := winapi.FrameBounds(h)
+	initialStyle := winapi.Style(h)
+	initialZoomed := winapi.IsZoomed(h)
+	initialSnapped := winapi.IsSnapped(h)
+	initialIconic := winapi.IsIconic(h)
+	initialPlacement, initialPlacementOK := winapi.CaptureWindowPlacement(h)
+
+	s := windowDragState{OriginalRect: originalRect, OriginalFrame: originalFrame}
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(s.OriginalFrame))
 	s.MonitorDevice, s.MonitorWork, s.MonitorDPI = monitor.Device, monitor.Work, monitor.DPI
-
-	if p, ok := winapi.CaptureWindowPlacement(h); ok {
-		s.Placement, s.PlacementValid = p, true
+	if initialPlacementOK {
+		s.Placement, s.PlacementValid = initialPlacement, true
 	}
 	if r, ok := winapi.NormalRect(h); ok {
 		s.NormalRect = r
 	}
+
 	if normal, frame, ok := winapi.FullscreenRestoreRect(h); ok {
 		s.mode, s.FullscreenNormal, s.FullscreenFrame = dragWindowFullscreen, normal, frame
 		s.RestoreRect = normal
 	} else {
-		maximized := winapi.IsZoomed(h)
+		maximized := initialZoomed
 		if s.PlacementValid {
 			maximized = maximized || s.Placement.ShowCmd == 3 || s.Placement.Flags&0x2 != 0
 		}
+		// If Windows normalized the HWND between the first geometry read and
+		// the state queries, IsZoomed and WINDOWPLACEMENT may already describe
+		// the restored window. A captioned, resizable frame exactly matching
+		// its monitor is the pre-normalization geometry of a maximized window
+		// (borderless fullscreen was handled above).
+		const (
+			wsMaximize  = 0x01000000
+			wsCaption   = 0x00C00000
+			wsThickFrame = 0x00040000
+		)
+		maximizedFrame := !s.OriginalFrame.Empty() &&
+			s.OriginalFrame == monitor.Monitor &&
+			initialStyle&wsCaption == wsCaption &&
+			initialStyle&wsThickFrame != 0
+		maximized = maximized || initialStyle&wsMaximize != 0 || maximizedFrame
+
 		switch {
 		case maximized:
+			// When the OS has already restored the window, use its fresh normal
+			// placement as the maximize restore target. Keep the original
+			// maximized frame separately for the card flight and final display.
+			currentRect := winapi.WindowRect(h)
+			if !initialZoomed && currentRect != s.OriginalRect {
+				if p, ok := winapi.CaptureWindowPlacement(h); ok {
+					s.Placement, s.PlacementValid = p, true
+				}
+				if r, ok := winapi.NormalRect(h); ok && !r.Empty() {
+					s.NormalRect = r
+				}
+				if (s.NormalRect.Empty() || s.NormalRect == s.OriginalRect) && !currentRect.Empty() {
+					s.NormalRect = currentRect
+				}
+			}
+			if s.NormalRect.Empty() {
+				s.NormalRect = s.OriginalRect
+			}
 			s.mode, s.RestoreRect = dragWindowMaximized, s.NormalRect
-		case !winapi.IsIconic(h) && winapi.IsSnapped(h):
+		case !initialIconic && initialSnapped:
 			s.mode, s.SnapRect, s.RestoreRect = dragWindowSnapped, s.OriginalRect, s.OriginalRect
 		}
 	}

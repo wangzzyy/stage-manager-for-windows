@@ -765,11 +765,15 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 			a.drag = nil
 		}
 		trace(fmt.Sprintf("drag-session-cleanup reason=%s", reason))
+		session.h = 0
+		session.from = winapi.Rect{}
 		session.state = windowDragState{}
 		session.at, session.over, session.home = nil, nil, nil
+		session.since = time.Time{}
 		session.stage, session.originStage = nil, nil
+		session.traceState = ""
 		session.toStrip, session.captureAtDragStart, session.dragStartCaptureOK = false, false, false
-		session.restartPending, session.state.NativeRestarted = false, false
+		session.restartPending = false
 	}
 	finishHandoff := func(refreshThumbnails bool) {
 		defer cleanupSession("handoff-finished")

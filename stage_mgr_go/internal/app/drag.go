@@ -760,17 +760,14 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 			traceWindowState("shrink-before-park", w.HWND, &session.state)
 			parked = a.parkWindow(w.HWND, false)
 			traceWindowState("shrink-after-park", w.HWND, &session.state)
-		}
-		trace(fmt.Sprintf("park-end success=%t", parked))
 			if parked {
-				// Keep PR #98's single parking path; attach the state-specific
-				// restore policy only after the real HWND is safely parked.
 				a.park.Rehome(w.HWND, home)
 				if session != nil {
 					a.rememberDragRestore(w.HWND, session.state, home, d)
 				}
 			}
 		}
+		trace(fmt.Sprintf("park-end success=%t", parked))
 		if !parked {
 			// With hiding disabled, keep the real HWND at home and let the
 			// card represent it. If hiding was requested but parking failed,

@@ -884,7 +884,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 
 	startFlight := func(captured bool) {
 		trace(fmt.Sprintf("capture-complete success=%t", captured))
-		if !captured || a.flights == nil || !a.flights.dragIntoCard(d, w, from, traceID, handoff) {
+		if !captured || a.flights == nil || !a.flights.dragIntoCardTraced(d, w, from, traceID, handoff) {
 			rollback("window capture or flight layer could not be prepared")
 			return
 		}

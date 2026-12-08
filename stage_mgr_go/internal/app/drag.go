@@ -769,7 +769,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		session.at, session.over, session.home = nil, nil, nil
 		session.stage, session.originStage = nil, nil
 		session.toStrip, session.captureAtDragStart, session.dragStartCaptureOK = false, false, false
-		session.restartPending, session.NativeRestarted = false, false
+		session.restartPending, session.state.NativeRestarted = false, false
 	}
 	finishHandoff := func(refreshThumbnails bool) {
 		defer cleanupSession("handoff-finished")

@@ -87,6 +87,9 @@ func (a *App) startDrag(h winapi.HWND) {
 	from := winapi.WindowRect(h)
 	if state.isStateful() { from = state.homeRect() }
 	g := &drag{h:h, from:from, home:home, at:home, state:state}
+	if debugOn && state.isStateful() {
+		g.traceState = windowStateTraceKey(h)
+	}
 	if state.needsTransitionSuppression() {
 		winapi.SetTransitionsDisabled(h, true)
 		g.transitionsDisabled = true
@@ -106,8 +109,6 @@ func (a *App) startDrag(h winapi.HWND) {
 			}
 		})
 	}
-	debugf("move-size start %x rect=%v frame=%v mode=%d placement=%v",
-		h, state.OriginalRect, state.OriginalFrame, state.mode, state.PlacementValid)
 	traceWindowState("move-size-start", h, &g.state)
 }
 

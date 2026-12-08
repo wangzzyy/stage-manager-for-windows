@@ -143,12 +143,12 @@ func (s *Service) RestoreFrame(h winapi.HWND) (winapi.Rect, bool) {
 
 func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 	if state, ok := s.restore[h]; ok {
-		s.logf("restore-home begin hwnd=%x kind=%d parkedHome=%v shift=(%d,%d) savedRect=%v savedFrame=%v placementOK=%v savedPlacement={flags:%#x show:%d normal:%v}", h, state.kind, p.Home, dx, dy, state.rect, state.frame, state.placementOK, state.placement.Flags, state.placement.ShowCmd, state.placement.NormalPosition)
+		s.logf("restore begin h=%x kind=%d home=%v shift=%d,%d target=%v frame=%v place=%t normal=%v", h, state.kind, p.Home, dx, dy, state.rect, state.frame, state.placementOK, state.placement.NormalPosition)
 		switch state.kind {
 		case RestoreModeMaximized:
 			directApplied := state.placementOK && winapi.ShowMaximizedPlacementNoActivate(h,state.placement)
 			current, currentOK := winapi.CaptureWindowPlacement(h)
-			s.logf("restore-home result hwnd=%x kind=maximized method=placement applied=%v actual=%v zoomed=%v placementOK=%v currentNormal=%v expectedNormal=%v", h, directApplied, winapi.WindowRect(h), winapi.IsZoomed(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
+			s.logf("restore result h=%x kind=max method=place ok=%v zoom=%v rect=%v placeOK=%v normal=%v want=%v", h, directApplied, winapi.IsZoomed(h), winapi.WindowRect(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
 			if directApplied {
 				delete(s.restore,h)
 				delete(s.homing,h)
@@ -174,7 +174,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				current, valid := winapi.CaptureWindowPlacement(h)
 				placementOK := !state.placementOK || (valid && current.NormalPosition == state.placement.NormalPosition)
 				if winapi.IsZoomed(h) && placementOK {
-					s.logf("restore-home result hwnd=%x kind=maximized method=fallback applied=true actual=%v currentNormal=%v expectedNormal=%v", h, winapi.WindowRect(h), current.NormalPosition, state.placement.NormalPosition)
+					s.logf("restore result h=%x kind=max method=fallback ok=true rect=%v normal=%v want=%v", h, winapi.WindowRect(h), current.NormalPosition, state.placement.NormalPosition)
 					delete(s.restore,h)
 					delete(s.homing,h)
 					winapi.Redraw(h)
@@ -187,7 +187,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			// A later retry or the next independent drag can then replace it;
 			// never bless a corrupted rcNormalPosition as the new baseline.
 			after, afterOK := winapi.CaptureWindowPlacement(h)
-			s.logf("restore-home result hwnd=%x kind=maximized method=fallback zoomed=%v placementOK=%v currentNormal=%v expectedNormal=%v actual=%v", h, winapi.IsZoomed(h), afterOK, after.NormalPosition, state.placement.NormalPosition, winapi.WindowRect(h))
+			s.logf("restore result h=%x kind=max method=fallback zoom=%v placeOK=%v normal=%v want=%v rect=%v", h, winapi.IsZoomed(h), afterOK, after.NormalPosition, state.placement.NormalPosition, winapi.WindowRect(h))
 			if winapi.IsZoomed(h) {
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -206,7 +206,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				restored = winapi.ShowSnappedRectNoActivate(h,r)
 			}
 			current, currentOK := winapi.CaptureWindowPlacement(h)
-			s.logf("restore-home result hwnd=%x kind=snapped applied=%v target=%v actual=%v snapped=%v placementOK=%v currentNormal=%v expectedNormal=%v", h, restored, r, winapi.WindowRect(h), winapi.IsSnapped(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
+			s.logf("restore result h=%x kind=snap ok=%v target=%v actual=%v snapped=%v placeOK=%v normal=%v want=%v", h, restored, r, winapi.WindowRect(h), winapi.IsSnapped(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
 			if restored {
 				delete(s.restore,h)
 				delete(s.homing,h)
@@ -217,7 +217,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
 			applied := winapi.ShowFullscreenRectNoActivate(h,r)
-			s.logf("restore-home result hwnd=%x kind=fullscreen applied=%v target=%v actual=%v", h, applied, r, winapi.WindowRect(h))
+			s.logf("restore result h=%x kind=full ok=%v target=%v actual=%v", h, applied, r, winapi.WindowRect(h))
 			if applied {
 				delete(s.restore,h)
 				delete(s.homing,h)
@@ -225,7 +225,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				return
 			}
 		}
-		s.logf("restore policy %d failed for %x; falling back to saved home",state.kind,h)
+		s.logf("restore fallback h=%x kind=%d", h, state.kind)
 	}
 	home := onDesktop(p.Home.Offset(dx,dy))
 	s.sendHome(h,winapi.Point{X:home.Left,Y:home.Top})

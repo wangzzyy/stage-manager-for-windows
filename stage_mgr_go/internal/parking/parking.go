@@ -154,7 +154,8 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 					winapi.MaximizeNoActivate(h)
 					deadline := time.Now().Add(500*time.Millisecond)
 					for time.Now().Before(deadline) {
-						if winapi.IsZoomed(h) && winapi.CaptureWindowPlacement(h).NormalPosition == state.placement.NormalPosition {
+						current, valid := winapi.CaptureWindowPlacement(h)
+						if winapi.IsZoomed(h) && valid && current.NormalPosition == state.placement.NormalPosition {
 							delete(s.restore,h)
 							delete(s.homing,h)
 							winapi.Redraw(h)

@@ -72,3 +72,26 @@ func TestPlacementAtScreenRectUsesTargetWorkspaceCoordinates(t *testing.T) {
 		t.Fatalf("NormalPosition = %#v, want %#v", got.NormalPosition, want)
 	}
 }
+
+
+func TestNormalRectUsesMonitorContainingSavedPlacement(t *testing.T) {
+	left := Monitor{
+		Monitor: Rect{Left: -1920, Top: 0, Right: 0, Bottom: 1080},
+		Work:    Rect{Left: -1880, Top: 0, Right: 0, Bottom: 1040},
+	}
+	right := Monitor{
+		Monitor: Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work:    Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1080},
+	}
+	snapshot := WindowPlacementSnapshot{
+		NormalPosition: Rect{Left: -1840, Top: 100, Right: -1040, Bottom: 700},
+	}
+	got, monitor := placementScreenRect(snapshot, []Monitor{left, right}, right, false)
+	want := Rect{Left: -1800, Top: 100, Right: -1000, Bottom: 700}
+	if got != want {
+		t.Fatalf("placementScreenRect = %#v, want %#v", got, want)
+	}
+	if monitor.Device != left.Device || monitor.Monitor != left.Monitor {
+		t.Fatalf("placement monitor = %#v, want %#v", monitor, left)
+	}
+}

@@ -168,13 +168,21 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				}
 				time.Sleep(10*time.Millisecond)
 			}
-			// Last-resort positioning still uses the recorded normal-size
-			// rectangle before maximizing, even if placement metadata failed.
+			// If the normal-placement check never settles but Windows did
+			// maximize, keep that visible state instead of moving the
+			// maximized HWND back to the off-screen parking position.
+			if winapi.IsZoomed(h) {
+				delete(s.restore,h)
+				delete(s.homing,h)
+				winapi.Redraw(h)
+				return
+			}
 		case RestoreModeSnapped:
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
 			var restored bool
-			if state.placementOK { restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,r) } else { restored = winapi.ShowSnappedRectNoActivate(h,r) }
+			if state.placementOK { restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,r) }
+			if !restored { restored = winapi.ShowSnappedRectNoActivate(h,r) }
 			if restored {
 				delete(s.restore,h)
 				delete(s.homing,h)

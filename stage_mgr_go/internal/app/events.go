@@ -429,6 +429,9 @@ func (a *App) poll() {
 	if a.quitting {
 		return
 	}
+	// A restored state hint is valid only while the window remains in that
+	// native state, or while a left-button drag may be normalizing it.
+	a.park.PruneDragRestoreHints()
 	cur := winapi.Cursor()
 	now := time.Now()
 	// Recover missed MOVE-SIZE-START notifications only when the

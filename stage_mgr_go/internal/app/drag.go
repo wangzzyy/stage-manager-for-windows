@@ -122,64 +122,14 @@ func (a *App) dragOver() {
 		a.dragOverOrdinary()
 		return
 	}
-	a.dragOverStateful()
+	a.dragOverSession()
 }
 
-func (a *App) dragOverOrdinary() {
-	g := a.drag
-	if !a.ready || g == nil || g.toStrip || a.excludedHandle(g.h) {
-		return
-	}
-	// By its visible frame, as displayOf goes: a switch must not take the
-	// window for one of the stage it leaves, and park it under the pointer.
-	// Not by its size: crossing to a display of another DPI resizes it.
-	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(g.h)))
-	if d != g.at {
-		g.at, g.since = d, time.Now()
-	}
-	// Preserve the native drag gesture, but begin the card handoff as soon
-	// as the pointer reaches a visible strip. The flight covers the live HWND
-	// before its handoff callback ends the native move loop and parks it.
-	if strip := a.stripUnder(winapi.Cursor()); strip != nil && !g.toStrip {
-		if a.beginDraggedStripDrop(g, strip) {
-			return
-		}
-	}
-	if d == g.over {
-		return
-	}
-	if o := g.over; o != nil {
-		g.over = nil
-		a.switchStage(o, g.stage, g.h, false, false)
-	}
-	if d == nil || d == g.home || !a.managed(d) || !a.settings.HideInactive {
-		return
-	}
-	if wait := dwell - time.Since(g.since); wait > 0 {
-		if g.dwell == nil {
-			g.dwell = after(wait, func() {
-				g.dwell = nil
-				if a.drag == g {
-					a.dragOver()
-				}
-			})
-		}
-		return
-	}
-	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == g.h })
-	if i < 0 {
-		return
-	}
-	w := a.windows[i]
-	stage := a.heading(d)
-	if slices.Contains(stage, a.groupKey(w)) {
-		return
-	}
-	g.over, g.stage = d, stage
-	a.switchStage(d, []string{a.groupKey(w)}, g.h, false, false)
+func (a *App) dragOver() {
+	a.dragOverSession()
 }
 
-func (a *App) dragOverStateful() {
+func (a *App) dragOverSession() {
 	g := a.drag
 	// Observe every native drag callback, but write only when the actual
 	// window state changes. This catches short-lived transitions without

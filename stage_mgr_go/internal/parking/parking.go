@@ -134,38 +134,56 @@ func (s *Service) RestoreFrame(h winapi.HWND) (winapi.Rect, bool) {
 
 func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 	if state, ok := s.restore[h]; ok {
-		delete(s.restore,h)
 		switch state.kind {
 		case RestoreModeMaximized:
 			if state.placementOK && winapi.ShowMaximizedPlacementNoActivate(h,state.placement) {
+				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
 				return
 			}
-			// If the native placement could not be applied, restore the saved
-			// normal rectangle first and maximize it as a safe fallback.
+			// Fall back to the saved normal position, then request maximize.
+			// Keep the restore record until the maximized state is observable.
 			home := onDesktop(p.Home.Offset(dx,dy))
 			if state.placementOK {
 				normal := state.placement
 				normal.ShowCmd = 1
-				winapi.SetWindowPlacementSnapshot(h,normal)
+				if winapi.SetWindowPlacementSnapshot(h,normal) {
+					winapi.SetWindowPos(h,0,home.Left,home.Top,home.W(),home.H(),
+						winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpShowWindow)
+					winapi.MaximizeNoActivate(h)
+					deadline := time.Now().Add(500*time.Millisecond)
+					for time.Now().Before(deadline) {
+						if winapi.IsZoomed(h) && winapi.CaptureWindowPlacement(h).NormalPosition == state.placement.NormalPosition {
+							delete(s.restore,h)
+							delete(s.homing,h)
+							winapi.Redraw(h)
+							return
+						}
+						time.Sleep(10*time.Millisecond)
+					}
+				}
 			}
-			winapi.SetWindowPos(h,0,home.Left,home.Top,home.W(),home.H(),
-				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpShowWindow)
-			winapi.MaximizeNoActivate(h)
-			delete(s.homing,h)
-			winapi.Redraw(h)
-			return
 		case RestoreModeSnapped:
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
 			var restored bool
 			if state.placementOK { restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,r) } else { restored = winapi.ShowSnappedRectNoActivate(h,r) }
-			if restored { delete(s.homing,h); winapi.Redraw(h); return }
+			if restored {
+				delete(s.restore,h)
+				delete(s.homing,h)
+				winapi.Redraw(h)
+				return
+			}
 		case RestoreModeFullscreen:
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
-			if winapi.ShowFullscreenRectNoActivate(h,r) { delete(s.homing,h); winapi.Redraw(h); return }
+			if winapi.ShowFullscreenRectNoActivate(h,r) {
+				delete(s.restore,h)
+				delete(s.homing,h)
+				winapi.Redraw(h)
+				return
+			}
 		}
 		s.logf("restore policy %d failed for %x; falling back to saved home",state.kind,h)
 	}

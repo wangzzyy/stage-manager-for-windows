@@ -476,32 +476,84 @@ func placementAtScreenPoint(normal Rect, source, target Monitor, p Point, toolWi
 
 // NormalRect returns the saved non-maximized rectangle in physical screen
 // coordinates, including while the live HWND is maximized.
+func placementVisibleArea(r, area Rect) int64 {
+	w := max(int32(0), min(r.Right, area.Right)-max(r.Left, area.Left))
+	h := max(int32(0), min(r.Bottom, area.Bottom)-max(r.Top, area.Top))
+	return int64(w)*int64(h)
+}
+
+// placementScreenRect resolves WINDOWPLACEMENT's workspace coordinates against
+// every connected monitor. A maximized HWND can be on a different monitor from
+// the one containing its saved normal rectangle, so MonitorFromWindow alone
+// is not a reliable coordinate origin.
+func placementScreenRect(snapshot WindowPlacementSnapshot, monitors []Monitor, fallback Monitor, toolWindow bool) (Rect, Monitor) {
+	if toolWindow {
+		return snapshot.NormalPosition, MonitorInfo(MonitorFromRect(snapshot.NormalPosition))
+	}
+	best := placementToScreen(snapshot.NormalPosition, fallback, false)
+	bestMonitor := fallback
+	bestArea := placementVisibleArea(best, fallback.Monitor)
+	for _, candidate := range monitors {
+		r := placementToScreen(snapshot.NormalPosition, candidate, false)
+		area := placementVisibleArea(r, candidate.Monitor)
+		if area > bestArea {
+			best, bestMonitor, bestArea = r, candidate, area
+		}
+	}
+	return best, bestMonitor
+}
+
+// NormalRect returns the saved non-maximized rectangle in physical screen
+// coordinates, including while the live HWND is maximized.
 func NormalRect(h HWND) (Rect, bool) {
 	snapshot, ok := CaptureWindowPlacement(h)
 	if !ok { return Rect{}, false }
-	m := MonitorInfo(MonitorFromWindow(h))
-	r := placementToScreen(snapshot.NormalPosition, m, ExStyle(h)&WsExToolWindow != 0)
+	fallback := MonitorInfo(MonitorFromWindow(h))
+	r, _ := placementScreenRect(snapshot, Monitors(), fallback, ExStyle(h)&WsExToolWindow != 0)
 	return r, !r.Empty()
 }
 
+func placementMatches(h HWND, want WindowPlacementSnapshot) bool {
+	got, ok := CaptureWindowPlacement(h)
+	return ok && got.NormalPosition == want.NormalPosition
+}
+
+// ShowMaximizedPlacementNoActivate reapplies the saved normal placement before
+// maximizing. It verifies both the maximized state and the retained restore
+// rectangle; a successful SetWindowPlacement call alone is not sufficient.
 func ShowMaximizedPlacementNoActivate(h HWND, snapshot WindowPlacementSnapshot) bool {
 	if !IsWindow(h) || snapshot.NormalPosition.Empty() { return false }
-	wp := nativeWindowPlacement{Length: uint32(unsafe.Sizeof(nativeWindowPlacement{})), Flags: snapshot.Flags,
-		ShowCmd: 1, MinPosition: snapshot.MinPosition, MaxPosition: snapshot.MaxPosition,
-		NormalPosition: snapshot.NormalPosition}
-	if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { return false }
-	wp.ShowCmd = 3
-	if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { return false }
-	return boolCall(procSetWindowPos, uintptr(h), 0, 0, 0, 0, 0,
-		uintptr(SwpNoMove|SwpNoSize|SwpNoZOrder|SwpNoActivate|SwpShowWindow))
+	for attempt := 0; attempt < 2; attempt++ {
+		wp := nativeWindowPlacement{Length: uint32(unsafe.Sizeof(nativeWindowPlacement{})), Flags: snapshot.Flags,
+			ShowCmd: 1, MinPosition: snapshot.MinPosition, MaxPosition: snapshot.MaxPosition,
+			NormalPosition: snapshot.NormalPosition}
+		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { continue }
+		wp.ShowCmd = 3
+		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { continue }
+		if !boolCall(procSetWindowPos, uintptr(h), 0, 0, 0, 0, 0,
+			uintptr(SwpNoMove|SwpNoSize|SwpNoZOrder|SwpNoActivate|SwpShowWindow)) { continue }
+		procDwmFlush.Call()
+		if IsZoomed(h) && placementMatches(h, snapshot) { return true }
+	}
+	return false
 }
 
 // ShowSnappedRectNoActivate restores the observable snap-cell geometry.
 // Windows does not expose a supported API for reconstructing Snap Group membership.
+func rectMatches(h HWND, want Rect) bool {
+	got := WindowRect(h)
+	return got == want
+}
+
 func ShowSnappedRectNoActivate(h HWND, rect Rect) bool {
 	if !IsWindow(h) || rect.Empty() { return false }
-	return SetWindowPos(h, 0, rect.Left, rect.Top, rect.W(), rect.H(),
-		SwpNoZOrder|SwpNoActivate|SwpFrameChanged|SwpShowWindow)
+	for attempt := 0; attempt < 2; attempt++ {
+		if !SetWindowPos(h, 0, rect.Left, rect.Top, rect.W(), rect.H(),
+			SwpNoZOrder|SwpNoActivate|SwpFrameChanged|SwpShowWindow) { continue }
+		procDwmFlush.Call()
+		if rectMatches(h, rect) { return true }
+	}
+	return false
 }
 
 func ShowSnappedPlacementNoActivate(h HWND, snapshot WindowPlacementSnapshot, rect Rect) bool {
@@ -512,7 +564,13 @@ func ShowSnappedPlacementNoActivate(h HWND, snapshot WindowPlacementSnapshot, re
 			NormalPosition: snapshot.NormalPosition}
 		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { return false }
 	}
-	return ShowSnappedRectNoActivate(h, rect)
+	for attempt := 0; attempt < 2; attempt++ {
+		if !SetWindowPos(h, 0, rect.Left, rect.Top, rect.W(), rect.H(),
+			SwpNoZOrder|SwpNoActivate|SwpFrameChanged|SwpShowWindow) { continue }
+		procDwmFlush.Call()
+		if rectMatches(h, rect) && (snapshot.NormalPosition.Empty() || placementMatches(h, snapshot)) { return true }
+	}
+	return false
 }
 
 func ShowFullscreenRectNoActivate(h HWND, rect Rect) bool {

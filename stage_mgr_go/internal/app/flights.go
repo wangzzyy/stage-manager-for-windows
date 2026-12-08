@@ -307,6 +307,8 @@ type cardLanding struct {
 	from    pose
 	traceID string
 	lastProgress int
+	lastWindowRect winapi.Rect
+	lastFrameRect  winapi.Rect
 	started       time.Time
 	handoff       func()
 	handoffPosted bool
@@ -1078,8 +1080,21 @@ func (l *layer) view(c *ui.Context) {
 				landing.started = c.Now()
 				r := winapi.WindowRect(landing.hwnd)
 				fr := winapi.FrameBounds(landing.hwnd)
+				landing.lastWindowRect, landing.lastFrameRect = r, fr
 				if landing.traceID != "" {
 					debugf("shrink[%s] first-frame hwnd=%x rect=%v frame=%v visible=%t from=(%.0f,%.0f %.0fx%.0f)", landing.traceID, landing.hwnd, r, fr, winapi.IsWindowVisible(landing.hwnd), landing.from.x, landing.from.y, landing.from.w, landing.from.h)
+				}
+			}
+			// Observe every presented animation frame, but emit a diagnostic
+			// only when the real HWND's bounds actually change. This catches
+			// brief position jumps during the shrink without periodic log spam.
+			if landing.traceID != "" {
+				r, fr := winapi.WindowRect(landing.hwnd), winapi.FrameBounds(landing.hwnd)
+				if r != landing.lastWindowRect || fr != landing.lastFrameRect {
+					debugf("shrink[%s] hwnd-bounds-change elapsed=%v rect=%v->%v frame=%v->%v visible=%t iconic=%t zoomed=%t snapped=%t",
+						landing.traceID, c.Now().Sub(landing.started), landing.lastWindowRect, r, landing.lastFrameRect, fr,
+						winapi.IsWindowVisible(landing.hwnd), winapi.IsIconic(landing.hwnd), winapi.IsZoomed(landing.hwnd), winapi.IsSnapped(landing.hwnd))
+					landing.lastWindowRect, landing.lastFrameRect = r, fr
 				}
 			}
 			p := min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)

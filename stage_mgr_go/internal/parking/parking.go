@@ -78,6 +78,7 @@ type DragRestoreHint struct {
 	PlacementValid bool
 	Rect winapi.Rect
 	Frame winapi.Rect
+	NormalRect winapi.Rect
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
@@ -145,10 +146,10 @@ func (s *Service) TakeDragRestoreHint(h winapi.HWND) (DragRestoreHint, bool) {
 	return hint, ok
 }
 
-func (s *Service) rememberDragHint(h winapi.HWND, state restoreState) {
+func (s *Service) rememberDragHint(h winapi.HWND, state restoreState, normal winapi.Rect) {
 	s.dragHints[h] = DragRestoreHint{
 		Mode: state.kind, Placement: state.placement, PlacementValid: state.placementOK,
-		Rect: state.rect, Frame: state.frame,
+		Rect: state.rect, Frame: state.frame, NormalRect: normal,
 	}
 }
 
@@ -182,7 +183,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			current, currentOK := winapi.CaptureWindowPlacement(h)
 			s.logf("restore result h=%x kind=max method=place ok=%v zoom=%v rect=%v placeOK=%v normal=%v want=%v", h, directApplied, winapi.IsZoomed(h), winapi.WindowRect(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
 			if directApplied {
-				s.rememberDragHint(h, state)
+				s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)

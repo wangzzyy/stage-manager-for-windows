@@ -113,14 +113,65 @@ func (a *App) startDrag(h winapi.HWND) {
 	traceWindowState("move-size-start", h, &g.state)
 }
 
-// dragOver makes way for a window dragged onto another display, as macOS
-// does: the stage there flies into the strip once the window comes over,
-// and back out should the window leave again before it is let go.
+// dragOver keeps ordinary-window behavior independent from stateful drags.
 func (a *App) dragOver() {
-	a.dragOverSession()
+	g := a.drag
+	if g == nil || !g.state.isStateful() {
+		a.dragOverOrdinary()
+		return
+	}
+	a.dragOverStateful()
 }
 
-func (a *App) dragOverSession() {
+func (a *App) dragOverOrdinary() {
+	g := a.drag
+	if !a.ready || g == nil || g.toStrip || a.excludedHandle(g.h) {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(g.h)))
+	if d != g.at {
+		g.at, g.since = d, time.Now()
+	}
+	if strip := a.stripUnder(winapi.Cursor()); strip != nil && !g.toStrip {
+		if a.beginOrdinaryDraggedStripDrop(g, strip) {
+			return
+		}
+	}
+	if d == g.over {
+		return
+	}
+	if o := g.over; o != nil {
+		g.over = nil
+		a.switchStage(o, g.stage, g.h, false, false)
+	}
+	if d == nil || d == g.home || !a.managed(d) || !a.settings.HideInactive {
+		return
+	}
+	if wait := dwell - time.Since(g.since); wait > 0 {
+		if g.dwell == nil {
+			g.dwell = after(wait, func() {
+				g.dwell = nil
+				if a.drag == g {
+					a.dragOver()
+				}
+			})
+		}
+		return
+	}
+	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == g.h })
+	if i < 0 {
+		return
+	}
+	w := a.windows[i]
+	stage := a.heading(d)
+	if slices.Contains(stage, a.groupKey(w)) {
+		return
+	}
+	g.over, g.stage = d, stage
+	a.switchStage(d, []string{a.groupKey(w)}, g.h, false, false)
+}
+
+func (a *App) dragOverStateful() {
 	g := a.drag
 	// Observe every native drag callback, but write only when the actual
 	// window state changes. This catches short-lived transitions without

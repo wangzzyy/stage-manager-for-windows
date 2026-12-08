@@ -168,11 +168,11 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				}
 				time.Sleep(10*time.Millisecond)
 			}
-			// If the normal-placement check never settles but Windows did
-			// maximize, keep that visible state instead of moving the
-			// maximized HWND back to the off-screen parking position.
+			// If Windows maximized but did not retain the captured normal
+			// rectangle, keep the HWND visible and retain this drag's snapshot.
+			// A later retry or the next independent drag can then replace it;
+			// never bless a corrupted rcNormalPosition as the new baseline.
 			if winapi.IsZoomed(h) {
-				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
 				return
@@ -180,9 +180,15 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 		case RestoreModeSnapped:
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
-			var restored bool
-			if state.placementOK { restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,r) }
-			if !restored { restored = winapi.ShowSnappedRectNoActivate(h,r) }
+			restored := false
+			if state.placementOK {
+				// A visible snap rectangle without the matching native
+				// normal placement is not a complete restore: caption
+				// double-click would return to the wrong position.
+				restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,r)
+			} else {
+				restored = winapi.ShowSnappedRectNoActivate(h,r)
+			}
 			if restored {
 				delete(s.restore,h)
 				delete(s.homing,h)

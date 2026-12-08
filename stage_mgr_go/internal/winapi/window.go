@@ -521,19 +521,55 @@ func placementMatches(h HWND, want WindowPlacementSnapshot) bool {
 // ShowMaximizedPlacementNoActivate reapplies the saved normal placement before
 // maximizing. It verifies both the maximized state and the retained restore
 // rectangle; a successful SetWindowPlacement call alone is not sufficient.
+func waitForPlacement(h HWND, snapshot WindowPlacementSnapshot, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		procDwmFlush.Call()
+		if placementMatches(h, snapshot) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// ShowMaximizedPlacementNoActivate restores the captured normal placement
+// completely before maximizing. Each drag supplies its own snapshot; waiting
+// for rcNormalPosition to settle prevents a previous maximize transition from
+// becoming the next drag's baseline.
 func ShowMaximizedPlacementNoActivate(h HWND, snapshot WindowPlacementSnapshot) bool {
 	if !IsWindow(h) || snapshot.NormalPosition.Empty() { return false }
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < 3; attempt++ {
 		wp := nativeWindowPlacement{Length: uint32(unsafe.Sizeof(nativeWindowPlacement{})), Flags: snapshot.Flags,
 			ShowCmd: 1, MinPosition: snapshot.MinPosition, MaxPosition: snapshot.MaxPosition,
 			NormalPosition: snapshot.NormalPosition}
-		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { continue }
+		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) {
+			continue
+		}
+		// Do not issue SW_SHOWMAXIMIZED until Windows has committed the
+		// normal rectangle. Back-to-back SetWindowPlacement calls can race
+		// the first position transition and overwrite rcNormalPosition.
+		if !waitForPlacement(h, snapshot, 350*time.Millisecond) {
+			continue
+		}
 		wp.ShowCmd = 3
-		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { continue }
+		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) {
+			continue
+		}
 		if !boolCall(procSetWindowPos, uintptr(h), 0, 0, 0, 0, 0,
-			uintptr(SwpNoMove|SwpNoSize|SwpNoZOrder|SwpNoActivate|SwpShowWindow)) { continue }
-		procDwmFlush.Call()
-		if IsZoomed(h) && placementMatches(h, snapshot) { return true }
+			uintptr(SwpNoMove|SwpNoSize|SwpNoZOrder|SwpNoActivate|SwpShowWindow)) {
+			continue
+		}
+		deadline := time.Now().Add(750 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			procDwmFlush.Call()
+			if IsZoomed(h) && placementMatches(h, snapshot) {
+				return true
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	return false
 }
@@ -557,18 +593,32 @@ func ShowSnappedRectNoActivate(h HWND, rect Rect) bool {
 }
 
 func ShowSnappedPlacementNoActivate(h HWND, snapshot WindowPlacementSnapshot, rect Rect) bool {
-	if !IsWindow(h) || rect.Empty() { return false }
-	if !snapshot.NormalPosition.Empty() {
+	if !IsWindow(h) || rect.Empty() || snapshot.NormalPosition.Empty() { return false }
+	for attempt := 0; attempt < 3; attempt++ {
 		wp := nativeWindowPlacement{Length: uint32(unsafe.Sizeof(nativeWindowPlacement{})), Flags: snapshot.Flags,
 			ShowCmd: 1, MinPosition: snapshot.MinPosition, MaxPosition: snapshot.MaxPosition,
 			NormalPosition: snapshot.NormalPosition}
-		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) { return false }
-	}
-	for attempt := 0; attempt < 2; attempt++ {
+		if !boolCall(procSetWindowPlacement, uintptr(h), uintptr(unsafe.Pointer(&wp))) {
+			continue
+		}
+		// The normal rectangle is also what Windows uses when the user
+		// double-clicks the caption of a snapped window. Commit it before
+		// applying the visible snap-cell rectangle.
+		if !waitForPlacement(h, snapshot, 350*time.Millisecond) {
+			continue
+		}
 		if !SetWindowPos(h, 0, rect.Left, rect.Top, rect.W(), rect.H(),
-			SwpNoZOrder|SwpNoActivate|SwpFrameChanged|SwpShowWindow) { continue }
-		procDwmFlush.Call()
-		if rectMatches(h, rect) && (snapshot.NormalPosition.Empty() || placementMatches(h, snapshot)) { return true }
+			SwpNoZOrder|SwpNoActivate|SwpFrameChanged|SwpShowWindow) {
+			continue
+		}
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			procDwmFlush.Call()
+			if rectMatches(h, rect) && placementMatches(h, snapshot) {
+				return true
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	return false
 }

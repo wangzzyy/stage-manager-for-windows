@@ -735,7 +735,8 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. In particular, Invalidate alone is only a paint request.
-	var rollback func(string)
+	// TEMPORARILY DISABLED FOR TESTING: failed-handoff rollback is
+	// intentionally disabled. Failure paths below now stop without recovery.
 	finishHandoff := func(refreshThumbnails bool) {
 		if refreshThumbnails && d.strip != nil {
 			// DWM has composed the fitted source frame. Re-register against
@@ -772,7 +773,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 				a.restoreDragStateNow(w.HWND, session.state, home, d)
 			}
 			if a.settings.HideInactive {
-				rollback("real HWND could not be parked")
+				// TEMPORARILY DISABLED: rollback after parking failure.
 				return
 			}
 		}
@@ -792,7 +793,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 			traceWindowState("shrink-before-cancel-move", w.HWND, &session.state)
 			if !winapi.CancelMoveSize(w.HWND) {
 				traceWindowState("strip-handoff-cancel-failed", w.HWND, &session.state)
-				rollback("native move loop could not be cancelled")
+				// TEMPORARILY DISABLED: rollback after native move-loop cancellation failure.
 				return
 			}
 			traceWindowState("shrink-after-cancel-move", w.HWND, &session.state)
@@ -840,24 +841,9 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	// the handoff animation.
 	from := poseOf(origin)
 	targetStageBefore := slices.Clone(a.heading(d))
-	rollback = func(reason string) {
-		trace("rollback: " + reason)
-		if session != nil { traceWindowState("shrink-rollback", w.HWND, &session.state) }
-		debugf("drag into card: rolling back failed handoff for %v: %s",w.HWND,reason)
-		d.model.Switch(targetStageBefore,time.Now())
-		if session != nil && session.home != nil && session.home != d && session.originStage != nil {
-			session.home.model.Switch(session.originStage,time.Now())
-		}
-		if a.flights != nil { a.flights.cancelDragIntoCard(w.HWND) }
-		if card := d.card(a.groupKey(w)); card != nil {
-			card.externalLayer,card.externalPresented,card.externalAnimating = false,false,false
-		}
-		if session != nil && session.transitionsDisabled { winapi.SetTransitionsDisabled(w.HWND,false) }
-		a.setCardDrag(nil)
-		a.windows = a.cat.Windows()
-		a.refresh()
-		a.redraw()
-	}
+	// TEMPORARILY DISABLED FOR TESTING: the rollback closure previously
+	// restored the stage model, cancelled the flight, reset card layers and
+	// refreshed the UI after a failed handoff. Keep it disabled for now.
 	trace("model-switch-begin")
 	d.model.Switch(next, time.Now())
 	trace("model-switch-end")
@@ -879,7 +865,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	startFlight := func(captured bool) {
 		trace(fmt.Sprintf("capture-complete success=%t", captured))
 		if !captured || a.flights == nil || !a.flights.dragIntoCardTraced(d, w, from, traceID, handoff) {
-			rollback("window capture or flight layer could not be prepared")
+			// TEMPORARILY DISABLED: no recovery after capture/flight preparation failure.
 			return
 		}
 		a.redraw()

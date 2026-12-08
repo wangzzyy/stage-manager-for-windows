@@ -146,9 +146,10 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 		s.logf("restore-home begin hwnd=%x kind=%d parkedHome=%v shift=(%d,%d) savedRect=%v savedFrame=%v placementOK=%v savedPlacement={flags:%#x show:%d normal:%v}", h, state.kind, p.Home, dx, dy, state.rect, state.frame, state.placementOK, state.placement.Flags, state.placement.ShowCmd, state.placement.NormalPosition)
 		switch state.kind {
 		case RestoreModeMaximized:
-			applied := state.placementOK && winapi.ShowMaximizedPlacementNoActivate(h,state.placement)
-			s.logf("restore-home result hwnd=%x kind=maximized method=placement applied=%v actual=%v zoomed=%v currentPlacement=%+v", h, applied, winapi.WindowRect(h), winapi.IsZoomed(h), func() any { p, ok := winapi.CaptureWindowPlacement(h); return struct { Valid bool; Snapshot winapi.WindowPlacementSnapshot }{ok,p} }())
-			if applied {
+			directApplied := state.placementOK && winapi.ShowMaximizedPlacementNoActivate(h,state.placement)
+			current, currentOK := winapi.CaptureWindowPlacement(h)
+			s.logf("restore-home result hwnd=%x kind=maximized method=placement applied=%v actual=%v zoomed=%v placementOK=%v currentNormal=%v expectedNormal=%v", h, directApplied, winapi.WindowRect(h), winapi.IsZoomed(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
+			if directApplied {
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -173,6 +174,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				current, valid := winapi.CaptureWindowPlacement(h)
 				placementOK := !state.placementOK || (valid && current.NormalPosition == state.placement.NormalPosition)
 				if winapi.IsZoomed(h) && placementOK {
+					s.logf("restore-home result hwnd=%x kind=maximized method=fallback applied=true actual=%v currentNormal=%v expectedNormal=%v", h, winapi.WindowRect(h), current.NormalPosition, state.placement.NormalPosition)
 					delete(s.restore,h)
 					delete(s.homing,h)
 					winapi.Redraw(h)

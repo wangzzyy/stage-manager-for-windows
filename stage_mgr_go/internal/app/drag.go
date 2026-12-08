@@ -732,8 +732,49 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. In particular, Invalidate alone is only a paint request.
 	var rollback func(string)
+	finishHandoff := func(refreshThumbnails bool) {
+		if refreshThumbnails && d.strip != nil {
+			// DWM has composed the fitted source frame. Re-register against
+			// that complete surface before the real HWND is parked.
+			d.strip.dropCardThumbnails(a.groupKey(w))
+		}
+		// Match an ordinary card switch: the flight layer already covers the
+		// real HWND, so park it through the same path as switch.go's
+		// handover.takeOff. In particular, do not hide/show the HWND or use
+		// the synchronous drag-only mover here; toggling visibility and
+		// forcing an immediate move can discard the DWM-composed client
+		// surface, leaving live thumbnails with only a blank client area.
+		parked := false
+		if a.settings.HideInactive {
+			traceWindowState("before-park-window", w.HWND, &session.state)
+			parked = a.parkWindow(w.HWND, false)
+			traceWindowState("after-park-window", w.HWND, &session.state)
+			if parked {
+				// Keep PR #98's single parking path; attach the state-specific
+				// restore policy only after the real HWND is safely parked.
+				a.park.Rehome(w.HWND, home)
+				if session != nil {
+					a.rememberDragRestore(w.HWND, session.state, home, d)
+				}
+			}
+		}
+		if !parked {
+			// With hiding disabled, keep the real HWND at home and let the
+			// card represent it. If hiding was requested but parking failed,
+			// abort the overlay flight instead of claiming a successful handoff.
+			winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
+				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+			if session != nil {
+				a.restoreDragStateNow(w.HWND, session.state, home, d)
+			}
+			if a.settings.HideInactive {
+				rollback("real HWND could not be parked")
+				return
+			}
+		}
+	}
 	handoff := func() {
-			// The first flight frame now covers the live window. End an active
+		// The first flight frame now covers the live window. End an active
 		// native move loop only after that frame exists, so Windows cannot
 		// snap the HWND back before the overlay takes over.
 		// Remember the live drag rectangle before cancelling the native
@@ -768,44 +809,22 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 			if dx != 0 || dy != 0 {
 				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left+dx, liveWindow.Top+dy, 0, 0,
 					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
-				winapi.DwmFlush()
-				if d.strip != nil {
-					// Force the next card frame to register fresh thumbnails
-					// against the fully composed source surface.
-					d.strip.dropCardThumbnails(a.groupKey(w))
-				}
-			}
-		}
-		// Match an ordinary card switch: the flight layer already covers the
-		// real HWND, so park it through the same path as switch.go's
-		// handover.takeOff. In particular, do not hide/show the HWND or use
-		// the synchronous drag-only mover here; toggling visibility and
-		// forcing an immediate move can discard the DWM-composed client
-		// surface, leaving live thumbnails with only a blank client area.
-		parked := false
-		if a.settings.HideInactive {
-			traceWindowState("before-park-window", w.HWND, &session.state)
-			parked = a.parkWindow(w.HWND, false)
-			traceWindowState("after-park-window", w.HWND, &session.state)
-			if parked {
-				// Keep PR #98's single parking path; attach the state-specific
-				// restore policy only after the real HWND is safely parked.
-				a.park.Rehome(w.HWND, home)
-				if session != nil { a.rememberDragRestore(w.HWND, session.state, home, d) }
-			}
-		}
-		if !parked {
-			// With hiding disabled, keep the real HWND at home and let the
-			// card represent it. If hiding was requested but parking failed,
-			// abort the overlay flight instead of claiming a successful handoff.
-			winapi.SetWindowPos(w.HWND,0,home.Left,home.Top,0,0,
-				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
-			if session != nil { a.restoreDragStateNow(w.HWND,session.state,home,d) }
-			if a.settings.HideInactive {
-				rollback("real HWND could not be parked")
+				// DwmFlush can wait for a compositor frame. The flight layer
+				// already covers the source HWND, so wait off the UI thread and
+				// resume parking on the main thread when composition is ready.
+				started := time.Now()
+				go func() {
+					winapi.DwmFlush()
+					elapsed := time.Since(started)
+					post(func() {
+						debugf("stateful drag handoff DwmFlush took %v", elapsed)
+						finishHandoff(true)
+					})
+				}()
 				return
 			}
 		}
+		finishHandoff(false)
 	}
 	// Switch the model first so refresh lays out the destination card. The
 	// window's last stage still is already available in the common case; use

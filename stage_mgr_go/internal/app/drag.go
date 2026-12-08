@@ -745,7 +745,34 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	// is hidden. In particular, Invalidate alone is only a paint request.
 	// TEMPORARILY DISABLED FOR TESTING: failed-handoff rollback is
 	// intentionally disabled. Failure paths below now stop without recovery.
+	// The drag session is independent from the parked card's restore record;
+	// once the handoff reaches its terminal stage, release every per-drag
+	// resource so the next gesture starts from a clean snapshot.
+	cleanupSession := func(reason string) {
+		if session == nil {
+			return
+		}
+		if session.dwell != nil {
+			session.dwell.Stop()
+			session.dwell = nil
+		}
+		if session.transitionsDisabled {
+			winapi.SetTransitionsDisabled(session.h, false)
+			session.transitionsDisabled = false
+		}
+		a.media.setDragging(session.h, false)
+		if a.drag == session {
+			a.drag = nil
+		}
+		trace(fmt.Sprintf("drag-session-cleanup reason=%s", reason))
+		session.state = windowDragState{}
+		session.at, session.over, session.home = nil, nil, nil
+		session.stage, session.originStage = nil, nil
+		session.toStrip, session.captureAtDragStart, session.dragStartCaptureOK = false, false, false
+		session.restartPending, session.NativeRestarted = false, false
+	}
 	finishHandoff := func(refreshThumbnails bool) {
+		defer cleanupSession("handoff-finished")
 		trace(fmt.Sprintf("finish-handoff-begin refreshThumbnails=%t stripAvailable=%t hideInactive=%t", refreshThumbnails, d.strip != nil, a.settings.HideInactive))
 		if refreshThumbnails && d.strip != nil {
 			trace("thumbnail-refresh-begin")
@@ -888,6 +915,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		trace(fmt.Sprintf("capture-complete success=%t", captured))
 		if !captured || a.flights == nil || !a.flights.dragIntoCardTraced(d, w, from, traceID, handoff) {
 			// TEMPORARILY DISABLED: no recovery after capture/flight preparation failure.
+			cleanupSession("flight-preparation-failed")
 			return
 		}
 		trace("flight-started; redraw")

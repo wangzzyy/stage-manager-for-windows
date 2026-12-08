@@ -336,10 +336,18 @@ func (a *App) updateParkingLayout() {
 		if !parked {
 			home = r
 		} else if !r.Empty() {
-			// A parked app may resize itself; retain its saved home origin
-			// while using the current dimensions for the next layout.
-			home.Right = home.Left + r.W()
-			home.Bottom = home.Top + r.H()
+			// A stateful card's HWND retains its maximized/fullscreen outer
+			// dimensions while parked. Those are not the card's normal-size
+			// home dimensions; keep the explicit home saved at handoff.
+			if restoreFrame, stateful := a.park.RestoreFrame(w.HWND); stateful {
+				debugf("parking-layout-preserve-stateful-home h=%x home=%v live=%v restoreFrame=%v",
+					w.HWND, home, r, restoreFrame)
+			} else {
+				// An ordinary parked app may resize itself; retain its saved
+				// home origin while using the current dimensions for layout.
+				home.Right = home.Left + r.W()
+				home.Bottom = home.Top + r.H()
+			}
 		}
 		if home.Empty() {
 			continue

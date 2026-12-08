@@ -305,6 +305,8 @@ type cardLanding struct {
 	hwnd    winapi.HWND
 	still   *ui.Bitmap
 	from    pose
+	traceID string
+	lastProgress int
 	started       time.Time
 	handoff       func()
 	handoffPosted bool
@@ -905,7 +907,7 @@ func (f *flights) standByAll() {
 // flights, with its requested fixed duration.
 const dragIntoCardDuration = 420 * time.Millisecond
 
-func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func()) bool {
+func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, traceID string, handoff func()) bool {
 	if d == nil || d.strip == nil || from.w <= 0 || from.h <= 0 {
 		return false
 	}
@@ -915,6 +917,7 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 		return false
 	}
 	l := f.show(d)
+	debugf("shrink[%s] flight-layer-show hwnd=%x layer=%s layerHwnd=%x", traceID, w.HWND, l.name, l.hwnd)
 	// The strip normally sits above the flight layer. For this handoff the
 	// full-display layer must cover the strip too, otherwise its card-sized
 	// client area clips the window-sized starting frame.
@@ -926,7 +929,8 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	cs.externalAnimating = false
 	cs.externalFrom = pose{}
 	cs.externalStarted = time.Time{}
-	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff}
+	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, traceID: traceID, handoff: handoff}
+	debugf("shrink[%s] flight-layer-raised hwnd=%x rect=%v stripRect=%v", traceID, w.HWND, l.rect, d.strip.rect)
 	l.win.Invalidate()
 	l.pace.frame(l.win)
 	return true
@@ -1062,8 +1066,16 @@ func (l *layer) view(c *ui.Context) {
 					landing.from = poseOf(live)
 				}
 				landing.started = c.Now()
+				r := winapi.WindowRect(landing.hwnd)
+				fr := winapi.FrameBounds(landing.hwnd)
+				debugf("shrink[%s] first-frame hwnd=%x rect=%v frame=%v visible=%t from=(%.0f,%.0f %.0fx%.0f)", landing.traceID, landing.hwnd, r, fr, winapi.IsWindowVisible(landing.hwnd), landing.from.x, landing.from.y, landing.from.w, landing.from.h)
 			}
 			p := min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+			progressStep := int(p * 4)
+			if progressStep > landing.lastProgress {
+				landing.lastProgress = progressStep
+				debugf("shrink[%s] animation-progress=%d%% elapsed=%v", landing.traceID, progressStep*25, c.Now().Sub(landing.started))
+			}
 			e := flightEase(p)
 			// Use the same projected slot geometry as the strip card itself.
 			// This includes its lift, tilt, perspective and exact window slot;
@@ -1106,6 +1118,7 @@ func (l *layer) view(c *ui.Context) {
 			// merely requested.
 			if landing.handoff != nil && !landing.handoffPosted {
 				landing.handoffPosted = true
+				debugf("shrink[%s] overlay-first-frame-complete hwnd=%x p=%.2f", landing.traceID, landing.hwnd, p)
 				post(landing.handoff)
 			}
 			// Keep the overlay's exact final frame until the strip confirms
@@ -1114,6 +1127,7 @@ func (l *layer) view(c *ui.Context) {
 			if p < 1 {
 				l.pace.frame(l.win)
 			} else if st.externalLayer {
+				debugf("shrink[%s] animation-end elapsed=%v; reveal-real-card", landing.traceID, c.Now().Sub(landing.started))
 				// Reveal the real card and request its next frame. It will
 				// acknowledge from post() after building that visible frame.
 				st.externalLayer = false
@@ -1123,6 +1137,7 @@ func (l *layer) view(c *ui.Context) {
 			} else if !st.externalPresented {
 				l.pace.frame(l.win)
 			} else {
+				debugf("shrink[%s] stable hwnd=%x elapsed=%v card=%s", landing.traceID, landing.hwnd, c.Now().Sub(landing.started), landing.key)
 				st.externalPresented = false
 				l.landing = nil
 				// The strip has already presented the real card; now clear

@@ -705,7 +705,6 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 	card.externalAnimating = false
 	card.externalFrom = pose{}
 	card.externalStarted = time.Time{}
-	trace("real-card-suppressed")
 	a.windows = a.cat.Windows()
 	a.refresh()
 
@@ -878,6 +877,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	card.externalAnimating = false
 	card.externalFrom = pose{}
 	card.externalStarted = time.Time{}
+	trace("real-card-suppressed")
 	a.windows = a.cat.Windows()
 	a.refresh()
 

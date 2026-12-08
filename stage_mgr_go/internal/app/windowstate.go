@@ -158,6 +158,40 @@ func captureWindowDragState(h winapi.HWND) windowDragState {
 	return s
 }
 
+// applyDragRestoreHint restores only the native-state baseline consumed by
+// the previous card. The current drag geometry remains freshly sampled; the
+// saved frame/placement tells us what Windows normalized before MOVE-SIZE-START.
+func (s *windowDragState) applyDragRestoreHint(hint parking.DragRestoreHint) {
+	s.Placement, s.PlacementValid = hint.Placement, hint.PlacementValid
+	if !hint.NormalRect.Empty() {
+		s.NormalRect = hint.NormalRect
+	}
+	switch hint.Mode {
+	case parking.RestoreModeMaximized:
+		s.mode = dragWindowMaximized
+		s.RestoreRect = s.NormalRect
+		if !hint.Frame.Empty() {
+			s.OriginalFrame = hint.Frame
+		}
+	case parking.RestoreModeSnapped:
+		s.mode = dragWindowSnapped
+		s.SnapRect, s.RestoreRect = hint.Rect, hint.Rect
+		if !hint.Frame.Empty() {
+			s.OriginalFrame = hint.Frame
+		}
+	case parking.RestoreModeFullscreen:
+		s.mode = dragWindowFullscreen
+		s.FullscreenNormal, s.RestoreRect = hint.Rect, hint.Rect
+		if !hint.Frame.Empty() {
+			s.FullscreenFrame, s.OriginalFrame = hint.Frame, hint.Frame
+		}
+	}
+	if !hint.Frame.Empty() {
+		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(hint.Frame))
+		s.MonitorDevice, s.MonitorWork, s.MonitorDPI = monitor.Device, monitor.Work, monitor.DPI
+	}
+}
+
 func (s windowDragState) isMaximizedOrSnapped() bool {
 	return s.mode == dragWindowMaximized || s.mode == dragWindowSnapped
 }

@@ -847,19 +847,22 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 			traceWindowState("shrink-after-cancel-move", w.HWND, &session.state)
 			trace("cancel-native-move-end success=true")
 		}
-		if cancelMove && !liveWindow.Empty() {
+		// CancelMoveSize can restore the native maximized/snapped/fullscreen
+		// frame. The pre-cancel live rectangle is only the temporary caption
+		// drag geometry; applying it afterward moves the restored native frame
+		// and can push a maximized window outside the work area.
+		if cancelMove && session != nil && session.state.isStateful() {
+			trace(fmt.Sprintf("position-correction-skipped reason=native-state-restored mode=%d", session.state.mode))
+		} else if cancelMove && !liveWindow.Empty() {
 			if now := winapi.WindowRect(w.HWND); now != liveWindow {
 				trace(fmt.Sprintf("cancel-position-correction before=%v target=%v", now, liveWindow))
 				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0, winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 				trace(fmt.Sprintf("cancel-position-correction-after actual=%v", winapi.WindowRect(w.HWND)))
 			}
 		}
-		// DWM thumbnails can contain an unpainted client region when the
-		// source HWND was dragged partly beyond the monitor. While the
-		// full-display flight layer hides it, bring the complete frame back
-		// inside the destination monitor once so DWM composes the whole
-		// surface. The parked home remains the original drop position.
-		if cancelMove && !liveFrame.Empty() && d != nil {
+		// Stateful windows keep the native frame restored by Windows; only
+		// a normal drag may fit its temporary live frame into the display.
+		if cancelMove && (session == nil || !session.state.isStateful()) && !liveFrame.Empty() && d != nil {
 			fit := winapi.FitInto(liveFrame, d.mon.Handle)
 			dx, dy := fit.Left-liveFrame.Left, fit.Top-liveFrame.Top
 			if dx != 0 || dy != 0 {

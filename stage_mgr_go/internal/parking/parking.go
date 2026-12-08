@@ -145,26 +145,31 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 			// Fall back to the saved normal position, then request maximize.
 			// Keep the restore record until the maximized state is observable.
 			home := onDesktop(p.Home.Offset(dx,dy))
+			applied := false
 			if state.placementOK {
 				normal := state.placement
 				normal.ShowCmd = 1
-				if winapi.SetWindowPlacementSnapshot(h,normal) {
-					winapi.SetWindowPos(h,0,home.Left,home.Top,home.W(),home.H(),
-						winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpShowWindow)
-					winapi.MaximizeNoActivate(h)
-					deadline := time.Now().Add(500*time.Millisecond)
-					for time.Now().Before(deadline) {
-						current, valid := winapi.CaptureWindowPlacement(h)
-						if winapi.IsZoomed(h) && valid && current.NormalPosition == state.placement.NormalPosition {
-							delete(s.restore,h)
-							delete(s.homing,h)
-							winapi.Redraw(h)
-							return
-						}
-						time.Sleep(10*time.Millisecond)
-					}
-				}
+				applied = winapi.SetWindowPlacementSnapshot(h,normal)
 			}
+			if !applied {
+				winapi.SetWindowPos(h,0,home.Left,home.Top,home.W(),home.H(),
+					winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpShowWindow)
+			}
+			winapi.MaximizeNoActivate(h)
+			deadline := time.Now().Add(750*time.Millisecond)
+			for time.Now().Before(deadline) {
+				current, valid := winapi.CaptureWindowPlacement(h)
+				placementOK := !state.placementOK || (valid && current.NormalPosition == state.placement.NormalPosition)
+				if winapi.IsZoomed(h) && placementOK {
+					delete(s.restore,h)
+					delete(s.homing,h)
+					winapi.Redraw(h)
+					return
+				}
+				time.Sleep(10*time.Millisecond)
+			}
+			// Last-resort positioning still uses the recorded normal-size
+			// rectangle before maximizing, even if placement metadata failed.
 		case RestoreModeSnapped:
 			r := state.rect.Offset(dx,dy)
 			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }

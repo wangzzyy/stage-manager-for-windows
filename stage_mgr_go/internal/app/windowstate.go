@@ -214,22 +214,44 @@ func (a *App) restoreDragStateNow(h winapi.HWND, state windowDragState, home win
 	switch state.mode {
 	case dragWindowMaximized:
 		placement := state.placementFor(h, target)
-		if state.PlacementValid {
-			winapi.ShowMaximizedPlacementNoActivate(h, placement)
-		} else {
-			winapi.MaximizeNoActivate(h)
+		if state.PlacementValid && winapi.ShowMaximizedPlacementNoActivate(h, placement) {
+			return
 		}
+		// Preserve the captured normal placement whenever possible. If the
+		// native placement cannot be applied, at least maximize from the
+		// recorded normal-size home rectangle rather than leave a restored
+		// intermediate drag frame on screen.
+		applied := false
+		if state.PlacementValid {
+			normal := placement
+			normal.ShowCmd = 1
+			applied = winapi.SetWindowPlacementSnapshot(h, normal)
+		}
+		if !applied {
+			winapi.SetWindowPos(h, 0, home.Left, home.Top, home.W(), home.H(),
+				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpShowWindow)
+		}
+		winapi.MaximizeNoActivate(h)
+		deadline := time.Now().Add(750 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			current, valid := winapi.CaptureWindowPlacement(h)
+			placementOK := !state.PlacementValid || (valid && current.NormalPosition == placement.NormalPosition)
+			if winapi.IsZoomed(h) && placementOK { return }
+			time.Sleep(10 * time.Millisecond)
+		}
+		debugf("drag restore %x: maximized placement did not settle at %v", h, placement.NormalPosition)
 	case dragWindowSnapped:
 		r := state.snapRectFor(home, target)
 		if !winapi.OnAnyMonitor(r) {
 			r = winapi.FitOnScreen(r)
 		}
 		placement := state.placementFor(h, target)
+		restored := false
 		if state.PlacementValid {
-			winapi.ShowSnappedPlacementNoActivate(h, placement, r)
-		} else {
-			winapi.ShowSnappedRectNoActivate(h, r)
+			restored = winapi.ShowSnappedPlacementNoActivate(h, placement, r)
 		}
+		if !restored { restored = winapi.ShowSnappedRectNoActivate(h, r) }
+		if !restored { debugf("drag restore %x: snapped rectangle %v could not be applied", h, r) }
 	case dragWindowFullscreen:
 		r := state.FullscreenFrame
 		if target != nil && target.mon.Device != state.MonitorDevice {
@@ -238,6 +260,8 @@ func (a *App) restoreDragStateNow(h winapi.HWND, state windowDragState, home win
 		if !winapi.OnAnyMonitor(r) {
 			r = winapi.FitOnScreen(r)
 		}
-		winapi.ShowFullscreenRectNoActivate(h, r)
+		if !winapi.ShowFullscreenRectNoActivate(h, r) {
+			debugf("drag restore %x: fullscreen rectangle %v could not be applied", h, r)
+		}
 	}
 }

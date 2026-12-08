@@ -240,6 +240,26 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
+	m.captureWithDragPolicy(hs, full, preserveCard, timeout, done, false)
+}
+
+// captureDragStart is the one deliberate PrintWindow capture of an HWND
+// whose native caption move loop has just begun. Other background batches
+// skip active drag HWNDs so they cannot stall the target application's UI.
+func (m *media) captureDragStart(h winapi.HWND, done func()) {
+	m.captureWithDragPolicy([]winapi.HWND{h}, true, false, 300*time.Millisecond, done, true)
+}
+
+func (m *media) captureWithDragPolicy(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowDragging bool) {
+	if !allowDragging {
+		filtered := make([]winapi.HWND, 0, len(hs))
+		for _, h := range hs {
+			if !m.dragging[h] {
+				filtered = append(filtered, h)
+			}
+		}
+		hs = filtered
+	}
 	if len(hs) == 0 {
 		if done != nil {
 			done()

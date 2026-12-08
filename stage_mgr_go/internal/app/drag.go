@@ -621,7 +621,6 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
-			if session != nil { traceWindowState("strip-handoff-cancel-failed", w.HWND, &session.state) }
 			debugf("drag into card: could not end native move loop for %v; leaving HWND untouched", w.HWND)
 			return
 		}
@@ -658,9 +657,7 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		// surface, leaving live thumbnails with only a blank client area.
 		parked := false
 		if a.settings.HideInactive {
-			if session != nil { traceWindowState("before-park-window", w.HWND, &session.state) }
 			parked = a.parkWindow(w.HWND, false)
-			if session != nil { traceWindowState("after-park-window", w.HWND, &session.state) }
 			if parked {
 				// The drop's intended home may differ from the live rectangle
 				// sampled after the native move loop. Keep the normal parking

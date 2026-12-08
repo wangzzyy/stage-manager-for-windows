@@ -205,11 +205,15 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 		s.logf("restore begin h=%x kind=%d home=%v shift=%d,%d target=%v frame=%v place=%t normal=%v", h, state.kind, p.Home, dx, dy, state.rect, state.frame, state.placementOK, state.placement.NormalPosition)
 		switch state.kind {
 		case RestoreModeMaximized:
+			hintNormal := onDesktop(p.Home.Offset(dx, dy))
+			if state.placementOK && !state.placement.NormalPosition.Empty() {
+				hintNormal = onDesktop(state.placement.NormalPosition.Offset(dx, dy))
+			}
 			directApplied := state.placementOK && winapi.ShowMaximizedPlacementNoActivate(h,state.placement)
 			current, currentOK := winapi.CaptureWindowPlacement(h)
 			s.logf("restore result h=%x kind=max method=place ok=%v zoom=%v rect=%v placeOK=%v normal=%v want=%v", h, directApplied, winapi.IsZoomed(h), winapi.WindowRect(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
 			if directApplied {
-				s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
+				s.rememberDragHint(h, state, hintNormal)
 				delete(s.restore,h)
 				delete(s.homing,h)
 				winapi.Redraw(h)
@@ -235,7 +239,7 @@ func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
 				placementOK := !state.placementOK || (valid && current.NormalPosition == state.placement.NormalPosition)
 				if winapi.IsZoomed(h) && placementOK {
 					s.logf("restore result h=%x kind=max method=fallback ok=true rect=%v normal=%v want=%v", h, winapi.WindowRect(h), current.NormalPosition, state.placement.NormalPosition)
-					s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
+					s.rememberDragHint(h, state, hintNormal)
 					delete(s.restore,h)
 					delete(s.homing,h)
 					winapi.Redraw(h)

@@ -113,7 +113,9 @@ func (a *App) startDrag(h winapi.HWND) {
 	traceWindowState("move-size-start", h, &g.state)
 }
 
-// dragOver keeps ordinary-window behavior independent from stateful drags.
+// dragOver makes way for a window dragged onto another display, as macOS
+// does: the stage there flies into the strip once the window comes over,
+// and back out should the window leave again before it is let go.
 func (a *App) dragOver() {
 	g := a.drag
 	if g == nil || !g.state.isStateful() {
@@ -133,7 +135,7 @@ func (a *App) dragOverOrdinary() {
 		g.at, g.since = d, time.Now()
 	}
 	if strip := a.stripUnder(winapi.Cursor()); strip != nil && !g.toStrip {
-		if a.beginOrdinaryDraggedStripDrop(g, strip) {
+		if a.beginDraggedStripDrop(g, strip) {
 			return
 		}
 	}

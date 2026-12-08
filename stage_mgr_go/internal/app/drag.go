@@ -31,7 +31,7 @@ type drag struct {
 	dragStartCaptureOK bool
 	transitionsDisabled bool
 	restartPending bool
-	originStage []string
+	originStage []string\n\ttraceAt time.Time
 }
 
 // startDrag follows window h, which the user began to move.
@@ -614,7 +614,7 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		// flight layer so that this rollback is never presented.
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
-		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
+		if cancelMove && !winapi.CancelMoveSize(w.HWND) {\n\t\t\tif session != nil { traceWindowState("strip-handoff-cancel-failed", w.HWND, &session.state) }
 			debugf("drag into card: could not end native move loop for %v; leaving HWND untouched", w.HWND)
 			return
 		}
@@ -651,7 +651,7 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 		// surface, leaving live thumbnails with only a blank client area.
 		parked := false
 		if a.settings.HideInactive {
-			parked = a.parkWindow(w.HWND, false)
+			if session != nil { traceWindowState("before-park-window", w.HWND, &session.state) }\n\t\t\tparked = a.parkWindow(w.HWND, false)\n\t\t\tif session != nil { traceWindowState("after-park-window", w.HWND, &session.state) }
 			if parked {
 				// The drop's intended home may differ from the live rectangle
 				// sampled after the native move loop. Keep the normal parking
@@ -710,7 +710,7 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 }
 
 
-func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, session *drag) {
+func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, session *drag) {\n\tif session != nil { traceWindowState("strip-handoff-prepared", w.HWND, &session.state) }
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. In particular, Invalidate alone is only a paint request.
@@ -789,7 +789,7 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 	// the handoff animation.
 	from := poseOf(origin)
 	targetStageBefore := slices.Clone(a.heading(d))
-	rollback = func(reason string) {
+	rollback = func(reason string) {\n\t\tif session != nil { traceWindowState("strip-handoff-rollback", w.HWND, &session.state) }
 		debugf("drag into card: rolling back failed handoff for %v: %s",w.HWND,reason)
 		d.model.Switch(targetStageBefore,time.Now())
 		if session != nil && session.home != nil && session.home != d && session.originStage != nil {

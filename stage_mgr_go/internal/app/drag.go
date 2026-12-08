@@ -104,6 +104,7 @@ func (a *App) startDrag(h winapi.HWND) {
 		g.transitionsDisabled = true
 	}
 	a.drag = g
+	debugf("drag-session-start h=%x session=%p mode=%d stateful=%t from=%v home=%v", h, g, g.state.mode, g.state.isStateful(), g.from, g.home)
 	if state.isMaximizedOrSnapped() || state.mode == dragWindowFullscreen {
 		g.captureAtDragStart = true
 		// Keep MOVE-SIZE-START completely non-blocking. Even a bounded
@@ -256,6 +257,11 @@ func (a *App) dragOverStateful() {
 // the stage instead.
 func (a *App) windowMoved(h winapi.HWND) {
 	g := a.drag
+	if g == nil {
+		debugf("move-size-end dispatch h=%x session=nil route=ordinary", h)
+	} else {
+		debugf("move-size-end dispatch h=%x session=%p sessionHWND=%x mode=%d stateful=%t toStrip=%t", h, g, g.h, g.state.mode, g.state.isStateful(), g.toStrip)
+	}
 	if g == nil || !g.state.isStateful() {
 		a.windowMovedOrdinary(h)
 		return
@@ -613,6 +619,11 @@ func (a *App) stripUnder(p winapi.Point) *display {
 // only after the flight layer has drawn its first frame over the real window.
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool) {
 	session := a.drag
+	if session == nil {
+		debugf("drag handoff dispatch h=%x session=nil route=ordinary cancelMove=%t", w.HWND, cancelMove)
+	} else {
+		debugf("drag handoff dispatch h=%x session=%p sessionHWND=%x mode=%d stateful=%t toStrip=%t cancelMove=%t", w.HWND, session, session.h, session.state.mode, session.state.isStateful(), session.toStrip, cancelMove)
+	}
 	if session == nil || !session.state.isStateful() {
 		a.sendOrdinaryDraggedToStrip(d, w, next, home, origin, cancelMove)
 		return

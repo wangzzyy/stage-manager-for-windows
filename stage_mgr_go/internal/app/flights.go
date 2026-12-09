@@ -309,6 +309,7 @@ type cardLanding struct {
 	lastProgress int
 	lastWindowRect winapi.Rect
 	lastFrameRect  winapi.Rect
+	lastWindowState string
 	started       time.Time
 	handoff       func()
 	handoffPosted bool
@@ -1086,6 +1087,7 @@ func (l *layer) view(c *ui.Context) {
 				r := winapi.WindowRect(landing.hwnd)
 				fr := winapi.FrameBounds(landing.hwnd)
 				landing.lastWindowRect, landing.lastFrameRect = r, fr
+				landing.lastWindowState = fmt.Sprintf("visible=%t iconic=%t zoomed=%t snapped=%t", winapi.IsWindowVisible(landing.hwnd), winapi.IsIconic(landing.hwnd), winapi.IsZoomed(landing.hwnd), winapi.IsSnapped(landing.hwnd))
 				if landing.traceID != "" {
 					visualTraceWindow(l.owner.a, landing.traceID, "overlay-first-frame", landing.hwnd)
 					visualTraceLayer(landing.traceID, "overlay-first-frame", l, landing.hwnd, landing.from, 0)
@@ -1097,11 +1099,12 @@ func (l *layer) view(c *ui.Context) {
 			// brief position jumps during the shrink without periodic log spam.
 			if landing.traceID != "" {
 				r, fr := winapi.WindowRect(landing.hwnd), winapi.FrameBounds(landing.hwnd)
-				if r != landing.lastWindowRect || fr != landing.lastFrameRect {
-					debugf("shrink[%s] hwnd-bounds-change elapsed=%v rect=%v->%v frame=%v->%v visible=%t iconic=%t zoomed=%t snapped=%t",
-						landing.traceID, c.Now().Sub(landing.started), landing.lastWindowRect, r, landing.lastFrameRect, fr,
-						winapi.IsWindowVisible(landing.hwnd), winapi.IsIconic(landing.hwnd), winapi.IsZoomed(landing.hwnd), winapi.IsSnapped(landing.hwnd))
-					landing.lastWindowRect, landing.lastFrameRect = r, fr
+				state := fmt.Sprintf("visible=%t iconic=%t zoomed=%t snapped=%t", winapi.IsWindowVisible(landing.hwnd), winapi.IsIconic(landing.hwnd), winapi.IsZoomed(landing.hwnd), winapi.IsSnapped(landing.hwnd))
+				if r != landing.lastWindowRect || fr != landing.lastFrameRect || state != landing.lastWindowState {
+					visualTracef(landing.traceID, "window-frame-change elapsed=%v rect=%v->%v frame=%v->%v state=%s->%s",
+						c.Now().Sub(landing.started), landing.lastWindowRect, r, landing.lastFrameRect, fr, landing.lastWindowState, state)
+					visualTraceWindow(l.owner.a, landing.traceID, "window-frame-change", landing.hwnd)
+					landing.lastWindowRect, landing.lastFrameRect, landing.lastWindowState = r, fr, state
 				}
 			}
 			p := min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
@@ -1148,7 +1151,6 @@ func (l *layer) view(c *ui.Context) {
 			}
 			at := lerpPose(landing.from, to, e)
 			if landing.traceID != "" {
-				visualTraceWindow(l.owner.a, landing.traceID, "overlay-frame", landing.hwnd)
 				visualTraceLayer(landing.traceID, "overlay-frame", l, landing.hwnd, at, p)
 			}
 			l.draw(c, -9001, landing.still, at, 1, cardShade(float32(at.h/l.scale)), 0, 0)

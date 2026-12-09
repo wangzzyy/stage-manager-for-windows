@@ -128,14 +128,14 @@ func (a *App) startDrag(h winapi.HWND) {
 	debugf("drag-session-start h=%x session=%p mode=%d stateful=%t from=%v home=%v", h, g, g.state.mode, g.state.isStateful(), g.from, g.home)
 	if state.isMaximizedOrSnapped() || state.mode == dragWindowFullscreen {
 		g.captureAtDragStart = true
-		// Keep MOVE-SIZE-START completely non-blocking. Even a bounded
-		// synchronous screen read stalls Windows' first caption-drag loop
-		// long enough to lose the initial mouse gesture on some windows.
+		// Capture the HWND itself, like an ordinary window. This runs
+		// asynchronously with a bounded wait, so it cannot stall the native
+		// caption-drag loop and cannot include unrelated floating UI.
 		g.dragStartCaptureOK = a.media.still(h) != nil
-		a.media.captureScreenAsync(h, state.OriginalFrame, func(ok bool) {
-			// A late capture may finish after this drag was cancelled or
-			// replaced. Only attach it to the session that requested it.
-			if a.drag == g && ok {
+		a.media.captureDragStart(h, func() {
+			// A capture may finish after this drag was cancelled or replaced.
+			// Only attach its result to the session that requested it.
+			if a.drag == g && a.media.still(h) != nil {
 				g.dragStartCaptureOK = true
 			}
 		})
@@ -1008,17 +1008,13 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		trace(fmt.Sprintf("capture-reused-from-drag-start success=%t", session.dragStartCaptureOK))
 		startFlight(session.dragStartCaptureOK)
 	} else {
-		trace("capture-screen-begin")
-		// The native move loop is still active here. Capture the visible,
-		// already-composited frame instead of PrintWindow, which asks the
-		// dragged application's UI thread to paint and can stall its caption drag.
-		captured := a.media.captureScreen(w.HWND, origin)
-		trace(fmt.Sprintf("capture-screen-result success=%t", captured))
-		if !captured {
-			trace("capture-screen-failed; fallback=still")
-			captured = a.media.still(w.HWND) != nil
-			trace(fmt.Sprintf("capture-still-result success=%t", captured))
-		}
+		// Stateful sessions normally capture at drag start. If a session
+		// reaches this branch without that capture, reuse only the HWND-level
+		// still; never fall back to a desktop-region screenshot that can
+		// contain unrelated floating UI.
+		trace("capture-drag-start-missing; fallback=window-still")
+		captured := a.media.still(w.HWND) != nil
+		trace(fmt.Sprintf("capture-window-still-result success=%t", captured))
 		startFlight(captured)
 	}
 }

@@ -166,6 +166,7 @@ func (m *media) captureActive(hs []winapi.HWND, full, preserveCard bool, timeout
 // captureAtHeight captures the full pre-drag frame at the snapshot's height,
 // even if Windows has already normalized the live HWND for its native drag.
 func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration) {
+	logWindowDragState(fmt.Sprintf("capture/pre-drag-request height=%d timeout=%s", height, timeout), h, time.Now(), nil)
 	m.captureInternal([]winapi.HWND{h}, true, false, timeout, nil, true, height)
 }
 
@@ -203,6 +204,7 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 		seq := m.captureSeq[h]
 		m.pending[h] = true
 		m.tried[h] = time.Now()
+		if heightOverride > 0 { logWindowDragState(fmt.Sprintf("capture/native-start seq=%d height=%d", seq, heightOverride), h, time.Now(), nil) }
 		height := cardStillHeight
 		if full {
 			height = stillHeight(h, light)
@@ -263,6 +265,7 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		}
 		delete(m.pending, s.h)
 		if s.img == nil {
+			logWindowDragState("capture/result=nil", s.h, time.Now(), nil)
 			m.notifyReady(s.h)
 			continue
 		}
@@ -293,6 +296,7 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		}
 		m.flyBytes += st.flyBytes
 		st.at = time.Now()
+		if w, h := s.img.Bounds().Dx(), s.img.Bounds().Dy(); w > 0 && h > 0 { logWindowDragState(fmt.Sprintf("capture/result size=%dx%d seq=%d", w, h, s.seq), s.h, time.Now(), nil) }
 		// Right away, so that a batch of captures never holds more than
 		// the budget at once.
 		m.trim()

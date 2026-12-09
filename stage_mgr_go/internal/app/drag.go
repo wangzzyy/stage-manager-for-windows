@@ -132,7 +132,7 @@ func (a *App) startDrag(h winapi.HWND) {
 		// asynchronously with a bounded wait, so it cannot stall the native
 		// caption-drag loop and cannot include unrelated floating UI.
 		g.dragStartCaptureOK = a.media.still(h) != nil
-		a.media.captureDragStart(h, func() {
+		a.media.captureDragStart(h, g.state.OriginalFrame, func() {
 			// A capture may finish after this drag was cancelled or replaced.
 			// Only attach its result to the session that requested it.
 			if a.drag == g && a.media.still(h) != nil {

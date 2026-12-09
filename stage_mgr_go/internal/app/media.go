@@ -240,17 +240,30 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
-	m.captureWithDragPolicy(hs, full, preserveCard, timeout, done, false)
+	m.captureWithDragPolicy(hs, full, preserveCard, timeout, done, false, 0)
 }
 
 // captureDragStart is the one deliberate PrintWindow capture of an HWND
-// whose native caption move loop has just begun. Other background batches
-// skip active drag HWNDs so they cannot stall the target application's UI.
-func (m *media) captureDragStart(h winapi.HWND, done func()) {
-	m.captureWithDragPolicy([]winapi.HWND{h}, true, false, 300*time.Millisecond, done, true)
+// whose native caption move loop has just begun. The expected frame is
+// snapshotted before the worker starts: Windows may already have restored
+// the HWND by the time PrintWindow reads its live bounds.
+func (m *media) captureDragStart(h winapi.HWND, expectedFrame winapi.Rect, done func()) {
+	mon := winapi.MonitorInfo(winapi.MonitorFromRect(expectedFrame))
+	expectedHeight := int(expectedFrame.H())
+	if mon.Monitor.H() > 0 {
+		expectedHeight = min(expectedHeight, int(mon.Monitor.H()))
+	}
+	if scale := mon.Scale(); m.light && scale > 1 {
+		expectedHeight = max(int(float64(expectedHeight)/scale), cardStillHeight)
+	}
+	if expectedHeight <= 0 {
+		expectedHeight = cardStillHeight
+	}
+	debugf("capture-drag-start-request h=%x expectedFrame=%v expectedHeight=%d light=%t", h, expectedFrame, expectedHeight, m.light)
+	m.captureWithDragPolicy([]winapi.HWND{h}, true, false, 300*time.Millisecond, done, true, expectedHeight)
 }
 
-func (m *media) captureWithDragPolicy(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowDragging bool) {
+func (m *media) captureWithDragPolicy(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowDragging bool, expectedMinHeight int) {
 	if !allowDragging {
 		filtered := make([]winapi.HWND, 0, len(hs))
 		for _, h := range hs {
@@ -288,8 +301,20 @@ func (m *media) captureWithDragPolicy(hs []winapi.HWND, full, preserveCard bool,
 			if full {
 				height = stillHeight(h, light)
 			}
+			if allowDragging && expectedMinHeight > 0 {
+				// Do not size a stateful drag capture from the HWND's live
+				// geometry: Windows may have restored it before this worker
+				// runs. Ask for the original frame's height and reject a
+				// smaller PrintWindow result instead of replacing a good still.
+				height = expectedMinHeight
+			}
 			img := winapi.Capture(h, height)
 			<-m.sem
+			if allowDragging && img != nil && expectedMinHeight > 0 &&
+				img.Rect.Dy()*10 < expectedMinHeight*9 {
+				debugf("capture-drag-start-rejected h=%x actual=%dx%d expectedHeight=%d", h, img.Rect.Dx(), img.Rect.Dy(), expectedMinHeight)
+				img = nil
+			}
 			card := img
 			if img != nil && img.Rect.Dy() > cardStillHeight {
 				card = shrink(img, cardStillHeight)

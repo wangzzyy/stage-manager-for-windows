@@ -452,6 +452,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	previousStage := a.heading(d)
 	// The overlay must have a real, drawable frame before the native window
 	// is hidden. Invalidate alone is only a paint request.
+	alphaHidden := false
 	handoff := func(done func(bool)) {
 		finish := func(liveWindow, liveFrame winapi.Rect) {
 			logWindowDragState("handoff/cancel-complete-before-park", w.HWND, started, state)
@@ -497,6 +498,13 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			}
 			if state != nil && state.stateful() && !parked && a.park != nil {
 				a.park.RememberRestoreState(w.HWND, home, state.parkingState())
+			}
+			// Restore the temporary layered-window fallback only after the
+			// HWND is parked (or returned home if parking failed).
+			if alphaHidden {
+				winapi.RestoreTemporaryWindowAlpha(w.HWND)
+				alphaHidden = false
+				debugf("drag into card: restored temporary layered alpha for HWND %v", w.HWND)
 			}
 			// Reveal only after the HWND is safely at its off-screen parking
 			// spot (or back at home if parking failed). DWM cloak leaves Win32
@@ -545,13 +553,18 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				}
 				a.handoffHidden[w.HWND] = time.Now()
 				if !winapi.SetCloaked(w.HWND, true) {
-					// Some stateful top-level windows reject DWM cloak. A
-					// failed cloak must not cancel the user's drop: continue
-					// the handoff without cloak and retain the normal
-					// cancellation/parking path.
+					// Some stateful top-level windows reject DWM cloak. Fall back
+					// to a temporary WS_EX_LAYERED alpha of zero when the window
+					// was not already layered; this hides the live surface without
+					// changing Win32 visibility or sending a hide accessibility event.
 					delete(a.handoffHidden, w.HWND)
 					cloakForHandoff = false
-					debugf("drag into card: DWM-cloak failed for stateful HWND %v; continuing handoff without cloak", w.HWND)
+					if winapi.SetTemporaryWindowAlpha(w.HWND, 0) {
+						alphaHidden = true
+						debugf("drag into card: DWM-cloak failed; using temporary layered alpha for stateful HWND %v", w.HWND)
+					} else {
+						debugf("drag into card: DWM-cloak and layered-alpha fallback failed for stateful HWND %v; continuing handoff without visual suppression", w.HWND)
+					}
 				} else {
 					logWindowDragState("handoff/cloaked-before-cancel", w.HWND, started, state)
 				}
@@ -567,6 +580,10 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 						if cloakForHandoff {
 							winapi.SetCloaked(w.HWND, false)
 							delete(a.handoffHidden, w.HWND)
+						}
+						if alphaHidden {
+							winapi.RestoreTemporaryWindowAlpha(w.HWND)
+							alphaHidden = false
 						}
 						done(false)
 					})

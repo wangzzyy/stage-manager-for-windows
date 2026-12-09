@@ -198,8 +198,8 @@ type App struct {
 	// dragRestore owns the original native mode until a returned card lands.
 	dragRestore map[winapi.HWND]windowDragSnapshot
 	dragHints map[winapi.HWND]windowDragSnapshot
-	// handoffHidden marks windows temporarily hidden while a native drag is
-	// being converted into a card; their WinEvent hide/show is not a close.
+	// handoffHidden marks windows DWM-cloaked while a native drag is
+	// being converted into a card; queued WinEvent hide/show is not a close.
 	handoffHidden map[winapi.HWND]time.Time
 	activeWindowHandoffs map[winapi.HWND]time.Time
 	// peek is the shell's window for a peek at a taskbar thumbnail, while

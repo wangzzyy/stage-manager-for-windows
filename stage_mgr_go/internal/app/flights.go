@@ -849,6 +849,7 @@ func (f *flights) show(d *display) *layer {
 	l.under.ShowInactive()
 	winapi.SetWindowPos(l.hwnd, winapi.HwndTopmost, area.Left, area.Top, area.W(), area.H(), winapi.SwpNoActivate)
 	winapi.SetWindowPos(l.uhwnd, l.hwnd, area.Left, area.Top, area.W(), area.H(), winapi.SwpNoActivate)
+	visualTracef("", "overlay-layer action=show display=%s hwnd=%x visible=%t rect=%v under=%x underVisible=%t", l.name, l.hwnd, winapi.IsWindowVisible(l.hwnd), winapi.WindowRect(l.hwnd), l.uhwnd, winapi.IsWindowVisible(l.uhwnd))
 	return l
 }
 
@@ -871,9 +872,11 @@ func (f *flights) hideLater(l *layer) {
 			f.hideLater(l)
 			return
 		}
+		visualTracef("", "overlay-layer action=hide display=%s hwnd=%x beforeVisible=%t rect=%v landing=%t", l.name, l.hwnd, winapi.IsWindowVisible(l.hwnd), winapi.WindowRect(l.hwnd), l.landing != nil)
 		l.shown = false
 		l.win.Hide()
 		l.under.Hide()
+		visualTracef("", "overlay-layer action=hidden display=%s hwnd=%x afterVisible=%t rect=%v", l.name, l.hwnd, winapi.IsWindowVisible(l.hwnd), winapi.WindowRect(l.hwnd))
 	})
 }
 
@@ -926,7 +929,8 @@ func (f *flights) dragIntoCardTraced(d *display, w catalog.Window, from pose, tr
 	}
 	l := f.show(d)
 	if traceID != "" {
-		debugf("shrink[%s] flight-layer-show hwnd=%x layer=%s layerHwnd=%x", traceID, w.HWND, l.name, l.hwnd)
+		visualTraceWindow(f.a, traceID, "flight-layer-show", w.HWND)
+		visualTraceLayer(traceID, "flight-layer-show", l, w.HWND, from, 0)
 	}
 	// The strip normally sits above the flight layer. For this handoff the
 	// full-display layer must cover the strip too, otherwise its card-sized
@@ -941,7 +945,8 @@ func (f *flights) dragIntoCardTraced(d *display, w catalog.Window, from pose, tr
 	cs.externalStarted = time.Time{}
 	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, traceID: traceID, handoff: handoff}
 	if traceID != "" {
-		debugf("shrink[%s] flight-layer-raised hwnd=%x rect=%v stripRect=%v", traceID, w.HWND, l.rect, d.strip.rect)
+		visualTracef(traceID, "overlay action=raised layerRect=%v stripRect=%v cardFlags=%t/%t/%t", l.rect, d.strip.rect, cs.externalLayer, cs.externalPresented, cs.externalAnimating)
+		visualTraceLayer(traceID, "flight-layer-raised", l, w.HWND, from, 0)
 	}
 	l.win.Invalidate()
 	l.pace.frame(l.win)
@@ -1082,7 +1087,9 @@ func (l *layer) view(c *ui.Context) {
 				fr := winapi.FrameBounds(landing.hwnd)
 				landing.lastWindowRect, landing.lastFrameRect = r, fr
 				if landing.traceID != "" {
-					debugf("shrink[%s] first-frame hwnd=%x rect=%v frame=%v visible=%t from=(%.0f,%.0f %.0fx%.0f)", landing.traceID, landing.hwnd, r, fr, winapi.IsWindowVisible(landing.hwnd), landing.from.x, landing.from.y, landing.from.w, landing.from.h)
+					visualTraceWindow(l.owner.a, landing.traceID, "overlay-first-frame", landing.hwnd)
+					visualTraceLayer(landing.traceID, "overlay-first-frame", l, landing.hwnd, landing.from, 0)
+					visualTracef(landing.traceID, "animation first-frame sourceRect=%v sourceFrame=%v sampledPose={x=%.1f y=%.1f w=%.1f h=%.1f}", r, fr, landing.from.x, landing.from.y, landing.from.w, landing.from.h)
 				}
 			}
 			// Observe every presented animation frame, but emit a diagnostic
@@ -1140,6 +1147,10 @@ func (l *layer) view(c *ui.Context) {
 				to.originY = float32((pivotY - to.y) / to.h)
 			}
 			at := lerpPose(landing.from, to, e)
+			if landing.traceID != "" {
+				visualTraceWindow(l.owner.a, landing.traceID, "overlay-frame", landing.hwnd)
+				visualTraceLayer(landing.traceID, "overlay-frame", l, landing.hwnd, at, p)
+			}
 			l.draw(c, -9001, landing.still, at, 1, cardShade(float32(at.h/l.scale)), 0, 0)
 			// This is the first complete overlay frame at the window's old
 			// position. Only after it has been built may the native window
@@ -1148,7 +1159,9 @@ func (l *layer) view(c *ui.Context) {
 			if landing.handoff != nil && !landing.handoffPosted {
 				landing.handoffPosted = true
 				if landing.traceID != "" {
-					debugf("shrink[%s] overlay-first-frame-complete hwnd=%x p=%.2f", landing.traceID, landing.hwnd, p)
+					visualTracef(landing.traceID, "overlay-first-frame-complete hwnd=%x p=%.3f", landing.hwnd, p)
+					visualTraceWindow(l.owner.a, landing.traceID, "overlay-first-frame-complete", landing.hwnd)
+					visualTraceLayer(landing.traceID, "overlay-first-frame-complete", l, landing.hwnd, at, p)
 				}
 				post(landing.handoff)
 			}
@@ -1159,7 +1172,9 @@ func (l *layer) view(c *ui.Context) {
 				l.pace.frame(l.win)
 			} else if st.externalLayer {
 				if landing.traceID != "" {
-					debugf("shrink[%s] animation-end elapsed=%v; reveal-real-card", landing.traceID, c.Now().Sub(landing.started))
+					visualTracef(landing.traceID, "animation-end elapsed=%v action=reveal-real-card", c.Now().Sub(landing.started))
+					visualTraceWindow(l.owner.a, landing.traceID, "animation-end-before-card-reveal", landing.hwnd)
+					visualTraceLayer(landing.traceID, "animation-end-before-card-reveal", l, landing.hwnd, at, p)
 				}
 				// Reveal the real card and request its next frame. It will
 				// acknowledge from post() after building that visible frame.
@@ -1171,7 +1186,9 @@ func (l *layer) view(c *ui.Context) {
 				l.pace.frame(l.win)
 			} else {
 				if landing.traceID != "" {
-					debugf("shrink[%s] stable hwnd=%x elapsed=%v card=%s", landing.traceID, landing.hwnd, c.Now().Sub(landing.started), landing.key)
+					visualTracef(landing.traceID, "animation-stable hwnd=%x elapsed=%v card=%s", landing.hwnd, c.Now().Sub(landing.started), landing.key)
+					visualTraceWindow(l.owner.a, landing.traceID, "animation-stable", landing.hwnd)
+					visualTraceLayer(landing.traceID, "animation-stable", l, landing.hwnd, at, p)
 				}
 				st.externalPresented = false
 				l.landing = nil

@@ -47,11 +47,23 @@ func (a *App) startDrag(h winapi.HWND) {
 	// Windows can deliver another MOVE-SIZE-START after it has normalized
 	// the HWND during the same caption gesture. Do not let that second event
 	// replace the stateful snapshot with the ordinary fast-path session.
-	if previous := a.drag; previous != nil && previous.h == h &&
-		previous.state.isStateful() && !previous.toStrip && !previous.restartPending {
-		debugf("drag-session-start ignored duplicate h=%x session=%p mode=%d stateful=true currentZoomed=%t currentSnapped=%t",
-			h, previous, previous.state.mode, winapi.IsZoomed(h), winapi.IsSnapped(h))
-		return
+	if previous := a.drag; previous != nil && previous.h == h && previous.state.isStateful() {
+		// Once a stateful session has entered strip handoff, it remains the
+		// owner of this HWND until sendStatefulDraggedToStrip reaches cleanup.
+		// Windows can still deliver a queued MOVE-SIZE-START during that
+		// interval; never let the ordinary fast path replace the handoff
+		// session and route its MOVE-SIZE-END through ordinary handling.
+		if previous.toStrip {
+			debugf("drag-session-start ignored during stateful handoff h=%x session=%p mode=%d", h, previous, previous.state.mode)
+			return
+		}
+		// A fullscreen restart deliberately starts a replacement native
+		// caption loop and must rejoin the existing session below.
+		if !previous.restartPending {
+			debugf("drag-session-start ignored duplicate h=%x session=%p mode=%d stateful=true currentZoomed=%t currentSnapped=%t",
+				h, previous, previous.state.mode, winapi.IsZoomed(h), winapi.IsSnapped(h))
+			return
+		}
 	}
 	// A successful card restore leaves a one-shot native-state hint. Read it
 	// before the ordinary fast path: Windows may already have normalized a

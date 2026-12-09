@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"log"
 	"time"
 
@@ -69,4 +68,3 @@ func visualTraceLayer(traceID, phase string, l *layer, h winapi.HWND, p pose, pr
 		card != nil && card.externalAnimating)
 }
 
-var _ = fmt.Sprintf

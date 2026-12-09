@@ -538,8 +538,8 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// after the flight has presented its covering frame, then cancel
 			// and park it while cloaked. Unlike SW_HIDE, cloaking does not
 			// emit an accessibility hide event that apps may treat as closing.
-			hideForHandoff := state != nil && state.stateful() && a.settings.HideInactive
-			if hideForHandoff {
+			cloakForHandoff := state != nil && state.stateful() && a.settings.HideInactive
+			if cloakForHandoff {
 				if a.handoffHidden == nil {
 					a.handoffHidden = make(map[winapi.HWND]time.Time)
 				}
@@ -560,7 +560,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				if !winapi.CancelMoveSize(w.HWND) {
 					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
 					post(func() {
-						if hideForHandoff {
+						if cloakForHandoff {
 							winapi.SetCloaked(w.HWND, false)
 							delete(a.handoffHidden, w.HWND)
 						}
@@ -571,10 +571,8 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				// Keep the DWM surface cloaked through modal-loop unwind and parking.
 				// Unlike SW_HIDE, DWM cloak is not reversed by the move loop and
 				// does not generate EVENT_OBJECT_HIDE.
-				if hideForHandoff {
+				if cloakForHandoff {
 					logWindowDragState("handoff/cancel-complete-cloaked", w.HWND, started, state)
-					
-					
 				}
 				post(func() { finish(liveWindow, liveFrame) })
 			}()

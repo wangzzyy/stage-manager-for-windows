@@ -17,11 +17,14 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// debug logs what Stage Manager decides when STAGEMANAGER_DEBUG is set.
+// debug enables diagnostics. Existing general logs remain available through STAGEMANAGER_LEGACY_DEBUG.
 var debugOn = os.Getenv("STAGEMANAGER_DEBUG") != ""
 
+// legacyDebugOn temporarily silences the pre-existing high-volume logs without deleting them.
+var legacyDebugOn = os.Getenv("STAGEMANAGER_LEGACY_DEBUG") != ""
+
 func debugf(format string, args ...any) {
-	if debugOn {
+	if debugOn && legacyDebugOn {
 		log.Printf(format, args...)
 	}
 }

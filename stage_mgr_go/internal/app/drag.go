@@ -873,8 +873,27 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		session.toStrip, session.captureAtDragStart, session.dragStartCaptureOK = false, false, false
 		session.restartPending = false
 	}
+	// DWM cloak is a short-lived composition guard around native move-loop
+	// cancellation. CancelMoveSize can restore a maximized/snapped HWND to a
+	// different native frame than the drag image currently covers. Cloaking
+	// prevents that restored frame from leaking through the transparent
+	// portions of the full-display flight layer; it does not hide/show the
+	// HWND or replace its redirection surface.
+	cloakActive := false
+	releaseCloak := func() {
+		if !cloakActive {
+			return
+		}
+		if winapi.SetCloaked(w.HWND, false) {
+			trace("dwm-uncloak-after-park success=true")
+		} else {
+			trace("dwm-uncloak-after-park success=false")
+		}
+		cloakActive = false
+	}
 	finishHandoff := func(refreshThumbnails bool) {
 		defer cleanupSession("handoff-finished")
+		defer releaseCloak()
 		trace(fmt.Sprintf("finish-handoff-begin refreshThumbnails=%t stripAvailable=%t hideInactive=%t", refreshThumbnails, d.strip != nil, a.settings.HideInactive))
 		if refreshThumbnails && d.strip != nil {
 			trace("thumbnail-refresh-begin")
@@ -935,11 +954,25 @@ func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []st
 		liveFrame := winapi.FrameBounds(w.HWND)
 		trace(fmt.Sprintf("first-overlay-frame handoff live=%v frame=%v cancelMove=%t", liveWindow, liveFrame, cancelMove))
 		if cancelMove {
+			// The overlay is already presenting the captured drag frame. Cloak
+			// the real HWND and flush that composition before ending the native
+			// move loop, whose cancellation may restore a maximized/snapped
+			// frame outside the animated image's current bounds.
+			if session != nil && session.state.isStateful() {
+				trace("dwm-cloak-before-cancel-begin")
+				cloakActive = winapi.SetCloaked(w.HWND, true)
+				trace(fmt.Sprintf("dwm-cloak-before-cancel success=%t", cloakActive))
+				if cloakActive {
+					winapi.DwmFlush()
+					trace("dwm-cloak-composed")
+				}
+			}
 			traceWindowState("shrink-before-cancel-move", w.HWND, &session.state)
 			trace("cancel-native-move-begin")
 			if !winapi.CancelMoveSize(w.HWND) {
 				trace("handoff-abort reason=cancel-native-move-failed rollback=disabled")
 				traceWindowState("strip-handoff-cancel-failed", w.HWND, &session.state)
+				releaseCloak()
 				// TEMPORARILY DISABLED: rollback after native move-loop cancellation failure.
 				return
 			}

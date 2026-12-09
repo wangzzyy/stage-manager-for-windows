@@ -132,7 +132,24 @@ func (a *App) startDrag(h winapi.HWND) {
 		// asynchronously with a bounded wait, so it cannot stall the native
 		// caption-drag loop and cannot include unrelated floating UI.
 		g.dragStartCaptureOK = a.media.still(h) != nil
-		a.media.captureDragStart(h, g.state.OriginalFrame, func() {
+		captureFrame := g.state.OriginalFrame
+		switch g.state.mode {
+		case dragWindowMaximized:
+			// MOVE-SIZE-START may arrive after Windows has already restored
+			// the HWND. The monitor frame is the stable pre-drag capture size.
+			if monitor := winapi.MonitorInfo(winapi.MonitorFromRect(g.state.OriginalFrame)); !monitor.Monitor.Empty() {
+				captureFrame = monitor.Monitor
+			}
+		case dragWindowSnapped:
+			if !g.state.SnapRect.Empty() {
+				captureFrame = g.state.SnapRect
+			}
+		case dragWindowFullscreen:
+			if !g.state.FullscreenFrame.Empty() {
+				captureFrame = g.state.FullscreenFrame
+			}
+		}
+		a.media.captureDragStart(h, captureFrame, func() {
 			// A capture may finish after this drag was cancelled or replaced.
 			// Only attach its result to the session that requested it.
 			if a.drag == g && a.media.still(h) != nil {

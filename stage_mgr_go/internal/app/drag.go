@@ -756,15 +756,16 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 				}
 			}
 		}
-		// Match an ordinary card switch: the flight layer already covers the
-		// real HWND, so park it through the same path as switch.go's
-		// handover.takeOff. In particular, do not hide/show the HWND or use
-		// the synchronous drag-only mover here; toggling visibility and
-		// forcing an immediate move can discard the DWM-composed client
-		// surface, leaving live thumbnails with only a blank client area.
+		// The flight layer already covers the real HWND. For this stateful
+		// native-drag handoff, parking must complete synchronously: the
+		// asynchronous SWP_ASYNCWINDOWPOS path can return while a restored
+		// maximized/snapped HWND is still visible on the desktop, allowing a
+		// compositor frame to expose it before the queued off-screen move.
+		// ParkImmediate keeps the parking service's NOREDRAW semantics; it
+		// does not hide/show the HWND or replace its DWM redirection surface.
 		parked := false
 		if a.settings.HideInactive {
-			parked = a.parkWindow(w.HWND, false)
+			parked = a.parkWindow(w.HWND, true)
 			if parked {
 				// The drop's intended home may differ from the live rectangle
 				// sampled after the native move loop. Keep the normal parking

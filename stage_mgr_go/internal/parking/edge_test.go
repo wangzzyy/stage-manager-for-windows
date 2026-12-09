@@ -41,3 +41,28 @@ func TestEdgeSpotLeavesTwoPixelsVisible(t *testing.T) {
 		})
 	}
 }
+
+func TestEdgeSpotForUsesLiveWidthWithCachedVerticalRank(t *testing.T) {
+	display := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	// The cached slot represents a restored 1286px-wide window.
+	// During a native drag the same HWND becomes 1938px wide.
+	home := winapi.Rect{Left: -8, Top: 292, Right: 1930, Bottom: 1390}
+	h := winapi.HWND(1)
+	s := &Service{
+		edgeLayout: map[winapi.HWND]edgeSlot{
+			h: {
+				home: winapi.Rect{Left: 282, Top: 144, Right: 1568, Bottom: 940},
+				spot: winapi.Point{X: -1284, Y: 5},
+				group: edgeGroupKey{display: display, right: false},
+			},
+		},
+	}
+
+	spot := s.edgeSpotFor(h, home, display, false)
+	if spot.X != -1936 {
+		t.Fatalf("edgeSpotFor X = %d, want -1936 for live width %d", spot.X, home.W())
+	}
+	if spot.Y != 5 {
+		t.Fatalf("edgeSpotFor Y = %d, want cached vertical rank 5", spot.Y)
+	}
+}

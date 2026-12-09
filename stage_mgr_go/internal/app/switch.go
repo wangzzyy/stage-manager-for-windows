@@ -279,7 +279,21 @@ func (h *handover) land() {
 	// the window they stay under: they come home on top, and it goes back
 	// above them in the same raise, not in one of its own that would race
 	// with theirs.
+	// Trace only stateful drag restores. Ordinary parked windows keep the
+	// existing unpark path and produce no additional window-state diagnostics.
+	var statefulRestore []winapi.HWND
+	for _, hwnd := range parked {
+		if frame, ok := h.a.park.RestoreFrame(hwnd); ok {
+			home, _ := h.a.park.Home(hwnd)
+			debugf("card-unpark target hwnd=%x home=%v restoreFrame=%v", hwnd, home, frame)
+			traceWindowState("card-unpark-before", hwnd, nil)
+			statefulRestore = append(statefulRestore, hwnd)
+		}
+	}
 	h.a.park.UnparkUnder(h.front, parked...)
+	for _, hwnd := range statefulRestore {
+		traceWindowState("card-unpark-after", hwnd, nil)
+	}
 	if h.activate && !h.early && h.focus != 0 {
 		ok := winapi.Activate(h.focus)
 		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())

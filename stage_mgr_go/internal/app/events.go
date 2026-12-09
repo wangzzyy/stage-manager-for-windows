@@ -91,6 +91,17 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.peekEnd()
 			return
 		}
+		// A destroyed HWND ends its drag transaction. Do not let a delayed
+		// dwell timer or restarted native loop act on a later drag session.
+		if g := a.drag; g != nil && g.h == h {
+			if g.dwell != nil { g.dwell.Stop() }
+			if g.transitionsDisabled { winapi.SetTransitionsDisabled(h, false) }
+			if g.state.isStateful() {
+				a.media.setDragging(h, false)
+				a.park.Forget(h)
+			}
+			a.drag = nil
+		}
 		delete(a.handoffHidden, h)
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
@@ -418,8 +429,23 @@ func (a *App) poll() {
 	if a.quitting {
 		return
 	}
+	// A restored state hint is valid only while the window remains in that
+	// native state, or while a left-button drag may be normalizing it.
+	a.park.PruneDragRestoreHints()
 	cur := winapi.Cursor()
 	now := time.Now()
+	// Recover missed MOVE-SIZE-START notifications only when the
+	// foreground window itself is maximized, snapped or borderless fullscreen.
+	// Ordinary-window drags remain entirely event-driven.
+	if a.drag == nil && winapi.LeftButtonDown() {
+		fg := winapi.Foreground()
+		normal, _, fullscreen := winapi.FullscreenRestoreRect(fg)
+		if winapi.IsZoomed(fg) || winapi.IsSnapped(fg) || fullscreen || !normal.Empty() {
+			if h := winapi.MoveSizeWindow(); h != 0 { a.startDrag(h) }
+		}
+	}
+	// Stateful native loops can emit sparse location-change notifications.
+	if a.drag != nil && a.drag.state.isStateful() { a.dragOver() }
 	a.watchTaskbar(cur)
 	for _, d := range a.displays {
 		if d.strip != nil {

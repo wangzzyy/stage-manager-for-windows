@@ -52,9 +52,41 @@ type parked struct {
 	At    time.Time
 }
 
+type RestoreMode uint8
+
+const (
+	RestoreModeMaximized RestoreMode = iota + 1
+	RestoreModeSnapped
+	RestoreModeFullscreen
+)
+
+type restoreState struct {
+	kind RestoreMode
+	placement winapi.WindowPlacementSnapshot
+	placementOK bool
+	rect winapi.Rect
+	frame winapi.Rect // visible target frame used by the card-to-window flight
+}
+
+// DragRestoreHint survives consumption of the card restore record just long
+// enough for the next native title-bar drag to recover the window's original
+// state. Windows may normalize a maximized/snapped HWND before MOVE-SIZE-START
+// reaches the application.
+type DragRestoreHint struct {
+	Mode RestoreMode
+	Placement winapi.WindowPlacementSnapshot
+	PlacementValid bool
+	Rect winapi.Rect
+	Frame winapi.Rect
+	NormalRect winapi.Rect
+}
+
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
 	parked      map[winapi.HWND]parked
+	restore     map[winapi.HWND]restoreState
+	dragHints   map[winapi.HWND]DragRestoreHint
+	protected   map[winapi.HWND]bool
 	edgeLayout  map[winapi.HWND]edgeSlot
 	edgeZTokens map[winapi.HWND]*atomic.Uint64
 	edgeZBatch  int
@@ -81,7 +113,7 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	return &Service{parked: map[winapi.HWND]parked{}, restore: map[winapi.HWND]restoreState{}, dragHints: map[winapi.HWND]DragRestoreHint{}, protected: map[winapi.HWND]bool{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // IsParked reports whether a window is parked.
@@ -91,6 +123,248 @@ func (s *Service) IsParked(h winapi.HWND) bool { _, ok := s.parked[h]; return ok
 func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 	p, ok := s.parked[h]
 	return p.Home, ok
+}
+
+// ClearRestoreStateForDrag drops metadata from a completed/failed prior
+// card handoff when a fresh stateful title-bar drag begins. The live HWND is
+// the source of truth for the new snapshot; never seed it from an old gesture.
+func (s *Service) ClearRestoreStateForDrag(h winapi.HWND) {
+	if !s.IsParked(h) {
+		delete(s.restore, h)
+	}
+	delete(s.dragHints, h)
+}
+
+// TakeDragRestoreHint consumes the one-shot native-state hint left by a
+// successful card restore. It is intentionally separate from restore: the
+// latter belongs to the parked card, while this hint belongs to the next drag.
+func (s *Service) TakeDragRestoreHint(h winapi.HWND) (DragRestoreHint, bool) {
+	hint, ok := s.dragHints[h]
+	if ok {
+		delete(s.dragHints, h)
+	}
+	return hint, ok
+}
+
+// PruneDragRestoreHints expires a hint when the restored native state has
+// changed outside a mouse drag. During a caption drag Windows can normalize
+// the HWND before MOVE-SIZE-START; while the left button is down, retain the
+// hint until startDrag consumes it.
+func (s *Service) PruneDragRestoreHints() {
+	leftDown := winapi.LeftButtonDown()
+	for h, hint := range s.dragHints {
+		if !winapi.IsWindow(h) {
+			delete(s.dragHints, h)
+			continue
+		}
+		matches := false
+		switch hint.Mode {
+		case RestoreModeMaximized:
+			matches = winapi.IsZoomed(h)
+		case RestoreModeSnapped:
+			matches = winapi.IsSnapped(h)
+		case RestoreModeFullscreen:
+			_, _, matches = winapi.FullscreenRestoreRect(h)
+		}
+		if !matches && !leftDown {
+			delete(s.dragHints, h)
+		}
+	}
+}
+
+func (s *Service) rememberDragHint(h winapi.HWND, state restoreState, normal winapi.Rect) {
+	s.dragHints[h] = DragRestoreHint{
+		Mode: state.kind, Placement: state.placement, PlacementValid: state.placementOK,
+		Rect: state.rect, Frame: state.frame, NormalRect: normal,
+	}
+}
+
+// RestoreWindowState records the pre-drag state for a parked window. Maximized
+// and snapped windows share this exact storage path; mode is consulted only
+// when the card is opened and the original native state must be reconstructed.
+func (s *Service) RestoreWindowState(h winapi.HWND, mode RestoreMode, p winapi.WindowPlacementSnapshot, valid bool, rect, frame winapi.Rect) {
+	if !s.IsParked(h) || mode == 0 || frame.Empty() {
+		return
+	}
+	s.restore[h] = restoreState{kind:mode, placement:p, placementOK:valid, rect:rect, frame:frame}
+}
+
+// RestoreFrame returns the visible frame the parked window will occupy after
+// its saved maximized, snapped or fullscreen state is restored. Flights use
+// this target before Unpark consumes the restore metadata.
+func (s *Service) RestoreFrame(h winapi.HWND) (winapi.Rect, bool) {
+	state, ok := s.restore[h]
+	if !ok || state.frame.Empty() {
+		return winapi.Rect{}, false
+	}
+	return state.frame, true
+}
+
+func (s *Service) restoreHome(h winapi.HWND, p parked, dx, dy int32) {
+	if state, ok := s.restore[h]; ok {
+		s.logf("restore begin h=%x kind=%d home=%v shift=%d,%d target=%v frame=%v place=%t normal=%v", h, state.kind, p.Home, dx, dy, state.rect, state.frame, state.placementOK, state.placement.NormalPosition)
+		switch state.kind {
+		case RestoreModeMaximized:
+			hintNormal := onDesktop(p.Home.Offset(dx, dy))
+			if state.placementOK && !state.placement.NormalPosition.Empty() {
+				hintNormal = onDesktop(state.placement.NormalPosition.Offset(dx, dy))
+			}
+			directApplied := state.placementOK && winapi.ShowMaximizedPlacementNoActivate(h,state.placement)
+			current, currentOK := winapi.CaptureWindowPlacement(h)
+			s.logf("restore result h=%x kind=max method=place ok=%v zoom=%v rect=%v placeOK=%v normal=%v want=%v", h, directApplied, winapi.IsZoomed(h), winapi.WindowRect(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
+			if directApplied {
+				s.rememberDragHint(h, state, hintNormal)
+				delete(s.restore,h)
+				delete(s.homing,h)
+				winapi.Redraw(h)
+				return
+			}
+			// Fall back to the saved normal position, then request maximize.
+			// Keep the restore record until the maximized state is observable.
+			home := onDesktop(p.Home.Offset(dx,dy))
+			applied := false
+			if state.placementOK {
+				normal := state.placement
+				normal.ShowCmd = 1
+				applied = winapi.SetWindowPlacementSnapshot(h,normal)
+			}
+			if !applied {
+				winapi.SetWindowPos(h,0,home.Left,home.Top,home.W(),home.H(),
+					winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpShowWindow)
+			}
+			winapi.MaximizeNoActivate(h)
+			deadline := time.Now().Add(750*time.Millisecond)
+			for time.Now().Before(deadline) {
+				current, valid := winapi.CaptureWindowPlacement(h)
+				placementOK := !state.placementOK || (valid && current.NormalPosition == state.placement.NormalPosition)
+				if winapi.IsZoomed(h) && placementOK {
+					s.logf("restore result h=%x kind=max method=fallback ok=true rect=%v normal=%v want=%v", h, winapi.WindowRect(h), current.NormalPosition, state.placement.NormalPosition)
+					s.rememberDragHint(h, state, hintNormal)
+					delete(s.restore,h)
+					delete(s.homing,h)
+					winapi.Redraw(h)
+					return
+				}
+				time.Sleep(10*time.Millisecond)
+			}
+			// If Windows maximized but did not retain the captured normal
+			// rectangle, keep the HWND visible and retain this drag's snapshot.
+			// A later retry or the next independent drag can then replace it;
+			// never bless a corrupted rcNormalPosition as the new baseline.
+			after, afterOK := winapi.CaptureWindowPlacement(h)
+			s.logf("restore result h=%x kind=max method=fallback zoom=%v placeOK=%v normal=%v want=%v rect=%v", h, winapi.IsZoomed(h), afterOK, after.NormalPosition, state.placement.NormalPosition, winapi.WindowRect(h))
+			if winapi.IsZoomed(h) {
+				delete(s.homing,h)
+				winapi.Redraw(h)
+				return
+			}
+		case RestoreModeSnapped:
+			r := state.rect.Offset(dx,dy)
+			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
+			restored := false
+			if state.placementOK {
+				// A visible snap rectangle without the matching native
+				// normal placement is not a complete restore: caption
+				// double-click would return to the wrong position.
+				restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,r)
+			} else {
+				restored = winapi.ShowSnappedRectNoActivate(h,r)
+			}
+			current, currentOK := winapi.CaptureWindowPlacement(h)
+			s.logf("restore result h=%x kind=snap ok=%v target=%v actual=%v snapped=%v placeOK=%v normal=%v want=%v", h, restored, r, winapi.WindowRect(h), winapi.IsSnapped(h), currentOK, current.NormalPosition, state.placement.NormalPosition)
+			if restored {
+				s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
+				delete(s.restore,h)
+				delete(s.homing,h)
+				winapi.Redraw(h)
+				return
+			}
+		case RestoreModeFullscreen:
+			r := state.rect.Offset(dx,dy)
+			if !winapi.OnAnyMonitor(r) { r = winapi.FitOnScreen(r) }
+			applied := winapi.ShowFullscreenRectNoActivate(h,r)
+			s.logf("restore result h=%x kind=full ok=%v target=%v actual=%v", h, applied, r, winapi.WindowRect(h))
+			if applied {
+				s.rememberDragHint(h, state, onDesktop(p.Home.Offset(dx,dy)))
+				delete(s.restore,h)
+				delete(s.homing,h)
+				winapi.Redraw(h)
+				return
+			}
+		}
+		s.logf("restore fallback h=%x kind=%d", h, state.kind)
+	}
+	home := onDesktop(p.Home.Offset(dx,dy))
+	s.sendHome(h,winapi.Point{X:home.Left,Y:home.Top})
+}
+
+// Protect keeps a stateful handoff HWND parked while its application
+// finishes asynchronous restore/reposition work after the native move loop.
+func (s *Service) Protect(h winapi.HWND) {
+	if s.IsParked(h) && winapi.IsWindow(h) {
+		s.protected[h] = true
+		s.Repark(h)
+	}
+}
+
+// Repark immediately returns a protected HWND to its recorded parking spot.
+func (s *Service) Repark(h winapi.HWND) bool {
+	p, ok := s.parked[h]
+	if !ok || !s.protected[h] || !winapi.IsWindow(h) || winapi.IsIconic(h) { return false }
+	r := winapi.WindowRect(h)
+	state, hasState := s.restore[h]
+	maximizedAgain := hasState && state.kind == RestoreModeMaximized && winapi.IsZoomed(h)
+	// Once the HWND is back at its parking coordinates, its size is not a
+	// reason to restore it again. Restoring a maximized window's saved
+	// WINDOWPLACEMENT can normalize it to its ordinary size; moveImmediate
+	// deliberately changes position only. Requiring Home's old dimensions
+	// here would therefore repeat the restore/move cycle on every refresh,
+	// briefly exposing the real window at its normal desktop position.
+	// A maximized-again HWND is the exception: it must be normalized and
+	// moved back even when Windows reports its rect at the old parking spot.
+	if r.Left == p.Spot.X && r.Top == p.Spot.Y && !maximizedAgain {
+		return true
+	}
+	// Apps may asynchronously maximize or snap themselves again after the
+	// native drag loop has ended. Restore the captured non-maximized state
+	// first, then move the real HWND back to the exact parking slot.
+	winapi.SetTransitionsDisabled(h,true)
+	defer winapi.SetTransitionsDisabled(h,false)
+	if state, exists := s.restore[h]; exists {
+		switch state.kind {
+		case RestoreModeMaximized:
+			if state.placementOK {
+				normal := state.placement
+				normal.ShowCmd = 1 // SW_SHOWNORMAL while it is parked
+				if !winapi.SetWindowPlacementSnapshot(h,normal) { return false }
+			} else {
+				return false
+			}
+		case RestoreModeSnapped:
+			var restored bool
+			if state.placementOK { restored = winapi.ShowSnappedPlacementNoActivate(h,state.placement,state.rect) } else { restored = winapi.ShowSnappedRectNoActivate(h,state.rect) }
+			if !restored { return false }
+		case RestoreModeFullscreen:
+			if !winapi.ShowFullscreenRectNoActivate(h,state.rect) { return false }
+		}
+	}
+	if !moveImmediate(h,p.Spot) { return false }
+	p.At = time.Now()
+	s.parked[h] = p
+	s.save()
+	return true
+}
+
+// Forget releases parking and restore metadata when an HWND is destroyed.
+func (s *Service) Forget(h winapi.HWND) {
+	if h == 0 { return }
+	s.invalidateEdgeZ(h)
+	delete(s.parked,h)
+	delete(s.restore,h)
+	delete(s.dragHints,h)
+	delete(s.protected,h)
+	delete(s.homing,h)
+	s.save()
 }
 
 // Count is how many windows are parked.
@@ -278,7 +552,8 @@ func (s *Service) unpark(h winapi.HWND) bool {
 		if w == h || p.Owner == h {
 			s.invalidateEdgeZ(w)
 			delete(s.parked, w)
-			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
+			delete(s.protected,w)
+			s.restoreHome(w,p,shiftX,shiftY)
 		}
 	}
 	// A dialog opened while its owner was parked was placed next to the
@@ -516,17 +791,21 @@ func (s *Service) Lower() {
 func (s *Service) RestoreAll() {
 	for h, p := range s.parked {
 		s.invalidateEdgeZ(h)
-		if winapi.IsWindow(h) {
+		if !winapi.IsWindow(h) { continue }
+		if _, stateful := s.restore[h]; stateful {
+			s.restoreHome(h, p, 0, 0)
+		} else {
 			home := onDesktop(p.Home)
 			s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
-			winapi.Redraw(h)
 		}
+		winapi.Redraw(h)
 	}
 	s.parked = map[winapi.HWND]parked{}
+	clear(s.restore)
+	clear(s.protected)
 	clear(s.lifted)
 	s.save()
 }
-
 // CollectEscaped forgets windows that closed and returns the parked
 // windows something else moved back onto the desktop, as Windows does when
 // it re-maximizes windows after the work area changes.
@@ -536,8 +815,19 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 	for h, p := range s.parked {
 		if !winapi.IsWindow(h) {
 			s.invalidateEdgeZ(h)
-			delete(s.parked, h)
+			delete(s.parked,h)
+			delete(s.restore,h)
+			delete(s.dragHints,h)
+			delete(s.protected,h)
 			changed = true
+			continue
+		}
+		if s.protected[h] {
+			if s.Repark(h) {
+				if s.parked[h].At != p.At { changed = true }
+			} else if !winapi.IsIconic(h) {
+				s.logf("protected parked %x %q could not be reparked; will retry",h,winapi.Title(h))
+			}
 			continue
 		}
 		if time.Since(p.At) < settle {

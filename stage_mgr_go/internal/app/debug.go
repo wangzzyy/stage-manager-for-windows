@@ -10,38 +10,112 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/parking"
 	"github.com/egoist/mygo"
 )
 
-// debug logs what Stage Manager decides when STAGEMANAGER_DEBUG is set.
+// debug enables diagnostics. Existing general logs remain available through STAGEMANAGER_LEGACY_DEBUG.
 var debugOn = os.Getenv("STAGEMANAGER_DEBUG") != ""
 
+// legacyDebugOn temporarily silences the pre-existing high-volume logs without deleting them.
+var legacyDebugOn = os.Getenv("STAGEMANAGER_LEGACY_DEBUG") != ""
+
 func debugf(format string, args ...any) {
-	if debugOn {
+	if debugOn && legacyDebugOn {
 		log.Printf(format, args...)
 	}
 }
 
+const debugLogMaxBytes int64 = 2 << 20 // Keep at most debug.log + debug.prev.log, each 2 MiB.
+
+type boundedDebugWriter struct {
+	mu   sync.Mutex
+	path string
+	file *os.File
+	size int64
+}
+
+func newBoundedDebugWriter(path string) (*boundedDebugWriter, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	info, _ := f.Stat()
+	var size int64
+	if info != nil {
+		size = info.Size()
+	}
+	return &boundedDebugWriter{path: path, file: f, size: size}, nil
+}
+
+func (w *boundedDebugWriter) rotate() error {
+	if err := w.file.Close(); err != nil {
+		return err
+	}
+	previous := filepath.Join(filepath.Dir(w.path), "debug.prev.log")
+	_ = os.Remove(previous)
+	if err := os.Rename(w.path, previous); err != nil {
+		// If rotation is blocked, truncate the active log rather than
+		// allowing it to grow forever.
+		f, openErr := os.OpenFile(w.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		if openErr != nil {
+			return openErr
+		}
+		w.file, w.size = f, 0
+		return nil
+	}
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	w.file, w.size = f, 0
+	return nil
+}
+
+func (w *boundedDebugWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.size+int64(len(p)) > debugLogMaxBytes {
+		if err := w.rotate(); err != nil {
+			return 0, err
+		}
+	}
+	n, err := w.file.Write(p)
+	w.size += int64(n)
+	return n, err
+}
+
 // logToFile keeps the debug log in the data directory too, as debug.log,
-// the previous run's as debug.prev.log: the app has no console to print to
-// once started from Explorer or a script.
+// the previous run's as debug.prev.log. Each file is capped at 2 MiB, so
+// even a long diagnostic session cannot create an unbounded log.
 func logToFile(dataDir string) {
 	if !debugOn {
 		return
 	}
 	name := filepath.Join(dataDir, "debug.log")
-	os.MkdirAll(dataDir, 0o755)
-	os.Rename(name, filepath.Join(dataDir, "debug.prev.log"))
-	f, err := os.Create(name)
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return
+	}
+	previous := filepath.Join(dataDir, "debug.prev.log")
+	if info, statErr := os.Stat(name); statErr == nil {
+		_ = os.Remove(previous)
+		if info.Size() <= debugLogMaxBytes {
+			_ = os.Rename(name, previous)
+		} else {
+			// Do not preserve an oversized log from an older, uncapped build.
+			_ = os.Remove(name)
+		}
+	}
+	writer, err := newBoundedDebugWriter(name)
 	if err != nil {
 		return
 	}
 	// The file first: with no console, writing to stderr fails, and a
 	// MultiWriter stops at the first writer that fails.
-	log.SetOutput(io.MultiWriter(f, os.Stderr))
+	log.SetOutput(io.MultiWriter(writer, os.Stderr))
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
 }
 

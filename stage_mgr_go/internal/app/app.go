@@ -265,7 +265,7 @@ func Start(o Options) *App {
 	a.media.apply(a.settings)
 	// Windows a crashed run left off the desktop come back first.
 	logToFile(o.DataDir)
-	a.park.Logf = debugf
+	a.park.Logf = func(format string, args ...any) { visualTracef("", "parking "+format, args...) }
 	a.park.Recover()
 	watchMainThread(o.DataDir)
 	a.setUpTray()
@@ -336,10 +336,18 @@ func (a *App) updateParkingLayout() {
 		if !parked {
 			home = r
 		} else if !r.Empty() {
-			// A parked app may resize itself; retain its saved home origin
-			// while using the current dimensions for the next layout.
-			home.Right = home.Left + r.W()
-			home.Bottom = home.Top + r.H()
+			// A stateful card's HWND retains its maximized/fullscreen outer
+			// dimensions while parked. Those are not the card's normal-size
+			// home dimensions; keep the explicit home saved at handoff.
+			if restoreFrame, stateful := a.park.RestoreFrame(w.HWND); stateful {
+				debugf("parking-layout-preserve-stateful-home h=%x home=%v live=%v restoreFrame=%v",
+					w.HWND, home, r, restoreFrame)
+			} else {
+				// An ordinary parked app may resize itself; retain its saved
+				// home origin while using the current dimensions for layout.
+				home.Right = home.Left + r.W()
+				home.Bottom = home.Top + r.H()
+			}
 		}
 		if home.Empty() {
 			continue
@@ -404,6 +412,9 @@ func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
 // parkWindow uses PR #93's two-pixel edge parking only while continuous
 // correction is enabled. Turning it off restores PR #96's off-screen parking.
 func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	statefulDrag := a.drag != nil && a.drag.h == h && a.drag.state.isStateful()
+	if statefulDrag { traceWindowState("park-window-entry", h, &a.drag.state) }
+	defer func() { if statefulDrag { traceWindowState("park-window-exit", h, &a.drag.state) } }()
 	if !a.settings.DWMContinuousCorrection {
 		if immediate {
 			return a.park.ParkImmediate(h)
@@ -464,6 +475,12 @@ func (a *App) home(w catalog.Window) winapi.Rect {
 	// Such windows are not parked, so their frame is their stage position.
 	if a != nil && a.park != nil {
 		parkedHome, parked = a.park.Home(w.HWND)
+		// A stateful parked window's catalog frame is its temporary
+		// normal-size parking geometry. Use the saved final visible frame
+		// instead, so incoming flights land where Unpark will restore it.
+		if frame, ok := a.park.RestoreFrame(w.HWND); ok {
+			return frame
+		}
 	}
 	maximized := winapi.IsZoomed(w.HWND)
 	var work winapi.Rect
@@ -523,7 +540,17 @@ func (a *App) exclude(card *set, permanent bool) {
 	if a.settings.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true
 	}
+	var statefulRestore []winapi.HWND
+	for _, h := range hs {
+		if _, ok := a.park.RestoreFrame(h); ok {
+			statefulRestore = append(statefulRestore, h)
+			traceWindowState("card-restore-before-unpark", h, nil)
+		}
+	}
 	a.park.Unpark(hs...)
+	for _, h := range statefulRestore {
+		traceWindowState("card-restore-after-unpark", h, nil)
+	}
 	a.refresh()
 }
 

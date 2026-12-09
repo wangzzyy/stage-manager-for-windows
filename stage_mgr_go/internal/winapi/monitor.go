@@ -106,6 +106,31 @@ func MonitorFromWindow(w HWND) HMONITOR {
 	return HMONITOR(h)
 }
 
+// IsSnapped reports whether a normal-sized window aligns with common Windows
+// snap-cell boundaries. It detects geometry, not Snap Group membership.
+func IsSnapped(h HWND) bool {
+	if !IsWindow(h) || IsIconic(h) || IsZoomed(h) { return false }
+	r := FrameBounds(h)
+	if r.Empty() { return false }
+	return isSnappedRect(r, MonitorInfo(MonitorFromRect(r)).Work)
+}
+
+func isSnappedRect(r, work Rect) bool {
+	if r.Empty() || work.Empty() { return false }
+	const tolerance int32 = 24
+	aligned := func(v, edge int32) bool { d := v-edge; return d >= -tolerance && d <= tolerance }
+	grid := [...]struct{ n, d int32 }{{0,1},{1,4},{1,3},{1,2},{2,3},{3,4},{1,1}}
+	onGrid := func(v, start, size int32) bool {
+		for _, f := range grid { if aligned(v, start+size*f.n/f.d) { return true } }
+		return false
+	}
+	if !onGrid(r.Left,work.Left,work.W()) || !onGrid(r.Right,work.Left,work.W()) ||
+		!onGrid(r.Top,work.Top,work.H()) || !onGrid(r.Bottom,work.Top,work.H()) { return false }
+	fullWidth := aligned(r.Left,work.Left) && aligned(r.Right,work.Right)
+	fullHeight := aligned(r.Top,work.Top) && aligned(r.Bottom,work.Bottom)
+	return !fullWidth || !fullHeight
+}
+
 // BottomTaskbarTop returns the top edge of the taskbar attached to m,
 // in physical screen pixels. The work area normally ends there, but the
 // shell's reported work area can lag taskbar placement/size changes.

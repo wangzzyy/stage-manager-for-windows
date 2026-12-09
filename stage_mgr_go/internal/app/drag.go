@@ -545,12 +545,16 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				}
 				a.handoffHidden[w.HWND] = time.Now()
 				if !winapi.SetCloaked(w.HWND, true) {
+					// Some stateful top-level windows reject DWM cloak. A
+					// failed cloak must not cancel the user's drop: continue
+					// the handoff without cloak and retain the normal
+					// cancellation/parking path.
 					delete(a.handoffHidden, w.HWND)
-					debugf("drag into card: could not DWM-cloak stateful HWND %v before cancellation", w.HWND)
-					post(func() { done(false) })
-					return
+					cloakForHandoff = false
+					debugf("drag into card: DWM-cloak failed for stateful HWND %v; continuing handoff without cloak", w.HWND)
+				} else {
+					logWindowDragState("handoff/cloaked-before-cancel", w.HWND, started, state)
 				}
-				logWindowDragState("handoff/cloaked-before-cancel", w.HWND, started, state)
 			}
 			logWindowDragState("handoff/cancel-request", w.HWND, started, state)
 			// CancelMoveSize polls the owning GUI thread for up to 700 ms.

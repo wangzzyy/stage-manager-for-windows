@@ -1172,7 +1172,19 @@ func (l *layer) view(c *ui.Context) {
 						return
 					}
 					live := winapi.FrameBounds(landing.hwnd)
-					if !live.Empty() && live != landing.sourceFrame {
+					if live.Empty() {
+						// An empty frame is not evidence of stability. The HWND may
+						// be transitioning between native states; keep the real
+						// window untouched and retry on the next presented frame.
+						if landing.traceID != "" {
+							visualTracef(landing.traceID, "overlay-handoff-frame-unavailable hwnd=%x source=%v; retry-before-cancel", landing.hwnd, landing.sourceFrame)
+						}
+						landing.handoffPosted = false
+						l.win.Invalidate()
+						l.pace.frame(l.win)
+						return
+					}
+					if live != landing.sourceFrame {
 						if landing.traceID != "" {
 							visualTracef(landing.traceID, "overlay-handoff-frame-moved old=%v live=%v; redraw-before-cancel", landing.sourceFrame, live)
 							visualTraceWindow(l.owner.a, landing.traceID, "overlay-handoff-frame-moved", landing.hwnd)

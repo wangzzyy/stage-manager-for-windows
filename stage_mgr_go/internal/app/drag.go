@@ -490,9 +490,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			}
 			if !parked {
 				flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate)
-				if a.handoffHidden[w.HWND] != (time.Time{}) {
-					flags |= winapi.SwpShowWindow
-				}
 				winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0, flags)
 				if a.settings.HideInactive {
 					debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
@@ -527,21 +524,19 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove {
 			// Stateful windows (maximized/snapped/fullscreen) can be restored
-			// by Windows as its modal move loop unwinds. Hide the real HWND
-			// only after the flight has presented its covering frame, then
-			// cancel and park it while hidden. This closes the compositor
-			// exposure window between WM_CANCELMODE and SetWindowPos parking.
+			// by Windows as its modal move loop unwinds. DWM-cloak the HWND
+			// after the flight has presented its covering frame, then cancel
+			// and park it while cloaked. Unlike SW_HIDE, cloaking does not
+			// emit an accessibility hide event that apps may treat as closing.
 			hideForHandoff := state != nil && state.stateful() && a.settings.HideInactive
 			if hideForHandoff {
 				if a.handoffHidden == nil {
 					a.handoffHidden = make(map[winapi.HWND]time.Time)
 				}
 				a.handoffHidden[w.HWND] = time.Now()
-				if !winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
-					winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|
-						winapi.SwpNoActivate|winapi.SwpHideWindow) {
-						delete(a.handoffHidden, w.HWND)
-						debugf("drag into card: could not hide stateful HWND %v before cancellation", w.HWND)
+				if !winapi.SetCloaked(w.HWND, true) {
+					delete(a.handoffHidden, w.HWND)
+					debugf("drag into card: could not DWM-cloak stateful HWND %v before cancellation", w.HWND)
 						post(func() { done(false) })
 						return
 				}
@@ -556,29 +551,20 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
 					post(func() {
 						if hideForHandoff {
-							winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
-								winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|
-									winapi.SwpNoActivate|winapi.SwpShowWindow)
+							winapi.SetCloaked(w.HWND, false)
 							delete(a.handoffHidden, w.HWND)
 						}
 						done(false)
 					})
 					return
 				}
-				// The native modal move loop can undo SWP_HIDEWINDOW while it
-				// unwinds (observed: visible=false before cancel, visible=true
-				// immediately after). Re-hide on this worker before posting back
-				// to the UI thread, so no message/layout work can expose the HWND.
+				// Keep the DWM surface cloaked through modal-loop unwind and parking.
+				// Unlike SW_HIDE, DWM cloak is not reversed by the move loop and
+				// does not generate EVENT_OBJECT_HIDE.
 				if hideForHandoff {
-					logWindowDragState("handoff/cancel-complete-before-rehide", w.HWND, started, state)
-					if !winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
-						winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|
-							winapi.SwpNoActivate|winapi.SwpHideWindow) {
-						debugf("drag into card: could not re-hide stateful HWND %v after cancellation", w.HWND)
-						post(func() { done(false) })
-						return
-					}
-					logWindowDragState("handoff/hidden-after-cancel", w.HWND, started, state)
+					logWindowDragState("handoff/cancel-complete-cloaked", w.HWND, started, state)
+					
+					
 				}
 				post(func() { finish(liveWindow, liveFrame) })
 			}()

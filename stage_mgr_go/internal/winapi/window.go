@@ -203,6 +203,18 @@ func SetDwmAttribute(h HWND, attr uint32, v int32) {
 	procDwmSetWindowAttribute.Call(uintptr(h), uintptr(attr), uintptr(unsafe.Pointer(&v)), 4)
 }
 
+// SetCloaked temporarily removes a window from DWM composition without
+// changing its visibility, styles, placement, or redirection surface. It is
+// used only while a stateful drag is being transferred to the flight layer.
+func SetCloaked(h HWND, cloaked bool) bool {
+	var v int32
+	if cloaked {
+		v = 1
+	}
+	hr, _, _ := procDwmSetWindowAttribute.Call(uintptr(h), dwmwaCloak, uintptr(unsafe.Pointer(&v)), 4)
+	return int32(hr) >= 0
+}
+
 // DwmFlush waits for the next composition pass.
 func DwmFlush() { procDwmFlush.Call() }
 

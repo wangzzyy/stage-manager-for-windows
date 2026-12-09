@@ -153,13 +153,28 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 	i := slices.IndexFunc(d.sets, func(s *set) bool { return s.key == g.key })
 	cur := winapi.Cursor()
 	target := ""
-	for j, other := range d.sets {
-		if j == i || j >= len(d.layout.cards) {
-			continue
+	// Once the dwell timer has armed a merge, keep that target through
+	// small animation-driven changes in the rendered overlap. Use a lower
+	// release threshold than the 20% needed to enter a merge, so the
+	// target cannot flicker as its card settles or lifts.
+	if c.aim == aimMerge && c.hoverKey != "" {
+		for j, other := range d.sets {
+			if other.key == c.hoverKey && j != i && j < len(d.layout.cards) &&
+				draggedCardOverlapsAt(st, cardOverlapTarget(d, other.key, d.layout.cards[j]), 0.10) {
+				target = other.key
+				break
+			}
 		}
-		if draggedCardOverlaps(st, d.layout.cards[j]) {
-			target = other.key
-			break
+	}
+	if target == "" {
+		for j, other := range d.sets {
+			if j == i || j >= len(d.layout.cards) {
+				continue
+			}
+			if draggedCardOverlaps(st, cardOverlapTarget(d, other.key, d.layout.cards[j])) {
+				target = other.key
+				break
+			}
 		}
 	}
 	if target != c.hoverKey {
@@ -176,8 +191,11 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 					return
 				}
 				for j, other := range d.sets {
-					if other.key == target && j < len(d.layout.cards) && draggedCardOverlaps(st, d.layout.cards[j]) {
-						drag.aim, drag.to, drag.target = aimMerge, nil, target
+					if other.key == target && j < len(d.layout.cards) &&
+						draggedCardOverlaps(st, cardOverlapTarget(d, other.key, d.layout.cards[j])) {
+						sourceIndex := slices.IndexFunc(d.sets, func(card *set) bool { return card.key == drag.key })
+						drag.at = mergeDestinationSlot(sourceIndex, j)
+						drag.aim, drag.to, drag.target = aimMerge, d, target
 						// Re-register the held card's DWM thumbnails so they
 						// stack above the receiving card while the mouse remains down.
 						d.strip.dropCardThumbnails(drag.key)
@@ -190,7 +208,7 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 	}
 	// Keep the merge aim while the pointer remains over the same card.
 	if c.aim == aimMerge && target == c.hoverKey && target != "" {
-		c.to, c.target = nil, target
+		c.to, c.target = d, target
 		c.out = false
 		a.setCardDrag(c)
 		return
@@ -225,25 +243,64 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 	a.setCardDrag(c)
 }
 
+// mergeDestinationSlot returns the source card's sorting destination beside
+// the target. During the held merge preview that destination is deliberately
+// left empty: the source stays attached to the pointer and overlays the target,
+// while the other cards keep the positions makeRoom assigned around it.
+func mergeDestinationSlot(sourceIndex, targetIndex int) int {
+	if sourceIndex > targetIndex {
+		return targetIndex + 1
+	}
+	return targetIndex
+}
+
+// cardOverlapTarget returns the target card's last rendered bounds. During
+// make-room reflow its layout slot can be ahead of the card on screen; using
+// that destination would let the dwell timer merge cards before they touch.
+func cardOverlapTarget(d *display, key string, fallback ui.Rect) ui.Rect {
+	if d != nil {
+		if st := d.cards[key]; st != nil {
+			if st.visualBox.W > 0 && st.visualBox.H > 0 {
+				return st.visualBox
+			}
+			if st.box.W > 0 && st.box.H > 0 {
+				return st.box
+			}
+		}
+	}
+	return fallback
+}
+
 // draggedCardOverlaps requires the dragged card's central area to overlap
 // the target's inset area, avoiding merges from shallow edge contact.
 func draggedCardOverlaps(st *cardState, target ui.Rect) bool {
-	if st == nil || st.box.W <= 0 || st.box.H <= 0 {
+	return draggedCardOverlapsAt(st, target, 0.20)
+}
+
+func draggedCardOverlapsAt(st *cardState, target ui.Rect, threshold float32) bool {
+	if st == nil || st.box.W <= 0 || st.box.H <= 0 || target.W <= 0 || target.H <= 0 {
 		return false
 	}
 	lift := max(st.lift, float32(1))
 	w, h := st.box.W*lift, st.box.H*lift
+	// Measure overlap against the full visible bounds. Require the
+	// intersection to cover at least 20% of the smaller card's area.
 	dragged := ui.Rect{
 		X: st.box.X + st.dx + (st.box.W-w)/2,
 		Y: st.box.Y + st.dy + (st.box.H-h)/2,
-		W: w * 0.6,
-		H: h * 0.6,
+		W: w,
+		H: h,
 	}
-	dragged.X += (w - dragged.W) / 2
-	dragged.Y += (h - dragged.H) / 2
-	target = ui.Rect{X: target.X + target.W*0.2, Y: target.Y + target.H*0.2, W: target.W*0.6, H: target.H*0.6}
-	return dragged.X < target.X+target.W && dragged.X+dragged.W > target.X &&
-		dragged.Y < target.Y+target.H && dragged.Y+dragged.H > target.Y
+	left := max(dragged.X, target.X)
+	top := max(dragged.Y, target.Y)
+	right := min(dragged.X+dragged.W, target.X+target.W)
+	bottom := min(dragged.Y+dragged.H, target.Y+target.H)
+	if right <= left || bottom <= top {
+		return false
+	}
+	intersection := (right - left) * (bottom - top)
+	smallerArea := min(dragged.W*dragged.H, target.W*target.H)
+	return intersection >= smallerArea*threshold
 }
 
 // headsAcross reports whether a card of display d's strip, dragged as st
@@ -529,12 +586,14 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	if d.cards == nil {
 		d.cards = make(map[string]*cardState)
 	}
-	targetState := d.cards[target]
-	if targetState == nil {
-		targetState = &cardState{}
-		d.cards[target] = targetState
-	}
-	targetState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
+	// newSet keys a merged card by its first app. Merge appends the target's
+	// apps after the source's, so the surviving card uses source as its key.
+	// Keep the absorbed slot and suppress the source card's old drag/position
+	// animations on that surviving state, not on the now-removed target key.
+	mergedState := d.card(source.key)
+	mergedState.mergeLayoutSlots++
+	mergedState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
+	mergedState.mergeTargetUntil = mergeStarted.Add(mergeReflow)
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,
 	// keeping the current front-to-back order inside both cards.
@@ -546,14 +605,16 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	a.windows = a.cat.Windows()
 	debugf("merge card %q into %q on %s", source.title(), target, d.mon.Device)
 	a.arrange(d, a.groupsOf(d), time.Now())
+	// The first post-merge paint resolves each destination from the actual
+	// layout box passed to card(), not the previous frame's cached layout.
 	a.redraw()
 	a.refreshSoon()
 }
 
-// startMergeReflow captures the last rendered bounds of idle cards before
-// arrange changes the layout. The strip interpolates from these exact
-// rectangles to each card's new layout bounds. Cards already participating
-// in another interaction keep their existing motion.
+// startMergeReflow captures every unaffected card's last rendered bounds
+// before arrange rebuilds the list. card() resolves each destination lazily
+// from its actual post-merge layout box on the first paint.
+
 func (a *App) startMergeReflow(d *display, source, target string, now time.Time) {
 	if d == nil || len(d.sets) == 0 {
 		return
@@ -562,7 +623,7 @@ func (a *App) startMergeReflow(d *display, source, target string, now time.Time)
 		d.cards = make(map[string]*cardState)
 	}
 	for _, card := range d.sets {
-		if card == nil || card.key == source || card.key == target {
+		if card == nil || card.key == source || card.key == target || d.landingOf(card) {
 			continue
 		}
 		st := d.cards[card.key]
@@ -570,22 +631,63 @@ func (a *App) startMergeReflow(d *display, source, target string, now time.Time)
 			st = &cardState{}
 			d.cards[card.key] = st
 		}
-		// Hover, drag, external handoff, return, landing, or another
-		// animation means this card already has motion of its own.
-		if d.landingOf(card) || st.dragging || st.moved || st.external ||
-			st.externalAnimating || st.externalLayer || st.returning || st.over ||
-			st.mergeAnimating || st.poses != nil || st.dx != 0 || st.dy != 0 || st.lift > 1.001 {
+		// External native-window handoffs have their own independent layer
+		// and cannot be safely folded into the strip's card reflow.
+		if st.external || st.externalAnimating || st.externalLayer {
 			continue
 		}
-		// The last rendered box is the true on-screen origin. Cards that
-		// have never been laid out cannot take part in this reflow.
-		if st.box.W <= 0 || st.box.H <= 0 {
+		// Bounds() includes the last frame's drag/hover transform. Starting
+		// from it avoids a jump when we take ownership of the card's motion.
+		from := st.visualBox
+		if from.W <= 0 || from.H <= 0 {
+			from = st.box
+		}
+		if from.W <= 0 || from.H <= 0 {
 			continue
 		}
-		st.mergeFrom = st.box
+		st.mergeFrom = from
+		// The destination is assigned after arrange, when the new
+		// post-merge card order is known.
 		st.mergeTo = ui.Rect{}
 		st.mergeStarted = now
 		st.mergeAnimating = true
+		// The merge reflow now owns this card's position. Clear transient
+		// drag/return state so it cannot offset or compete with interpolation.
+		st.dragging, st.moved, st.returning = false, false, false
+		st.dx, st.dy = 0, 0
+		st.poses = nil
+		st.follow = followNone
+		st.ox, st.oy = 0, 0
+		st.lift = 1
+	}
+}
+
+// mergeReflowTargetIndex returns a surviving card's slot in the actual
+// post-merge order. Looking up by key avoids relying on pre-drag indices.
+func mergeReflowTargetIndex(sets []*set, key string) int {
+	return slices.IndexFunc(sets, func(card *set) bool { return card != nil && card.key == key })
+}
+
+// finishMergeReflow assigns destinations using the actual post-merge order.
+// Cards after the source therefore use their compacted indices, rather than
+// their old indices or their temporary drag-placeholder slots.
+func (a *App) finishMergeReflow(d *display) {
+	if d == nil {
+		return
+	}
+	for _, card := range d.sets {
+		if card == nil {
+			continue
+		}
+		targetIndex := mergeReflowTargetIndex(d.sets, card.key)
+		if targetIndex < 0 || targetIndex >= len(d.layout.cards) {
+			continue
+		}
+		st := d.cards[card.key]
+		if st == nil || !st.mergeAnimating {
+			continue
+		}
+		st.mergeTo = d.layout.cards[targetIndex]
 	}
 }
 

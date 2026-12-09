@@ -52,6 +52,12 @@ type cardState struct {
 	mergeFrom, mergeTo ui.Rect
 	mergeStarted      time.Time
 	mergeAnimating    bool
+	// Suppress the UI element transition on the merge target while the merge settles.
+	mergeTargetUntil time.Time
+	// Keep one trailing layout slot for each card absorbed by this card.
+	// This preserves the strip's scale/origin after a merge, so the remaining
+	// cards close the gap without resizing or shifting the leading cards.
+	mergeLayoutSlots int
 	// A card switches from its still to live DWM content only after
 	// remaining hovered for the configured delay, independent of tilt.
 	thumbDelayTimer      *time.Timer
@@ -251,10 +257,26 @@ func (s *strip) view(c *ui.Context) {
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
 	line := layoutLineup(len(staged), w, h, right)
-	l := layoutStrip(len(d.sets), w, h, d.scroll, gap, p, line.extent, at, right)
+	// A merge removes a card from the model, but the strip keeps its old
+	// slot count as trailing empty space. That way the remaining cards keep
+	// the same scale and origin while every card after the source moves up.
+	mergeSlots := 0
+	for _, card := range d.sets {
+		if st := d.cards[card.key]; st != nil {
+			mergeSlots += st.mergeLayoutSlots
+		}
+	}
+	layoutCount := len(d.sets) + mergeSlots
+	l := layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	if d.scroll > l.maxScroll(h) {
 		d.scroll = l.maxScroll(h)
-		l = layoutStrip(len(d.sets), w, h, d.scroll, gap, p, line.extent, at, right)
+		l = layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
+		if len(l.cards) > len(d.sets) {
+			l.cards = l.cards[:len(d.sets)]
+		}
 	}
 	d.layout = l
 	slots, n, order := s.room()
@@ -635,6 +657,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	st := d.card(g.key)
 	layoutBox := box
 	mergeFrame := st.mergeAnimating
+	// The merge owns the card's position while it reflows. Stop any velocity
+	// left in the drag-offset channels so their springs cannot keep moving
+	// the card underneath the manually interpolated layout bounds.
+	mergePositionLocked := mergeFrame || c.Now().Before(st.mergeTargetUntil)
 	if mergeFrame {
 		if st.mergeTo.W <= 0 || st.mergeTo.H <= 0 {
 			st.mergeTo = layoutBox
@@ -701,7 +727,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		Cursor(cursor)
 	// The explicit rectangle interpolation above owns the merge frame.
 	// Do not let a second element transition compete with those bounds.
-	if !mergeFrame {
+	// The target is not part of the manual reflow, but its element transition
+	// must not compete with the merge animation around it.
+	suppressCardTransition := mergePositionLocked
+	if !suppressCardTransition {
 		el.Transition(motion)
 	}
 
@@ -740,7 +769,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// notice of the pointer passing over them as they make room: they
 	// would lift, and capture their windows at full size for a switch that
 	// will not come, holding the main thread up mid-drag.
-	hovered := (st.dragging || el.Hovered() && a.cardDrag == nil) && !landing
+	hovered := (st.dragging || el.Hovered() && a.cardDrag == nil) && !landing && !mergeFrame
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
 	// would ask. The shake moves the card from under the pointer and back, so
@@ -771,7 +800,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	}
 	tiltAnimation := ui.Smooth
 	tiltAnimation.Spring.Duration = time.Duration(float64(tiltAnimation.Spring.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
-	tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
+	if !mergeFrame {
+		tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
+	}
 	lift := float32(1)
 	switch {
 	case held && !st.moved && !g.staged:
@@ -788,7 +819,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if drag := a.cardDrag; drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == g.key {
 		lift = 1.12
 	}
-	lift = el.AnimateTo("lift", lift, ui.Snappy)
+	if mergeFrame {
+		lift = 1
+	} else {
+		lift = el.AnimateTo("lift", lift, ui.Snappy)
+	}
 	st.tilt, st.lift = tilt, lift
 	var ox, oy float32
 	// Moved up or down the strip, the card stays in it, whatever way the
@@ -813,7 +848,15 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		ox, oy = el.Jump("dx", tx+el.AnimateTo("gap", 0, catchUp)), el.Jump("dy", ty)
 	} else {
 		st.follow = followNone
-		ox, oy = el.AnimateTo("dx", 0, ui.Smooth), el.AnimateTo("dy", 0, ui.Smooth)
+		if mergePositionLocked {
+			// The merge reflow supplies the position directly. Jump both
+			// offsets to zero on every frame, clearing any velocity retained
+			// by the drag springs before it can leak into the reflow.
+			ox, oy = el.Jump("dx", 0), el.Jump("dy", 0)
+		} else {
+			ox = el.AnimateTo("dx", 0, ui.Smooth)
+			oy = el.AnimateTo("dy", 0, ui.Smooth)
+		}
 	}
 	st.ox = ox
 	st.oy = oy

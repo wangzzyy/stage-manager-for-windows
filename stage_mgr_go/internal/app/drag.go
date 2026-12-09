@@ -17,6 +17,7 @@ const dwell = 150 * time.Millisecond
 // end.
 type drag struct {
 	h    winapi.HWND
+	started time.Time
 	from winapi.Rect // saved card home; the live frame is sampled separately
 	home *display
 	state *windowDragSnapshot
@@ -33,6 +34,8 @@ type drag struct {
 
 // startDrag follows window h, which the user began to move.
 func (a *App) startDrag(h winapi.HWND) {
+	started := time.Now()
+	logWindowDragState("movesize-start/event-entry", h, started, nil)
 	// Excluded windows are outside Stage Manager's drag model too. Do not
 	// let their move/size events make another display's stage yield.
 	if a.excludedHandle(h) {
@@ -58,6 +61,7 @@ func (a *App) startDrag(h winapi.HWND) {
 		a.drag.dwell.Stop()
 	}
 	snapshot := captureWindowDragSnapshot(h)
+	logWindowDragState("movesize-start/snapshot-captured", h, started, &snapshot)
 	if hint, ok := a.dragHints[h]; ok {
 		if !snapshot.stateful() {
 			snapshot = hint
@@ -74,7 +78,8 @@ func (a *App) startDrag(h winapi.HWND) {
 	if snapshot.stateful() {
 		from = snapshot.home
 	}
-	a.drag = &drag{h: h, from: from, home: home, at: home, state: &snapshot}
+	a.drag = &drag{h: h, started: started, from: from, home: home, at: home, state: &snapshot}
+	logWindowDragState("movesize-start/session-owned", h, started, &snapshot)
 }
 
 // dragOver makes way for a window dragged onto another display, as macOS
@@ -96,6 +101,7 @@ func (a *App) dragOver() {
 	// as the pointer reaches a visible strip. The flight covers the live HWND
 	// before its handoff callback ends the native move loop and parks it.
 	if strip := a.stripUnder(winapi.Cursor()); strip != nil && !g.toStrip {
+		logWindowDragState("strip-hit/before-flight", g.h, g.started, g.state)
 		if g.state != nil && g.state.mode == windowDragFullscreen && !g.fullscreenRestarted {
 			a.restartFullscreenDrag(g)
 			return
@@ -144,6 +150,7 @@ func (a *App) dragOver() {
 // the stage instead.
 func (a *App) windowMoved(h winapi.HWND) {
 	g := a.drag
+	if g != nil && g.h == h { logWindowDragState("movesize-end/event-entry", h, g.started, g.state) } else { logWindowDragState("movesize-end/untracked", h, time.Now(), nil) }
 	moved := g != nil && g.h == h
 	if moved && g.handoffPending {
 		g.nativeEnded = true
@@ -431,6 +438,9 @@ func (a *App) stripUnder(p winapi.Point) *display {
 // only after the flight layer has drawn its first frame over the real window.
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, state *windowDragSnapshot, session *drag) {
 	debugf("%q prepared for direct strip-card handoff", w.Title)
+	started := time.Now()
+	if session != nil && !session.started.IsZero() { started = session.started }
+	logWindowDragState("handoff/prepared", w.HWND, started, state)
 	if a.activeWindowHandoffs == nil {
 		a.activeWindowHandoffs = make(map[winapi.HWND]time.Time)
 	}
@@ -444,6 +454,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	// is hidden. Invalidate alone is only a paint request.
 	handoff := func(done func(bool)) {
 		finish := func(liveWindow, liveFrame winapi.Rect) {
+			logWindowDragState("handoff/cancel-complete-before-park", w.HWND, started, state)
 			// WM_CANCELMODE may restore the drag-start rectangle. Put the
 			// HWND back under the already-present flight layer before parking.
 			if cancelMove && !liveWindow.Empty() {
@@ -466,6 +477,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					}
 				}
 			}
+			logWindowDragState("handoff/before-park", w.HWND, started, state)
 			parked := false
 			if a.settings.HideInactive {
 				parked = a.parkWindow(w.HWND, false)
@@ -486,6 +498,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			if state != nil && state.stateful() && !parked && a.park != nil {
 				a.park.RememberRestoreState(w.HWND, home, state.parkingState())
 			}
+			logWindowDragState("handoff/after-park", w.HWND, started, state)
 			if state != nil && state.stateful() {
 				if a.dragRestore == nil {
 					a.dragRestore = make(map[winapi.HWND]windowDragSnapshot)
@@ -503,16 +516,19 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					a.drag = nil
 				}
 			}
+			logWindowDragState("handoff/committed", w.HWND, started, state)
 			done(true)
 		}
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove {
+			logWindowDragState("handoff/cancel-request", w.HWND, started, state)
 			// CancelMoveSize polls the owning GUI thread for up to 700 ms.
 			// Keep that wait off the UI thread; the flight holds its final
 			// frame until this worker returns and the HWND is safely parked.
 			go func() {
 				if !winapi.CancelMoveSize(w.HWND) {
+					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
 					post(func() { done(false) })
 					return
 				}

@@ -460,6 +460,31 @@ func DpiForWindow(h HWND) uint32 {
 
 var procSetLayeredWindowAttributes = user32.NewProc("SetLayeredWindowAttributes")
 
+// SetTemporaryWindowAlpha hides a non-layered window by adding
+// WS_EX_LAYERED and setting its uniform alpha. It refuses an already-layered
+// window because its existing per-window alpha cannot be read back safely.
+// The caller must pair success with RestoreTemporaryWindowAlpha.
+func SetTemporaryWindowAlpha(h HWND, alpha uint8) bool {
+	if !IsWindow(h) || ExStyle(h)&WsExLayered != 0 {
+		return false
+	}
+	SetExStyleBits(h, WsExLayered, 0)
+	const lwaAlpha = 0x2
+	if !boolCall(procSetLayeredWindowAttributes, uintptr(h), 0, uintptr(alpha), lwaAlpha) {
+		SetExStyleBits(h, 0, WsExLayered)
+		return false
+	}
+	return true
+}
+
+// RestoreTemporaryWindowAlpha removes the layered style installed by
+// SetTemporaryWindowAlpha, returning the window to its original rendering mode.
+func RestoreTemporaryWindowAlpha(h HWND) {
+	if IsWindow(h) {
+		SetExStyleBits(h, 0, WsExLayered)
+	}
+}
+
 // SetLayered makes a window layered and fully opaque, which leaves what it
 // draws as it was and lets WS_EX_TRANSPARENT pass clicks through it.
 func SetLayered(h HWND) {

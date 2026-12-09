@@ -205,6 +205,13 @@ func (s *Service) ParkImmediateFromOnEdge(h winapi.HWND, from, display winapi.Re
 		if first {
 			first = false
 			spot = s.edgeSpotFor(h, home, display, right)
+			// The cached slot can still have the window's pre-drag dimensions.
+			// A maximized HWND may have grown to the full monitor while its
+			// cached edge slot still reflects its former restored size. Keep
+			// the cached vertical rank, but always derive the horizontal edge
+			// from the live rectangle so a left-edge parked window is fully
+			// off-screen before any temporary visual suppression is removed.
+			spot.X = edgeSpot(home, display, right).X
 			rootDeltaY = spot.Y - home.Top
 		} else {
 			spot.Y += rootDeltaY

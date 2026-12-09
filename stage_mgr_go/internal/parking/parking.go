@@ -321,7 +321,15 @@ func (s *Service) Repark(h winapi.HWND) bool {
 		}
 	}
 	maximizedAgain := hasState && state.kind == RestoreModeMaximized && winapi.IsZoomed(h)
-	if r.Left == p.Spot.X && r.Top == p.Spot.Y && r.W() == expectedW && r.H() == expectedH && !maximizedAgain {
+	// Once the HWND is back at its parking coordinates, its size is not a
+	// reason to restore it again. Restoring a maximized window's saved
+	// WINDOWPLACEMENT can normalize it to its ordinary size; moveImmediate
+	// deliberately changes position only. Requiring Home's old dimensions
+	// here would therefore repeat the restore/move cycle on every refresh,
+	// briefly exposing the real window at its normal desktop position.
+	// A maximized-again HWND is the exception: it must be normalized and
+	// moved back even when Windows reports its rect at the old parking spot.
+	if r.Left == p.Spot.X && r.Top == p.Spot.Y && !maximizedAgain {
 		return true
 	}
 	// Apps may asynchronously maximize or snap themselves again after the

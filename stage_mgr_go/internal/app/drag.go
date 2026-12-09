@@ -481,7 +481,10 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			logWindowDragState("handoff/before-park", w.HWND, started, state)
 			parked := false
 			if a.settings.HideInactive {
-				parked = a.parkWindow(w.HWND, false)
+				// This is a visual handoff barrier: an async SetWindowPos can return
+				// before the HWND has left the desktop, so restoring alpha here
+				// would expose the maximized source for a few compositor frames.
+				parked = a.parkWindow(w.HWND, true)
 				if parked {
 					if state != nil && state.stateful() {
 						a.park.SetRestoreState(w.HWND, state.parkingState())
@@ -502,6 +505,9 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// Restore the temporary layered-window fallback only after the
 			// HWND is parked (or returned home if parking failed).
 			if alphaHidden {
+				// Flush the completed synchronous park before making the HWND visible
+				// to DWM again. The flight overlay remains responsible for the card.
+				winapi.DwmFlush()
 				winapi.RestoreTemporaryWindowAlpha(w.HWND)
 				alphaHidden = false
 				debugf("drag into card: restored temporary layered alpha for HWND %v", w.HWND)

@@ -565,6 +565,21 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					})
 					return
 				}
+				// The native modal move loop can undo SWP_HIDEWINDOW while it
+				// unwinds (observed: visible=false before cancel, visible=true
+				// immediately after). Re-hide on this worker before posting back
+				// to the UI thread, so no message/layout work can expose the HWND.
+				if hideForHandoff {
+					logWindowDragState("handoff/cancel-complete-before-rehide", w.HWND, started, state)
+					if !winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
+						winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|
+							winapi.SwpNoActivate|winapi.SwpHideWindow) {
+						debugf("drag into card: could not re-hide stateful HWND %v after cancellation", w.HWND)
+						post(func() { done(false) })
+						return
+					}
+					logWindowDragState("handoff/hidden-after-cancel", w.HWND, started, state)
+				}
 				post(func() { finish(liveWindow, liveFrame) })
 			}()
 			return

@@ -498,6 +498,16 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			if state != nil && state.stateful() && !parked && a.park != nil {
 				a.park.RememberRestoreState(w.HWND, home, state.parkingState())
 			}
+			// Reveal only after the HWND is safely at its off-screen parking
+			// spot (or back at home if parking failed). DWM cloak leaves Win32
+			// visibility untouched, so it cannot be mistaken for a close.
+			if a.handoffHidden[w.HWND] != (time.Time{}) {
+				if !winapi.SetCloaked(w.HWND, false) {
+					debugf("drag into card: could not uncloak HWND %v after parking", w.HWND)
+				} else {
+					logWindowDragState("handoff/uncloaked-after-park", w.HWND, started, state)
+				}
+			}
 			logWindowDragState("handoff/after-park", w.HWND, started, state)
 			if state != nil && state.stateful() {
 				if a.dragRestore == nil {
@@ -537,10 +547,10 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				if !winapi.SetCloaked(w.HWND, true) {
 					delete(a.handoffHidden, w.HWND)
 					debugf("drag into card: could not DWM-cloak stateful HWND %v before cancellation", w.HWND)
-						post(func() { done(false) })
-						return
+					post(func() { done(false) })
+					return
 				}
-				logWindowDragState("handoff/hidden-before-cancel", w.HWND, started, state)
+				logWindowDragState("handoff/cloaked-before-cancel", w.HWND, started, state)
 			}
 			logWindowDragState("handoff/cancel-request", w.HWND, started, state)
 			// CancelMoveSize polls the owning GUI thread for up to 700 ms.

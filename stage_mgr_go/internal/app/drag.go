@@ -369,6 +369,34 @@ func (a *App) windowMovedOrdinary(h winapi.HWND) {
 	}
 }
 
+// preserveStatefulSnapRestorePlacement carries the original normal rectangle
+// across Windows' maximize-to-snap transition. Windows may replace
+// WINDOWPLACEMENT.rcNormalPosition with the transient restored drag rectangle;
+// once the native loop ends in a snapped state, put the pre-drag placement back
+// while retaining the visible snap-cell rectangle.
+func (a *App) preserveStatefulSnapRestorePlacement(g *drag) {
+	if g == nil || !g.state.isMaximizedOrSnapped() || !g.state.PlacementValid ||
+		!winapi.IsWindow(g.h) || !winapi.IsSnapped(g.h) {
+		return
+	}
+	snapRect := winapi.WindowRect(g.h)
+	if snapRect.Empty() {
+		return
+	}
+	target := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(g.h)))
+	placement := g.state.placementFor(g.h, target)
+	live, liveOK := winapi.CaptureWindowPlacement(g.h)
+	debugf("snap-restore-placement-preserve begin h=%x mode=%d snap=%v savedNormal=%v livePlacement=%t/%#x/%d/%v",
+		g.h, g.state.mode, snapRect, placement.NormalPosition, liveOK, live.Flags, live.ShowCmd, live.NormalPosition)
+	if !winapi.ShowSnappedPlacementNoActivate(g.h, placement, snapRect) {
+		traceWindowState("snap-restore-placement-preserve-failed", g.h, &g.state)
+		debugf("snap-restore-placement-preserve failed h=%x snap=%v wantNormal=%v", g.h, snapRect, placement.NormalPosition)
+		return
+	}
+	traceWindowState("snap-restore-placement-preserved", g.h, &g.state)
+	debugf("snap-restore-placement-preserve success h=%x snap=%v normal=%v", g.h, snapRect, placement.NormalPosition)
+}
+
 func (a *App) windowMovedStateful(h winapi.HWND) {
 	g := a.drag
 	moved := g != nil && g.h == h
@@ -393,6 +421,9 @@ func (a *App) windowMovedStateful(h winapi.HWND) {
 		// strip handoff or restarted the native gesture.
 		a.dragOver()
 		if g.toStrip || g.restartPending { return }
+	}
+	if moved && winapi.IsSnapped(h) {
+		a.preserveStatefulSnapRestorePlacement(g)
 	}
 	if g != nil && g.dwell != nil { g.dwell.Stop() }
 	if g != nil && g.transitionsDisabled { winapi.SetTransitionsDisabled(g.h, false) }

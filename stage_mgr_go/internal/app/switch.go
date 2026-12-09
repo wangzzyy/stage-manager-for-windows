@@ -264,6 +264,7 @@ func (h *handover) land() {
 	clear(h.d.landing)
 	h.a.redraw()
 	var parked []winapi.HWND
+	parkedOnReturn := make(map[winapi.HWND]bool)
 	for _, w := range h.arriving {
 		// Coming back from outside the desktop, a window is faded in by
 		// DWM; the flight already showed it arrive.
@@ -271,6 +272,7 @@ func (h *handover) land() {
 		switch {
 		case h.a.park.IsParked(w.HWND):
 			parked = append(parked, w.HWND)
+			parkedOnReturn[w.HWND] = true
 		case winapi.IsIconic(w.HWND) && !(h.activate && !h.early && w.HWND == h.focus):
 			winapi.ShowNoActivate(w.HWND)
 		}
@@ -280,6 +282,29 @@ func (h *handover) land() {
 	// above them in the same raise, not in one of its own that would race
 	// with theirs.
 	h.a.park.UnparkUnder(h.front, parked...)
+	// Restore the native window mode only after the real HWND has reached
+	// the card's landing frame. The flight remains the visual owner until
+	// this point, so maximize/snap/fullscreen cannot flash over the card.
+	for _, w := range h.arriving {
+		if state, ok := h.a.dragRestore[w.HWND]; ok {
+			restored := parkedOnReturn[w.HWND]
+			if !restored {
+				restored = state.restore(w.HWND)
+				if restored && h.a.park != nil {
+					h.a.park.ClearRestoreState(w.HWND)
+				}
+			}
+			if restored {
+				delete(h.a.dragRestore, w.HWND)
+				if h.a.dragHints == nil {
+					h.a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+				}
+				h.a.dragHints[w.HWND] = state
+			} else {
+				debugf("card restore: native mode %d could not be reapplied to %x", state.mode, w.HWND)
+			}
+		}
+	}
 	if h.activate && !h.early && h.focus != 0 {
 		ok := winapi.Activate(h.focus)
 		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())

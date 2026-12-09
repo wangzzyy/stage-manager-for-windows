@@ -195,9 +195,13 @@ type App struct {
 	cardDrag *cardDrag
 	// dropHomes is where the windows dragged into a strip go back to.
 	dropHomes map[winapi.HWND]winapi.Rect
+	// dragRestore owns the original native mode until a returned card lands.
+	dragRestore map[winapi.HWND]windowDragSnapshot
+	dragHints map[winapi.HWND]windowDragSnapshot
 	// handoffHidden marks windows temporarily hidden while a native drag is
 	// being converted into a card; their WinEvent hide/show is not a close.
 	handoffHidden map[winapi.HWND]time.Time
+	activeWindowHandoffs map[winapi.HWND]time.Time
 	// peek is the shell's window for a peek at a taskbar thumbnail, while
 	// it shows one, and taskbar where the pointer was last over a taskbar.
 	peek    winapi.HWND
@@ -256,10 +260,17 @@ func Start(o Options) *App {
 		parkingSizes:       map[winapi.HWND]winapi.Rect{},
 		parkingMonitors:    map[winapi.HWND]winapi.HMONITOR{},
 		dropHomes:     map[winapi.HWND]winapi.Rect{},
+		dragRestore:   map[winapi.HWND]windowDragSnapshot{},
+		dragHints:     map[winapi.HWND]windowDragSnapshot{},
 		handoffHidden: map[winapi.HWND]time.Time{},
+		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
 		trayIcon:  o.TrayIcon,
 		sysLang:   i18n.FromLANGID(winapi.UILanguage()),
+	}
+	a.media.skipActive = func(h winapi.HWND) bool {
+		_, handoffActive := a.activeWindowHandoffs[h]
+		return (a.drag != nil && a.drag.h == h) || handoffActive
 	}
 	a.settings = a.store.Load()
 	a.media.apply(a.settings)
@@ -456,8 +467,49 @@ func stageHome(frame, window, parkedHome, work winapi.Rect, parked, maximized bo
 	return winapi.Rect{Left: x, Top: y, Right: x + frame.W(), Bottom: y + frame.H()}
 }
 
+
+func (a *App) refreshDragHints() {
+	if a == nil || a.drag != nil {
+		return
+	}
+	if a.dragHints == nil {
+		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+	}
+	alive := make(map[winapi.HWND]bool, len(a.windows))
+	for _, w := range a.windows {
+		alive[w.HWND] = true
+		frame := winapi.FrameBounds(w.HWND)
+		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+		style := winapi.Style(w.HWND)
+		const (
+			wsMaximize = 0x01000000
+			wsCaption = 0x00C00000
+		)
+		candidate := winapi.IsZoomed(w.HWND) || style&wsMaximize != 0 ||
+			snappedFrame(frame, monitor.Work) ||
+			(frameCovers(frame, monitor.Monitor) && style&wsCaption == 0)
+		if candidate {
+			if snapshot := captureWindowDragSnapshot(w.HWND); snapshot.stateful() {
+				a.dragHints[w.HWND] = snapshot
+			}
+		} else {
+			delete(a.dragHints, w.HWND)
+		}
+	}
+	for h := range a.dragHints {
+		if !alive[h] {
+			delete(a.dragHints, h)
+		}
+	}
+}
+
 // home returns where a window shows when it is on the stage.
 func (a *App) home(w catalog.Window) winapi.Rect {
+	if a != nil {
+		if state, ok := a.dragRestore[w.HWND]; ok && !state.frame.Empty() {
+			return state.frame
+		}
+	}
 	var parkedHome winapi.Rect
 	var parked bool
 	// Headless UI tests build an App without starting the parking service.
@@ -743,6 +795,7 @@ func (a *App) displaysChanged() {
 // front-most app showing there, and parks the others.
 func (a *App) initStage() {
 	a.windows = a.cat.Windows()
+	a.refreshDragHints()
 	a.updateParkingLayout()
 	now := time.Now()
 	fg := catalog.RootOwner(winapi.Foreground())
@@ -822,6 +875,7 @@ func (a *App) refresh() {
 	}
 	a.reparkEscaped()
 	a.windows = a.cat.Windows()
+	a.refreshDragHints()
 	a.updateParkingLayout()
 	if a.followMoved() {
 		return

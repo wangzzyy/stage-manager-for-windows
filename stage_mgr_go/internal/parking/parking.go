@@ -45,16 +45,39 @@ const (
 	chaseTries = 3
 )
 
+type RestoreMode uint8
+
+const (
+	RestoreModeMaximized RestoreMode = iota + 1
+	RestoreModeSnapped
+	RestoreModeFullscreen
+)
+
+// RestoreState is the native mode to reapply after a parked HWND returns.
+// It is journaled with the parking home so crash recovery is lossless.
+type RestoreState struct {
+	Mode RestoreMode
+	Placement winapi.WindowPlacementSnapshot
+	PlacementValid bool
+	Rect winapi.Rect
+	Frame winapi.Rect
+	Work winapi.Rect
+	Monitor winapi.Rect
+	ToolWindow bool
+}
+
 type parked struct {
 	Home  winapi.Rect  // the window rectangle it had on the desktop
 	Spot  winapi.Point // where it waits
 	Owner winapi.HWND  // the window it went with, for a dialog
 	At    time.Time
+	Restore *RestoreState
 }
 
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
 	parked      map[winapi.HWND]parked
+	restoreOnly map[winapi.HWND]entry
 	edgeLayout  map[winapi.HWND]edgeSlot
 	edgeZTokens map[winapi.HWND]*atomic.Uint64
 	edgeZBatch  int
@@ -81,7 +104,7 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	return &Service{parked: map[winapi.HWND]parked{}, restoreOnly: map[winapi.HWND]entry{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // IsParked reports whether a window is parked.
@@ -91,6 +114,59 @@ func (s *Service) IsParked(h winapi.HWND) bool { _, ok := s.parked[h]; return ok
 func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 	p, ok := s.parked[h]
 	return p.Home, ok
+}
+
+// SetRestoreState attaches the original native window mode to a parked HWND.
+// The state is written to the same journal as its home in one save operation.
+func (s *Service) SetRestoreState(h winapi.HWND, state RestoreState) {
+	p, ok := s.parked[h]
+	if !ok {
+		return
+	}
+	copy := state
+	p.Restore = &copy
+	s.parked[h] = p
+	delete(s.restoreOnly, h)
+	s.save()
+}
+
+// RememberRestoreState journals a native mode even when HideInactive is
+// disabled and the HWND remains visible at its normal home.
+func (s *Service) RememberRestoreState(h winapi.HWND, home winapi.Rect, state RestoreState) {
+	if h == 0 || home.Empty() {
+		return
+	}
+	if s.IsParked(h) {
+		s.SetRestoreState(h, state)
+		return
+	}
+	if s.restoreOnly == nil {
+		s.restoreOnly = make(map[winapi.HWND]entry)
+	}
+	copy := state
+	s.restoreOnly[h] = entry{
+		Handle: uint64(h), HomeX: home.Left, HomeY: home.Top,
+		SpotX: home.Left, SpotY: home.Top, Restore: &copy,
+	}
+	s.save()
+}
+
+// ClearRestoreState removes the mode-only journal record after the card
+// returns, or when its HWND is destroyed.
+func (s *Service) ClearRestoreState(h winapi.HWND) {
+	changed := false
+	if _, ok := s.restoreOnly[h]; ok {
+		delete(s.restoreOnly, h)
+		changed = true
+	}
+	if p, ok := s.parked[h]; ok && p.Restore != nil {
+		p.Restore = nil
+		s.parked[h] = p
+		changed = true
+	}
+	if changed {
+		s.save()
+	}
 }
 
 // Count is how many windows are parked.
@@ -278,7 +354,11 @@ func (s *Service) unpark(h winapi.HWND) bool {
 		if w == h || p.Owner == h {
 			s.invalidateEdgeZ(w)
 			delete(s.parked, w)
+			delete(s.restoreOnly, w)
 			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
+			if p.Restore != nil {
+				restoreWindowState(w, *p.Restore)
+			}
 		}
 	}
 	// A dialog opened while its owner was parked was placed next to the
@@ -575,6 +655,7 @@ type entry struct {
 	Handle       uint64
 	HomeX, HomeY int32
 	SpotX, SpotY int32
+	Restore *RestoreState `json:"restore,omitempty"`
 }
 
 // Recover brings back the windows a previous run left parked.
@@ -612,10 +693,89 @@ func restoreJournal(path string) int {
 		}
 		home := onDesktop(winapi.Rect{Left: e.HomeX, Top: e.HomeY, Right: e.HomeX + r.W(), Bottom: e.HomeY + r.H()})
 		place(h, winapi.Point{X: home.Left, Y: home.Top})
+		if e.Restore != nil {
+			state := *e.Restore
+			if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
+				state = relocateRestoreState(state, home)
+			}
+			restoreWindowState(h, state)
+		}
 		winapi.Redraw(h)
 		n++
 	}
 	return n
+}
+
+
+
+func relocateRestoreState(state RestoreState, home winapi.Rect) RestoreState {
+	target := winapi.MonitorInfo(winapi.MonitorFromRect(home))
+	sourceWork := state.Work
+	if sourceWork.Empty() {
+		sourceWork = state.Monitor
+	}
+	targetWork := target.Work
+	if targetWork.Empty() {
+		targetWork = target.Monitor
+	}
+	if state.PlacementValid && !home.Empty() {
+		normal := home
+		if !state.ToolWindow {
+			normal = normal.Offset(target.Monitor.Left-target.Work.Left, target.Monitor.Top-target.Work.Top)
+		}
+		state.Placement.NormalPosition = normal
+	}
+	switch state.Mode {
+	case RestoreModeMaximized:
+		state.Frame = targetWork
+	case RestoreModeSnapped:
+		state.Rect = scaleRestoreRect(state.Rect, sourceWork, targetWork)
+	case RestoreModeFullscreen:
+		state.Frame = target.Monitor
+	}
+	state.Work, state.Monitor = target.Work, target.Monitor
+	return state
+}
+
+func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {
+	if r.Empty() || from.Empty() || to.Empty() {
+		return r
+	}
+	sx, sy := float64(to.W())/float64(from.W()), float64(to.H())/float64(from.H())
+	left := to.Left + int32(float64(r.Left-from.Left)*sx)
+	top := to.Top + int32(float64(r.Top-from.Top)*sy)
+	width := max(int32(1), int32(float64(r.W())*sx))
+	height := max(int32(1), int32(float64(r.H())*sy))
+	return winapi.Rect{Left: left, Top: top, Right: left + width, Bottom: top + height}
+}
+
+func restoreWindowState(h winapi.HWND, state RestoreState) {
+	if !winapi.IsWindow(h) || state.Mode == 0 {
+		return
+	}
+	placement := state.Placement
+	if state.PlacementValid {
+		placement.ShowCmd = 1 // SW_SHOWNORMAL
+		winapi.SetWindowPlacementSnapshot(h, placement)
+	}
+	switch state.Mode {
+	case RestoreModeMaximized:
+		if state.PlacementValid {
+			placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
+			winapi.SetWindowPlacementSnapshot(h, placement)
+		}
+		winapi.MaximizeNoActivate(h)
+	case RestoreModeSnapped:
+		if !state.Rect.Empty() {
+			winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(),
+				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
+		}
+	case RestoreModeFullscreen:
+		if !state.Frame.Empty() {
+			winapi.SetWindowPos(h, 0, state.Frame.Left, state.Frame.Top, state.Frame.W(), state.Frame.H(),
+				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
+		}
+	}
 }
 
 // onDesktop returns where a window can go back to: its home, or, for a
@@ -722,13 +882,21 @@ func land(h winapi.HWND, p winapi.Point) bool {
 }
 
 func (s *Service) save() {
-	if len(s.parked) == 0 {
+	if len(s.parked) == 0 && len(s.restoreOnly) == 0 {
 		os.Remove(s.journal)
 		return
 	}
-	entries := make([]entry, 0, len(s.parked))
+	entries := make([]entry, 0, len(s.parked)+len(s.restoreOnly))
 	for h, p := range s.parked {
-		entries = append(entries, entry{uint64(h), p.Home.Left, p.Home.Top, p.Spot.X, p.Spot.Y})
+		entries = append(entries, entry{
+			Handle: uint64(h), HomeX: p.Home.Left, HomeY: p.Home.Top,
+			SpotX: p.Spot.X, SpotY: p.Spot.Y, Restore: p.Restore,
+		})
+	}
+	for h, e := range s.restoreOnly {
+		if _, parked := s.parked[h]; !parked {
+			entries = append(entries, e)
+		}
 	}
 	data, _ := json.Marshal(entries)
 	// Parking still works without the journal; only recovery is lost.

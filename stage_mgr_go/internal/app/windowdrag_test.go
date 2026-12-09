@@ -1,0 +1,69 @@
+package app
+
+import (
+	"testing"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+)
+
+func TestSnappedFrameRecognizesCommonWindowsLayouts(t *testing.T) {
+	work := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	cases := []struct {
+		name string
+		rect winapi.Rect
+		want bool
+	}{
+		{"left-half", winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1080}, true},
+		{"right-half", winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}, true},
+		{"quarter", winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 540}, true},
+		{"third", winapi.Rect{Left: 0, Top: 0, Right: 640, Bottom: 1080}, true},
+		{"ordinary", winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}, false},
+		{"full-work-area", work, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := snappedFrame(tc.rect, work); got != tc.want {
+				t.Fatalf("snappedFrame(%v) = %t, want %t", tc.rect, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScaleDragRectBetweenWorkAreas(t *testing.T) {
+	from := winapi.Rect{Left: 0, Top: 0, Right: 1000, Bottom: 1000}
+	to := winapi.Rect{Left: 1000, Top: 0, Right: 3000, Bottom: 1000}
+	input := winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}
+	want := winapi.Rect{Left: 1200, Top: 100, Right: 2800, Bottom: 700}
+	if got := scaleDragRect(input, from, to); got != want {
+		t.Fatalf("scaleDragRect() = %#v, want %#v", got, want)
+	}
+}
+
+func TestWindowDragSnapshotAdaptsMaximizedFrameToTargetDisplay(t *testing.T) {
+	source := winapi.Monitor{
+		Device: "\\\\.\\DISPLAY1",
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+	}
+	target := winapi.Monitor{
+		Device: "\\\\.\\DISPLAY2",
+		Monitor: winapi.Rect{Left: 1920, Top: 0, Right: 3840, Bottom: 1080},
+		Work: winapi.Rect{Left: 1920, Top: 0, Right: 3840, Bottom: 1040},
+	}
+	snapshot := windowDragSnapshot{
+		mode: windowDragMaximized,
+		frame: source.Work,
+		home: winapi.Rect{Left: 200, Top: 140, Right: 1000, Bottom: 740},
+		monitor: source,
+	}
+	got := snapshot.onDisplay(target)
+	if got.frame != target.Work {
+		t.Fatalf("maximized frame = %#v, want target work area %#v", got.frame, target.Work)
+	}
+	if got.home != (winapi.Rect{Left: 2120, Top: 104, Right: 2920, Bottom: 728}) {
+		t.Fatalf("adapted home = %#v", got.home)
+	}
+	if got.monitor.Device != target.Device {
+		t.Fatalf("adapted monitor = %q, want %q", got.monitor.Device, target.Device)
+	}
+}

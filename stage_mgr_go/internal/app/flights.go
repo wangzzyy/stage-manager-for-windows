@@ -306,8 +306,10 @@ type cardLanding struct {
 	still   *ui.Bitmap
 	from    pose
 	started       time.Time
-	handoff       func()
+	handoff       func(done func(bool))
+	rollback      func()
 	handoffPosted bool
+	handoffDone   bool
 }
 
 type layer struct {
@@ -905,7 +907,7 @@ func (f *flights) standByAll() {
 // flights, with its requested fixed duration.
 const dragIntoCardDuration = 420 * time.Millisecond
 
-func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func()) bool {
+func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func(done func(bool)), rollback func()) bool {
 	if d == nil || d.strip == nil || from.w <= 0 || from.h <= 0 {
 		return false
 	}
@@ -926,7 +928,7 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	cs.externalAnimating = false
 	cs.externalFrom = pose{}
 	cs.externalStarted = time.Time{}
-	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff}
+	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff, rollback: rollback}
 	l.win.Invalidate()
 	l.pace.frame(l.win)
 	return true
@@ -1083,12 +1085,40 @@ func (l *layer) view(c *ui.Context) {
 			// merely requested.
 			if landing.handoff != nil && !landing.handoffPosted {
 				landing.handoffPosted = true
-				post(landing.handoff)
+				handoff := landing.handoff
+				post(func() {
+					handoff(func(ok bool) {
+						post(func() {
+							if l.landing != landing {
+								return
+							}
+							if !ok {
+								if landing.rollback != nil {
+									landing.rollback()
+								}
+								st.externalLayer = false
+								st.externalPresented = false
+								if d.strip != nil {
+									d.strip.win.Invalidate()
+								}
+								l.landing = nil
+								l.win.Invalidate()
+								if l.owner != nil {
+									l.owner.hideLater(l)
+								}
+								return
+							}
+							landing.handoffDone = true
+							l.win.Invalidate()
+							l.pace.frame(l.win)
+						})
+					})
+				})
 			}
 			// Keep the overlay's exact final frame until the strip confirms
 			// that its real card has rendered the matching resting pose. The
 			// two UI windows do not necessarily present on the same frame.
-			if p < 1 {
+			if p < 1 || !landing.handoffDone {
 				l.pace.frame(l.win)
 			} else if st.externalLayer {
 				// Reveal the real card and request its next frame. It will

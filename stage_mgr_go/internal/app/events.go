@@ -92,6 +92,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			return
 		}
 		delete(a.handoffHidden, h)
+		delete(a.dragRestore, h)
+		delete(a.dragHints, h)
+		delete(a.activeWindowHandoffs, h)
+		if a.park != nil {
+			a.park.ClearRestoreState(h)
+		}
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
 		if until, ok := a.handoffHidden[h]; ok {

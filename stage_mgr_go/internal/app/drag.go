@@ -826,9 +826,14 @@ func (a *App) sendOrdinaryDraggedToStrip(d *display, w catalog.Window, next []st
 func (a *App) sendStatefulDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, session *drag) {
 	traceID := fmt.Sprintf("%x-%x", w.HWND, time.Now().UnixNano())
 	trace := func(event string) {
-		if debugOn {
-			r, fr := winapi.WindowRect(w.HWND), winapi.FrameBounds(w.HWND)
-			debugf("shrink[%s] %s rect=%v frame=%v visible=%t iconic=%t zoomed=%t snapped=%t", traceID, event, r, fr, winapi.IsWindowVisible(w.HWND), winapi.IsIconic(w.HWND), winapi.IsZoomed(w.HWND), winapi.IsSnapped(w.HWND))
+		visualTracef(traceID, "handoff phase=%s", event)
+		visualTraceWindow(a, traceID, event, w.HWND)
+		if a.flights != nil {
+			for _, layer := range a.flights.layers {
+				if layer.landing != nil && layer.landing.hwnd == w.HWND {
+					visualTraceLayer(traceID, event, layer, w.HWND, pose{}, 0)
+				}
+			}
 		}
 	}
 	trace("trigger")

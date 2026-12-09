@@ -310,9 +310,10 @@ type cardLanding struct {
 	lastWindowRect winapi.Rect
 	lastFrameRect  winapi.Rect
 	lastWindowState string
-	started       time.Time
-	handoff       func()
-	handoffPosted bool
+	sourceFrame     winapi.Rect // exact HWND frame represented by the current starting pose
+	started         time.Time
+	handoff         func()
+	handoffPosted   bool
 }
 
 type layer struct {
@@ -1081,6 +1082,7 @@ func (l *layer) view(c *ui.Context) {
 				// the earlier strip-entry position makes the still flash at
 				// the window's stale drag position before the handoff.
 				if live := winapi.FrameBounds(landing.hwnd); !live.Empty() {
+					landing.sourceFrame = live
 					landing.from = poseOf(live)
 				}
 				landing.started = c.Now()
@@ -1154,18 +1156,42 @@ func (l *layer) view(c *ui.Context) {
 				visualTraceLayer(landing.traceID, "overlay-frame", l, landing.hwnd, at, p)
 			}
 			l.draw(c, -9001, landing.still, at, 1, cardShade(float32(at.h/l.scale)), 0, 0)
-			// This is the first complete overlay frame at the window's old
-			// position. Only after it has been built may the native window
-			// disappear; post runs after this frame, not when Invalidate is
-			// merely requested.
+			// A completed draw is not enough by itself: the native move loop
+			// can move the HWND again while this frame is being built. After
+			// the frame has been presented, verify that the live frame still
+			// matches the exact HWND frame represented by the overlay. If it
+			// moved, chase the new position and present another frame before
+			// ending the native move loop.
 			if landing.handoff != nil && !landing.handoffPosted {
 				landing.handoffPosted = true
 				if landing.traceID != "" {
-					visualTracef(landing.traceID, "overlay-first-frame-complete hwnd=%x p=%.3f", landing.hwnd, p)
-					visualTraceWindow(l.owner.a, landing.traceID, "overlay-first-frame-complete", landing.hwnd)
-					visualTraceLayer(landing.traceID, "overlay-first-frame-complete", l, landing.hwnd, at, p)
+					visualTracef(landing.traceID, "overlay-frame-awaiting-stability hwnd=%x p=%.3f source=%v", landing.hwnd, p, landing.sourceFrame)
 				}
-				post(landing.handoff)
+				post(func() {
+					if l.landing != landing {
+						return
+					}
+					live := winapi.FrameBounds(landing.hwnd)
+					if !live.Empty() && live != landing.sourceFrame {
+						if landing.traceID != "" {
+							visualTracef(landing.traceID, "overlay-handoff-frame-moved old=%v live=%v; redraw-before-cancel", landing.sourceFrame, live)
+							visualTraceWindow(l.owner.a, landing.traceID, "overlay-handoff-frame-moved", landing.hwnd)
+						}
+						landing.sourceFrame = live
+						landing.from = poseOf(live)
+						landing.started = time.Time{}
+						landing.lastProgress = 0
+						landing.handoffPosted = false
+						l.win.Invalidate()
+						return
+					}
+					if landing.traceID != "" {
+						visualTracef(landing.traceID, "overlay-first-frame-complete hwnd=%x p=%.3f stableFrame=%v", landing.hwnd, p, live)
+						visualTraceWindow(l.owner.a, landing.traceID, "overlay-first-frame-complete", landing.hwnd)
+						visualTraceLayer(landing.traceID, "overlay-first-frame-complete", l, landing.hwnd, at, p)
+					}
+					landing.handoff()
+				})
 			}
 			// Keep the overlay's exact final frame until the strip confirms
 			// that its real card has rendered the matching resting pose. The

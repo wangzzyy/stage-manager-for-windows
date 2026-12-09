@@ -312,14 +312,7 @@ func (s *Service) Repark(h winapi.HWND) bool {
 	p, ok := s.parked[h]
 	if !ok || !s.protected[h] || !winapi.IsWindow(h) || winapi.IsIconic(h) { return false }
 	r := winapi.WindowRect(h)
-	expectedW, expectedH := p.Home.W(), p.Home.H()
 	state, hasState := s.restore[h]
-	if hasState {
-		switch state.kind {
-		case RestoreModeSnapped, RestoreModeFullscreen:
-			expectedW, expectedH = state.rect.W(), state.rect.H()
-		}
-	}
 	maximizedAgain := hasState && state.kind == RestoreModeMaximized && winapi.IsZoomed(h)
 	// Once the HWND is back at its parking coordinates, its size is not a
 	// reason to restore it again. Restoring a maximized window's saved

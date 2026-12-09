@@ -1147,12 +1147,14 @@ func (a *App) applySettings(s settings.Settings) {
 		log.Println("stagebar: saving settings:", err)
 	}
 	if old.HideInactive && !s.HideInactive {
+		debugf("parking restore-all reason=settings HideInactive true->false")
 		a.park.RestoreAll()
 	}
 	// Changing SeparateWindows changes the model's group identities and still
 	// requires a stage rebuild. Changing the parking mode alone does not:
 	// migrate parked windows directly between their two off-screen/edge spots.
 	if old.SeparateWindows != s.SeparateWindows {
+		debugf("parking restore-all reason=settings SeparateWindows %v->%v", old.SeparateWindows, s.SeparateWindows)
 		a.park.RestoreAll()
 		a.ready = false
 		after(300*time.Millisecond, a.initStage)
@@ -1248,6 +1250,7 @@ func (a *App) applySettings(s settings.Settings) {
 // as the app quits and as the session ends, and only once; MyGo closes
 // the strips' windows itself.
 func (a *App) shutdown() {
+	debugf("app shutdown requested quitting=%v", a.quitting)
 	if a.quitting {
 		return
 	}
@@ -1259,6 +1262,7 @@ func (a *App) shutdown() {
 		close(a.stopPoll)
 	}
 	a.syncWinTab()
+	debugf("parking restore-all reason=app shutdown")
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(600 * time.Millisecond)

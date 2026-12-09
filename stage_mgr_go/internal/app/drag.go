@@ -489,8 +489,11 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				}
 			}
 			if !parked {
-				winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
-					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate)
+				if a.handoffHidden[w.HWND] != (time.Time{}) {
+					flags |= winapi.SwpShowWindow
+				}
+				winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0, flags)
 				if a.settings.HideInactive {
 					debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
 				}
@@ -509,6 +512,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				if a.activeWindowHandoffs[w.HWND] == handoffToken {
 					delete(a.activeWindowHandoffs, w.HWND)
 				}
+				delete(a.handoffHidden, w.HWND)
 			})
 			if cancelMove && session != nil {
 				session.handoffPending = false
@@ -522,6 +526,27 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove {
+			// Stateful windows (maximized/snapped/fullscreen) can be restored
+			// by Windows as its modal move loop unwinds. Hide the real HWND
+			// only after the flight has presented its covering frame, then
+			// cancel and park it while hidden. This closes the compositor
+			// exposure window between WM_CANCELMODE and SetWindowPos parking.
+			hideForHandoff := state != nil && state.stateful() && a.settings.HideInactive
+			if hideForHandoff {
+				if a.handoffHidden == nil {
+					a.handoffHidden = make(map[winapi.HWND]time.Time)
+				}
+				a.handoffHidden[w.HWND] = time.Now()
+				if !winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
+					winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|
+						winapi.SwpNoActivate|winapi.SwpHideWindow) {
+						delete(a.handoffHidden, w.HWND)
+						debugf("drag into card: could not hide stateful HWND %v before cancellation", w.HWND)
+						post(func() { done(false) })
+						return
+				}
+				logWindowDragState("handoff/hidden-before-cancel", w.HWND, started, state)
+			}
 			logWindowDragState("handoff/cancel-request", w.HWND, started, state)
 			// CancelMoveSize polls the owning GUI thread for up to 700 ms.
 			// Keep that wait off the UI thread; the flight holds its final
@@ -529,7 +554,15 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			go func() {
 				if !winapi.CancelMoveSize(w.HWND) {
 					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
-					post(func() { done(false) })
+					post(func() {
+						if hideForHandoff {
+							winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
+								winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|
+									winapi.SwpNoActivate|winapi.SwpShowWindow)
+							delete(a.handoffHidden, w.HWND)
+						}
+						done(false)
+					})
 					return
 				}
 				post(func() { finish(liveWindow, liveFrame) })

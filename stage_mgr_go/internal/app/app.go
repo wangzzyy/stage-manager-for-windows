@@ -288,8 +288,14 @@ func Start(o Options) *App {
 	mygo.Screen.OnDisplaysChanged(func() { after(300*time.Millisecond, a.displaysChanged) })
 	// Quitting closes every window, which the strips only allow once
 	// shutdown has begun; it puts every window back first.
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.shutdown() })
-	mygo.App.OnQuit(a.shutdown)
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		debugf("app lifecycle: OnBeforeQuit")
+		a.shutdown()
+	})
+	mygo.App.OnQuit(func() {
+		debugf("app lifecycle: OnQuit")
+		a.shutdown()
+	})
 	// Let app bars take their room, and Windows re-maximize windows into
 	// what is left, before the first stage is measured.
 	after(400*time.Millisecond, a.initStage)

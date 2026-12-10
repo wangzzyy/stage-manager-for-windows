@@ -280,32 +280,8 @@ func (h *handover) land() {
 	// keeps a durable retry record if a native call fails.
 	restoredByParking := h.a.park.UnparkUnder(h.front, parked...)
 	for _, w := range h.arriving {
-		state, ownsRestore := h.a.dragRestore[w.HWND]
-		if !ownsRestore {
-			continue
-		}
-		restored := restoredByParking[w.HWND]
-		if !restored {
-			// HideInactive=false windows have a mode-only journal record.
-			// A failed parked restore is also retained there by UnparkUnder.
-			restored = h.a.park.RestoreRemembered(w.HWND)
-		}
-		if !restored {
-			// Rebuild the durable record from the immutable drag snapshot if
-			// the journal entry was absent (for example after a partial write).
-			h.a.park.RememberRestoreState(w.HWND, state.home, state.parkingState())
-			restored = h.a.park.RestoreRemembered(w.HWND)
-		}
-		if restored {
-			h.a.park.ClearRestoreState(w.HWND)
-			delete(h.a.dragRestore, w.HWND)
-			if h.a.dragHints == nil {
-				h.a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
-			}
-			h.a.dragHints[w.HWND] = state
-			debugf("card restore: native mode %d restored for %x", state.mode, w.HWND)
-		} else {
-			debugf("card restore: native mode %d remains pending for %x", state.mode, w.HWND)
+		if state, ok := h.a.dragRestore[w.HWND]; ok {
+			h.a.restoreCardWindowMode(w.HWND, state, restoredByParking[w.HWND], 0)
 		}
 	}
 	if h.activate && !h.early && h.focus != 0 {
@@ -320,6 +296,61 @@ func (h *handover) land() {
 			}
 		}
 	})
+}
+
+// restoreCardWindowMode completes the single native-mode restore transaction
+// for a window returning from a card. Parking owns the Win32 calls and durable
+// journal; the app owns the immutable snapshot and retries until that restore
+// succeeds or the HWND is destroyed.
+func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alreadyRestored bool, attempt int) {
+	if !winapi.IsWindow(h) {
+		delete(a.dragRestore, h)
+		delete(a.dragHints, h)
+		if a.park != nil {
+			a.park.ClearRestoreState(h)
+		}
+		return
+	}
+	if a.drag != nil && a.drag.h == h {
+		return
+	}
+	// If the original display disappeared while the card was parked, adapt
+	// the saved normal placement and visible mode to the nearest live monitor.
+	target := winapi.MonitorInfo(winapi.MonitorFromRect(state.home))
+	state = state.onDisplay(target)
+	a.dragRestore[h] = state
+
+	restored := alreadyRestored
+	if !restored && a.park != nil {
+		restored = a.park.RestoreRemembered(h)
+	}
+	if restored {
+		a.park.ClearRestoreState(h)
+		delete(a.dragRestore, h)
+		if a.dragHints == nil {
+			a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+		}
+		a.dragHints[h] = state
+		debugf("card restore: native mode %d restored for %x", state.mode, h)
+		return
+	}
+
+	// Recreate the journal if it was missing, then retry after Windows has
+	// processed the first return-to-desktop position change.
+	if attempt == 0 && a.park != nil {
+		a.park.RememberRestoreState(h, state.home, state.parkingState())
+	}
+	if attempt < 3 {
+		after(90*time.Millisecond, func() {
+			current, ok := a.dragRestore[h]
+			if !ok || current.mode != state.mode || current.home != state.home {
+				return
+			}
+			a.restoreCardWindowMode(h, current, false, attempt+1)
+		})
+		return
+	}
+	debugf("card restore: native mode %d remains pending for %x after retries", state.mode, h)
 }
 
 // stop hands the switch over to the one asked for meanwhile, mid-flight:

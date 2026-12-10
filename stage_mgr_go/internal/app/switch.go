@@ -43,11 +43,16 @@ func (a *App) start(r *switchRequest) {
 	// the flight layer on their way.
 	air := a.flights.airborne(d)
 	var leaving []string
-	var departing, arriving []catalog.Window
+	var departing, arriving, restoreOnPick []catalog.Window
 	for _, g := range groups {
 		in := slices.Contains(next, g.app)
 		stays := in || !a.settings.HideInactive
 		for _, w := range g.windows {
+			if in {
+				if _, pendingRestore := a.dragRestore[w.HWND]; pendingRestore {
+					restoreOnPick = append(restoreOnPick, w)
+				}
+			}
 			_, aloft := air[w.HWND]
 			switch {
 			case a.hidden(w) && (in || aloft && stays):
@@ -85,8 +90,33 @@ func (a *App) start(r *switchRequest) {
 	})
 	if len(departing)+len(arriving) == 0 {
 		// A switch with no flights supersedes any interrupted landing state.
+		// Stateful cards can remain visible when HideInactive is disabled (or
+		// parking failed); restore their native mode even without a flight.
 		clear(d.landing)
 		r.commit(time.Now())
+		var restoreParked []winapi.HWND
+		for _, w := range restoreOnPick {
+			winapi.SetTransitionsDisabled(w.HWND, true)
+			if a.park.IsParked(w.HWND) {
+				restoreParked = append(restoreParked, w.HWND)
+			}
+		}
+		restored := a.park.UnparkUnder(focus, restoreParked...)
+		for _, w := range restoreOnPick {
+			if state, ok := a.dragRestore[w.HWND]; ok {
+				a.restoreCardWindowMode(w.HWND, state, restored[w.HWND], 0)
+			}
+		}
+		if len(restoreOnPick) > 0 {
+			returning := append([]catalog.Window(nil), restoreOnPick...)
+			after(700*time.Millisecond, func() {
+				for _, w := range returning {
+					if winapi.IsWindow(w.HWND) {
+						winapi.SetTransitionsDisabled(w.HWND, false)
+					}
+				}
+			})
+		}
 		if activate && focus != 0 {
 			winapi.Activate(focus)
 		}
@@ -201,7 +231,7 @@ func (a *App) start(r *switchRequest) {
 		if hole != 0 {
 			front = hole
 		}
-		h := handover{a: a, d: d, departing: departing, arriving: arriving, focus: focus, activate: activate, front: front}
+		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, focus: focus, activate: activate, front: front}
 		// Raise the strip only when the flight layer is about to start.
 		// Doing this before window enumeration and still capture needlessly
 		// adds a synchronous z-order change to the click-to-animation path.
@@ -226,6 +256,7 @@ type handover struct {
 	a                   *App
 	d                   *display
 	departing, arriving []catalog.Window
+	restoreOnPick       []catalog.Window
 	focus               winapi.HWND
 	activate            bool
 	early               bool
@@ -264,6 +295,13 @@ func (h *handover) land() {
 	clear(h.d.landing)
 	h.a.redraw()
 	var parked []winapi.HWND
+	returning := append([]catalog.Window(nil), h.arriving...)
+	for _, w := range h.restoreOnPick {
+		winapi.SetTransitionsDisabled(w.HWND, true)
+		if !slices.ContainsFunc(returning, func(x catalog.Window) bool { return x.HWND == w.HWND }) {
+			returning = append(returning, w)
+		}
+	}
 	for _, w := range h.arriving {
 		// Coming back from outside the desktop, a window is faded in by
 		// DWM; the flight already showed it arrive.
@@ -279,7 +317,7 @@ func (h *handover) land() {
 	// parking service is the sole native-mode restore executor; it also
 	// keeps a durable retry record if a native call fails.
 	restoredByParking := h.a.park.UnparkUnder(h.front, parked...)
-	for _, w := range h.arriving {
+	for _, w := range h.restoreOnPick {
 		if state, ok := h.a.dragRestore[w.HWND]; ok {
 			h.a.restoreCardWindowMode(w.HWND, state, restoredByParking[w.HWND], 0)
 		}
@@ -288,9 +326,8 @@ func (h *handover) land() {
 		ok := winapi.Activate(h.focus)
 		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
 	}
-	arrived := h.arriving
 	after(700*time.Millisecond, func() {
-		for _, w := range arrived {
+		for _, w := range returning {
 			if winapi.IsWindow(w.HWND) {
 				winapi.SetTransitionsDisabled(w.HWND, false)
 			}

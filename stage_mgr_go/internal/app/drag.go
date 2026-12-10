@@ -522,6 +522,15 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					logWindowDragState("handoff/uncloaked-after-park", w.HWND, started, state)
 				}
 			}
+			// The HWND is now at its final parking spot and visible to DWM.
+			// Flush that geometry, then refresh any existing live card
+			// thumbnail with the post-park frame/source coordinates. This
+			// avoids changing the source window's size or disturbing the
+			// registration order by unregistering/re-registering the stack.
+			if parked && a.settings.DWMContinuousCorrection {
+				winapi.DwmFlush()
+				a.refreshCardThumbnailSource(w.HWND)
+			}
 			logWindowDragState("handoff/after-park", w.HWND, started, state)
 			if state != nil && state.stateful() {
 				if a.dragRestore == nil {

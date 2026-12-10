@@ -372,13 +372,16 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, homeRect)
 		}
+		s.logf("native restore: path=unpark hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", w, restoreModeName(state.Mode), homeRect, state.Rect, state.Frame, state.PlacementValid)
 		if restoreWindowState(w, state) {
+			s.logf("native restore: path=unpark hwnd=%x mode=%s result=success", w, restoreModeName(state.Mode))
 			delete(s.restoreOnly, w)
 			if w == h {
 				restored = true
 			}
 			continue
 		}
+		s.logf("native restore: path=unpark hwnd=%x mode=%s result=failed; journal retained", w, restoreModeName(state.Mode))
 		// Preserve a retry/recovery record when the native mode could not
 		// be applied. The card-return transaction can retry it after landing.
 		s.rememberRestore(w, homeRect, state)
@@ -414,12 +417,28 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 	if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 		state = relocateRestoreState(state, home)
 	}
+	s.logf("native restore: path=remembered hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
 	if !restoreWindowState(h, state) {
+		s.logf("native restore: path=remembered hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 		return false
 	}
+	s.logf("native restore: path=remembered hwnd=%x mode=%s result=success", h, restoreModeName(state.Mode))
 	delete(s.restoreOnly, h)
 	s.save()
 	return true
+}
+
+func restoreModeName(mode RestoreMode) string {
+	switch mode {
+	case RestoreModeMaximized:
+		return "maximized"
+	case RestoreModeSnapped:
+		return "snapped"
+	case RestoreModeFullscreen:
+		return "fullscreen"
+	default:
+		return "unknown"
+	}
 }
 
 func (s *Service) rememberRestore(h winapi.HWND, home winapi.Rect, state RestoreState) {

@@ -60,6 +60,9 @@ type RestoreState struct {
 	Placement winapi.WindowPlacementSnapshot
 	PlacementValid bool
 	Rect winapi.Rect
+	// FrameInsets is the per-edge DWM-visible-frame offset from WindowRect,
+	// captured before parking so snapped restore can land in one SetWindowPos.
+	FrameInsets winapi.Rect
 	Frame winapi.Rect
 	Work winapi.Rect
 	Monitor winapi.Rect
@@ -881,11 +884,26 @@ func relocateRestoreState(state RestoreState, home winapi.Rect) RestoreState {
 		state.Frame = targetWork
 	case RestoreModeSnapped:
 		state.Rect = scaleRestoreRect(state.Rect, sourceWork, targetWork)
+		state.FrameInsets = scaleFrameInsets(state.FrameInsets, sourceWork, targetWork)
 	case RestoreModeFullscreen:
 		state.Frame = target.Monitor
 	}
 	state.Work, state.Monitor = target.Work, target.Monitor
 	return state
+}
+
+
+func scaleFrameInsets(insets, from, to winapi.Rect) winapi.Rect {
+	if from.Empty() || to.Empty() {
+		return insets
+	}
+	sx, sy := float64(to.W())/float64(from.W()), float64(to.H())/float64(from.H())
+	return winapi.Rect{
+		Left: int32(float64(insets.Left) * sx),
+		Top: int32(float64(insets.Top) * sy),
+		Right: int32(float64(insets.Right) * sx),
+		Bottom: int32(float64(insets.Bottom) * sy),
+	}
 }
 
 func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {
@@ -925,17 +943,18 @@ func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.Window
 
 func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {}
 
-// snappedOuterForVisibleFrame expands/shifts the Win32 outer rectangle so
-// DWM's visible frame, rather than the invisible resize border, matches target.
-func snappedOuterForVisibleFrame(window, frame, target winapi.Rect) winapi.Rect {
-	if window.Empty() || frame.Empty() || target.Empty() {
-		return window
+// snappedOuterForVisibleFrame converts a desired DWM-visible rectangle to
+// the Win32 outer rectangle using insets captured before the window was parked.
+// Insets are signed edge deltas: FrameBounds edge minus WindowRect edge.
+func snappedOuterForVisibleFrame(target, insets winapi.Rect) winapi.Rect {
+	if target.Empty() {
+		return winapi.Rect{}
 	}
 	return winapi.Rect{
-		Left: window.Left + target.Left - frame.Left,
-		Top: window.Top + target.Top - frame.Top,
-		Right: window.Right + target.Right - frame.Right,
-		Bottom: window.Bottom + target.Bottom - frame.Bottom,
+		Left: target.Left - insets.Left,
+		Top: target.Top - insets.Top,
+		Right: target.Right - insets.Right,
+		Bottom: target.Bottom - insets.Bottom,
 	}
 }
 
@@ -1003,26 +1022,33 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			return false
 		}
 		s.logSnappedRestoreGeometry("before", h, state.Rect)
-		flags := uint32(winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpFrameChanged | winapi.SwpShowWindow)
-		ok := winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(), flags)
+		insets := state.FrameInsets
+		if insets == (winapi.Rect{}) {
+			// Backward compatibility for journals written before FrameInsets
+			// existed. The parked HWND retains its non-client frame geometry.
+			window, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
+			if !window.Empty() && !frame.Empty() {
+				insets = winapi.Rect{
+					Left: frame.Left - window.Left,
+					Top: frame.Top - window.Top,
+					Right: frame.Right - window.Right,
+					Bottom: frame.Bottom - window.Bottom,
+				}
+			}
+		}
+		outer := snappedOuterForVisibleFrame(state.Rect, insets)
+		// No style changed while parked, so SWP_FRAMECHANGED would only force
+		// an unnecessary non-client recalculation. Land once at the precomputed
+		// outer rectangle and let Windows issue its normal size/paint messages.
+		flags := uint32(winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpShowWindow)
+		ok := winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags)
 		if !ok {
-			s.logf("snap restore: hwnd=%x initial set_window_pos=false", h)
+			s.logf("snap restore: hwnd=%x set_window_pos=false outer=%+v insets=%+v", h, outer, insets)
 			return false
 		}
 		winapi.DwmFlush()
-		window, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
-		adjusted := snappedOuterForVisibleFrame(window, frame, state.Rect)
-		if adjusted != window {
-			s.logf("snap restore: hwnd=%x correcting invisible-frame inset outer=%+v adjusted=%+v", h, window, adjusted)
-			ok = winapi.SetWindowPos(h, 0, adjusted.Left, adjusted.Top, adjusted.W(), adjusted.H(), flags)
-			if !ok {
-				s.logf("snap restore: hwnd=%x frame-alignment set_window_pos=false", h)
-				return false
-			}
-			winapi.DwmFlush()
-		}
 		s.logSnappedRestoreGeometry("after", h, state.Rect)
-		s.logf("snap restore: hwnd=%x set_window_pos=true frame_aligned=%v", h, adjusted != window)
+		s.logf("snap restore: hwnd=%x set_window_pos=true outer=%+v insets=%+v", h, outer, insets)
 		return true
 	case RestoreModeFullscreen:
 		if state.Frame.Empty() {

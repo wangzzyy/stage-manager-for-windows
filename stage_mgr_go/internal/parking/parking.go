@@ -829,7 +829,16 @@ func relocateRestoreState(state RestoreState, home winapi.Rect) RestoreState {
 		targetWork = target.Monitor
 	}
 	if state.PlacementValid && !home.Empty() {
-		normal := home
+		// The current HWND may already have been normalized by the drag loop.
+		// Preserve the original restored size from WINDOWPLACEMENT and only
+		// relocate its origin to the replacement monitor.
+		normal := state.Placement.NormalPosition
+		width, height := normal.W(), normal.H()
+		if width <= 0 || height <= 0 {
+			width, height = home.W(), home.H()
+		}
+		normal.Left, normal.Top = home.Left, home.Top
+		normal.Right, normal.Bottom = normal.Left+width, normal.Top+height
 		if !state.ToolWindow {
 			normal = normal.Offset(target.Monitor.Left-target.Work.Left, target.Monitor.Top-target.Work.Top)
 		}

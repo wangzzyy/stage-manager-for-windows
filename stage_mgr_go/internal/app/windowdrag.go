@@ -20,6 +20,7 @@ const (
 type windowDragSnapshot struct {
 	mode windowDragMode
 	frame winapi.Rect
+	frameInsets winapi.Rect
 	home winapi.Rect
 	snap winapi.Rect
 	placement winapi.WindowPlacementSnapshot
@@ -40,9 +41,17 @@ func preferCachedDragSnapshot(current, cached windowDragSnapshot, hasCached bool
 }
 
 func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
+	window := winapi.WindowRect(h)
+	frame := winapi.FrameBounds(h)
 	s := windowDragSnapshot{
-		frame: winapi.FrameBounds(h),
-		monitor: winapi.MonitorInfo(winapi.MonitorFromRect(winapi.FrameBounds(h))),
+		frame: frame,
+		frameInsets: winapi.Rect{
+			Left: frame.Left - window.Left,
+			Top: frame.Top - window.Top,
+			Right: frame.Right - window.Right,
+			Bottom: frame.Bottom - window.Bottom,
+		},
+		monitor: winapi.MonitorInfo(winapi.MonitorFromRect(frame)),
 		toolWindow: winapi.ExStyle(h)&winapi.WsExToolWindow != 0,
 	}
 	s.placement, s.placementValid = winapi.CaptureWindowPlacement(h)
@@ -166,6 +175,7 @@ func (s windowDragSnapshot) onDisplay(target winapi.Monitor) windowDragSnapshot 
 	case windowDragSnapped:
 		out.frame = scaleDragRect(s.frame, sourceWork, targetWork)
 		out.snap = out.frame
+		out.frameInsets = parkingScaleFrameInsets(s.frameInsets, sourceWork, targetWork)
 	}
 	if out.placementValid {
 		out.placement.NormalPosition = placementWorkspaceRect(out.home, target, out.toolWindow)
@@ -179,6 +189,7 @@ func (s windowDragSnapshot) parkingState() parking.RestoreState {
 		Placement: s.placement,
 		PlacementValid: s.placementValid,
 		Frame: s.frame,
+		FrameInsets: s.frameInsets,
 		Work: s.monitor.Work,
 		Monitor: s.monitor.Monitor,
 		ToolWindow: s.toolWindow,

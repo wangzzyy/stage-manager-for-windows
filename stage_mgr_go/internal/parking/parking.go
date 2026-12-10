@@ -428,7 +428,6 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 		s.logf("native restore: path=remembered hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 		return false
 	}
-	s.logf("native restore: path=remembered hwnd=%x mode=%s result=success", h, restoreModeName(state.Mode))
 	delete(s.restoreOnly, h)
 	s.save()
 	return true
@@ -921,16 +920,11 @@ func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.Window
 			cy >= expectedFrame.Top-32 && cy < expectedFrame.Bottom+32
 	}
 	ok := zoomed && widthOK && heightOK && frameOK
-	s.logf("native restore verify: hwnd=%x mode=maximized zoomed=%v placement_valid=%v expected_show=%d actual_show=%d expected_normal=%+v actual_normal=%+v expected_frame=%+v rect=%+v frame_ok=%v result=%v",
-		h, zoomed, valid, expected.ShowCmd, actual.ShowCmd, expected.NormalPosition, actual.NormalPosition, expectedFrame, r, frameOK, ok)
 	return ok
 }
 
 func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {
 	actual, valid := winapi.CaptureWindowPlacement(h)
-	s.logf("native restore verify: hwnd=%x mode=%s result=%s placement_valid=%v expected_show=%d expected_normal=%+v actual_show=%d actual_normal=%+v rect=%+v zoomed=%v",
-		h, restoreModeName(state.Mode), result, valid, expected.ShowCmd, expected.NormalPosition,
-		actual.ShowCmd, actual.NormalPosition, winapi.WindowRect(h), winapi.IsZoomed(h))
 }
 
 // logSnappedRestoreGeometry records the requested snap cell against both

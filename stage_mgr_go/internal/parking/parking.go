@@ -368,7 +368,12 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		homeRect := p.Home.Offset(shiftX, shiftY)
 		homePoint := reachable(homeRect)
 		if p.Restore == nil {
+			before := winapi.WindowRect(w)
+			s.logf("restore-trace phase=ordinary-unpark-before hwnd=%x visible=%v cloaked=%v window=%+v home=%+v",
+				w, winapi.IsWindowVisible(w), winapi.IsCloaked(w), before, homePoint)
 			s.sendHome(w, homePoint)
+			s.logf("restore-trace phase=ordinary-unpark-after hwnd=%x visible=%v cloaked=%v window=%+v target=%+v",
+				w, winapi.IsWindowVisible(w), winapi.IsCloaked(w), winapi.WindowRect(w), homePoint)
 			delete(s.restoreOnly, w)
 			continue
 		}

@@ -8,13 +8,23 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
-func TestSnappedOuterForVisibleFrameCompensatesInvisibleBorders(t *testing.T) {
-	window := winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}
-	frame := winapi.Rect{Left: 968, Top: 0, Right: 1912, Bottom: 1072}
+func TestSnappedOuterForVisibleFrameUsesCapturedInsets(t *testing.T) {
 	target := winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}
+	// DWM frame is inset 8px from the left, right, and bottom edges.
+	insets := winapi.Rect{Left: 8, Top: 0, Right: -8, Bottom: -8}
 	want := winapi.Rect{Left: 952, Top: 0, Right: 1928, Bottom: 1088}
-	if got := snappedOuterForVisibleFrame(window, frame, target); got != want {
+	if got := snappedOuterForVisibleFrame(target, insets); got != want {
 		t.Fatalf("snappedOuterForVisibleFrame() = %+v, want %+v", got, want)
+	}
+}
+
+func TestScaleFrameInsetsForDisplay(t *testing.T) {
+	insets := winapi.Rect{Left: 8, Top: 0, Right: -8, Bottom: -8}
+	from := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	to := winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 540}
+	want := winapi.Rect{Left: 4, Top: 0, Right: -4, Bottom: -4}
+	if got := scaleFrameInsets(insets, from, to); got != want {
+		t.Fatalf("scaleFrameInsets() = %+v, want %+v", got, want)
 	}
 }
 

@@ -7,6 +7,37 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
+
+func TestPreferCachedDragSnapshotOverTransientStatefulRead(t *testing.T) {
+	cached := windowDragSnapshot{
+		mode: windowDragMaximized,
+		home: winapi.Rect{Left: 200, Top: 120, Right: 1000, Bottom: 720},
+		frame: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1042},
+		placement: winapi.WindowPlacementSnapshot{
+			ShowCmd: 3,
+			NormalPosition: winapi.Rect{Left: 200, Top: 80, Right: 1000, Bottom: 680},
+		},
+		placementValid: true,
+	}
+	transient := windowDragSnapshot{
+		mode: windowDragMaximized,
+		home: winapi.Rect{Left: -9, Top: -9, Right: 1929, Bottom: 1089},
+		frame: cached.frame,
+		placement: winapi.WindowPlacementSnapshot{
+			ShowCmd: 3,
+			NormalPosition: winapi.Rect{Left: -9, Top: -9, Right: 1929, Bottom: 1089},
+		},
+		placementValid: true,
+	}
+	got := preferCachedDragSnapshot(transient, cached, true)
+	if got.home != cached.home || got.placement != cached.placement {
+		t.Fatalf("preferred snapshot = %#v, want cached pre-drag snapshot %#v", got, cached)
+	}
+	if got := preferCachedDragSnapshot(transient, cached, false); got.home != transient.home {
+		t.Fatalf("without cached snapshot, got home %#v, want transient %#v", got.home, transient.home)
+	}
+}
+
 func TestSnappedFrameRecognizesCommonWindowsLayouts(t *testing.T) {
 	work := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 	cases := []struct {

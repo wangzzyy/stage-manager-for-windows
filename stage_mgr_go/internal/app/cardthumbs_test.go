@@ -8,6 +8,25 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestCardThumbnailSourceBoundsUsesLiveWindowCoordinates(t *testing.T) {
+	window := winapi.Rect{Left: -1920, Top: 40, Right: 0, Bottom: 1120}
+	frame := winapi.Rect{Left: -1912, Top: 48, Right: -8, Bottom: 1112}
+	got, ok := cardThumbnailSourceBounds(frame, window)
+	want := winapi.Rect{Left: 8, Top: 8, Right: 1912, Bottom: 1072}
+	if !ok || got != want {
+		t.Fatalf("cardThumbnailSourceBounds() = %+v, %v; want %+v, true", got, ok, want)
+	}
+}
+
+func TestCardThumbnailSourceBoundsFallsBackToWindowRect(t *testing.T) {
+	window := winapi.Rect{Left: -1280, Top: 0, Right: 0, Bottom: 800}
+	got, ok := cardThumbnailSourceBounds(winapi.Rect{}, window)
+	want := winapi.Rect{Right: 1280, Bottom: 800}
+	if !ok || got != want {
+		t.Fatalf("cardThumbnailSourceBounds() = %+v, %v; want %+v, true", got, ok, want)
+	}
+}
+
 func TestCardThumbnailBlendTargetPreservesTiltedAngleThreshold(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

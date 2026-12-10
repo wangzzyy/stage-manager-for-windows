@@ -923,9 +923,7 @@ func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.Window
 	return ok
 }
 
-func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {
-	actual, valid := winapi.CaptureWindowPlacement(h)
-}
+func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {}
 
 // logSnappedRestoreGeometry records the requested snap cell against both
 // Win32's outer rectangle and DWM's visible frame. The difference identifies

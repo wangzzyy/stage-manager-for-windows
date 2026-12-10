@@ -140,6 +140,19 @@ func snappedFrame(r, work winapi.Rect) bool {
 
 func windowDragAbs32(v int32) int32 { if v < 0 { return -v }; return v }
 
+func scaleWindowFrameInsets(insets, from, to winapi.Rect) winapi.Rect {
+	if from.Empty() || to.Empty() {
+		return insets
+	}
+	sx, sy := float64(to.W())/float64(from.W()), float64(to.H())/float64(from.H())
+	return winapi.Rect{
+		Left: int32(float64(insets.Left) * sx),
+		Top: int32(float64(insets.Top) * sy),
+		Right: int32(float64(insets.Right) * sx),
+		Bottom: int32(float64(insets.Bottom) * sy),
+	}
+}
+
 func scaleDragRect(r, from, to winapi.Rect) winapi.Rect {
 	if r.Empty() || from.Empty() || to.Empty() {
 		return r
@@ -175,7 +188,7 @@ func (s windowDragSnapshot) onDisplay(target winapi.Monitor) windowDragSnapshot 
 	case windowDragSnapped:
 		out.frame = scaleDragRect(s.frame, sourceWork, targetWork)
 		out.snap = out.frame
-		out.frameInsets = parkingScaleFrameInsets(s.frameInsets, sourceWork, targetWork)
+		out.frameInsets = scaleWindowFrameInsets(s.frameInsets, sourceWork, targetWork)
 	}
 	if out.placementValid {
 		out.placement.NormalPosition = placementWorkspaceRect(out.home, target, out.toolWindow)

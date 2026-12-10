@@ -363,14 +363,23 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		delete(s.parked, w)
 		homeRect := p.Home.Offset(shiftX, shiftY)
 		homePoint := reachable(homeRect)
-		s.sendHome(w, homePoint)
 		if p.Restore == nil {
+			s.sendHome(w, homePoint)
 			delete(s.restoreOnly, w)
 			continue
 		}
 		state := *p.Restore
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, homeRect)
+		}
+		// SetWindowPos on an already-maximized HWND moves its maximized
+		// frame as though it were an ordinary window. SetWindowPlacement
+		// must own the return for this mode so Windows recalculates the
+		// maximized frame against the monitor recorded in the placement.
+		// Sending it to home first can leave IsZoomed=true while the frame
+		// remains offset by the old drag-loop position.
+		if state.Mode != RestoreModeMaximized || !state.PlacementValid {
+			s.sendHome(w, homePoint)
 		}
 		s.logf("native restore: path=unpark hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", w, restoreModeName(state.Mode), homeRect, state.Rect, state.Frame, state.PlacementValid)
 		if s.restoreWindowState(w, state) {

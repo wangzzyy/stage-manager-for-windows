@@ -28,6 +28,17 @@ type windowDragSnapshot struct {
 	toolWindow bool
 }
 
+// preferCachedDragSnapshot keeps the last stable pre-drag mode snapshot.
+// Windows can update WINDOWPLACEMENT during the first caption-drag messages,
+// so a fresh read at MOVE-SIZE-START may already contain the transient
+// drag-restored rectangle even while IsZoomed/ShowCmd still look maximized.
+func preferCachedDragSnapshot(current, cached windowDragSnapshot, hasCached bool) windowDragSnapshot {
+	if hasCached && cached.stateful() {
+		return cached
+	}
+	return current
+}
+
 func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 	s := windowDragSnapshot{
 		frame: winapi.FrameBounds(h),

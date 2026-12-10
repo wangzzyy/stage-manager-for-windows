@@ -988,6 +988,10 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	if !winapi.IsWindow(h) || state.Mode == 0 {
 		return false
 	}
+	if state.Mode == RestoreModeSnapped && state.Rect.Empty() {
+		s.logf("snap restore: hwnd=%x rejected: empty target=%+v", h, state.Rect)
+		return false
+	}
 	placement := state.Placement
 	// A snapped window's live rectangle is restored separately below, but
 	// Windows also needs its pre-drag NormalPosition for the next title-bar
@@ -1056,10 +1060,6 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		}
 		return true
 	case RestoreModeSnapped:
-		if state.Rect.Empty() {
-			s.logf("snap restore: hwnd=%x rejected: empty target=%+v", h, state.Rect)
-			return false
-		}
 		s.logSnappedRestoreGeometry("before", h, state.Rect)
 		insets := state.FrameInsets
 		if insets == (winapi.Rect{}) {
@@ -1083,6 +1083,10 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		ok := winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags)
 		if !ok {
 			s.logf("snap restore: hwnd=%x set_window_pos=false outer=%+v insets=%+v", h, outer, insets)
+			if temporaryCloak {
+				winapi.DwmFlush()
+				winapi.SetCloaked(h, false)
+			}
 			return false
 		}
 		winapi.DwmFlush()

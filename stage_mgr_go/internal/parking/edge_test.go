@@ -8,6 +8,16 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
+func TestSnappedOuterForVisibleFrameCompensatesInvisibleBorders(t *testing.T) {
+	window := winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}
+	frame := winapi.Rect{Left: 968, Top: 0, Right: 1912, Bottom: 1072}
+	target := winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}
+	want := winapi.Rect{Left: 952, Top: 0, Right: 1928, Bottom: 1088}
+	if got := snappedOuterForVisibleFrame(window, frame, target); got != want {
+		t.Fatalf("snappedOuterForVisibleFrame() = %+v, want %+v", got, want)
+	}
+}
+
 func TestEdgeSpotLeavesTwoPixelsVisible(t *testing.T) {
 	display := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 	home := winapi.Rect{Left: 300, Top: 120, Right: 1300, Bottom: 820}

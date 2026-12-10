@@ -1003,7 +1003,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			return false
 		}
 		s.logSnappedRestoreGeometry("before", h, state.Rect)
-		flags := winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpFrameChanged | winapi.SwpShowWindow
+		flags := uint32(winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpFrameChanged | winapi.SwpShowWindow)
 		ok := winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(), flags)
 		if !ok {
 			s.logf("snap restore: hwnd=%x initial set_window_pos=false", h)

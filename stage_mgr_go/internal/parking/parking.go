@@ -325,21 +325,10 @@ func (s *Service) Unpark(hs ...winapi.HWND) { s.UnparkUnder(0, hs...) }
 // UnparkUnder brings windows home and reapplies any journaled native mode.
 // The returned map identifies HWNDs whose saved mode was restored here.
 func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) map[winapi.HWND]bool {
-	return s.unparkUnder(front, true, hs...)
-}
-
-// UnparkUnderDeferredRestore is used by the card-return transaction. It
-// brings HWNDs home but leaves their native-mode journal pending so the
-// caller can coordinate restoration with the flight/card handoff.
-func (s *Service) UnparkUnderDeferredRestore(front winapi.HWND, hs ...winapi.HWND) map[winapi.HWND]bool {
-	return s.unparkUnder(front, false, hs...)
-}
-
-func (s *Service) unparkUnder(front winapi.HWND, restore bool, hs ...winapi.HWND) map[winapi.HWND]bool {
 	restored := make(map[winapi.HWND]bool)
 	var home []winapi.HWND
 	for _, h := range hs {
-		ok, stateRestored := s.unpark(h, restore)
+		ok, stateRestored := s.unpark(h)
 		if ok {
 			home = append(home, h)
 		}
@@ -358,7 +347,7 @@ func (s *Service) unparkUnder(front winapi.HWND, restore bool, hs ...winapi.HWND
 	return restored
 }
 
-func (s *Service) unpark(h winapi.HWND, restore bool) (bool, bool) {
+func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 	root, ok := s.parked[h]
 	if !ok {
 		return false, false
@@ -383,15 +372,15 @@ func (s *Service) unpark(h winapi.HWND, restore bool) (bool, bool) {
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, homeRect)
 		}
-		if restore && restoreWindowState(w, state) {
+		if restoreWindowState(w, state) {
 			delete(s.restoreOnly, w)
 			if w == h {
 				restored = true
 			}
 			continue
 		}
-		// Preserve a retry/recovery record if the native mode could not be
-		// applied now, or if the caller owns the post-flight restore.
+		// Preserve a retry/recovery record when the native mode could not
+		// be applied. The card-return transaction can retry it after landing.
 		s.rememberRestore(w, homeRect, state)
 	}
 	// A dialog opened while its owner was parked was placed next to the

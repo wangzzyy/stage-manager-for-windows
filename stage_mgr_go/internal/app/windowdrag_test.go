@@ -102,6 +102,7 @@ func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 			},
 			mode: parking.RestoreModeSnapped,
 			rect: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+			frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
 		},
 		{
 			name: "fullscreen",

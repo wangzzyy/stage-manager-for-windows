@@ -437,6 +437,13 @@ func (a *App) stripUnder(p winapi.Point) *display {
 // native move loop has already ended; for an in-drag handoff it is cancelled
 // only after the flight layer has drawn its first frame over the real window.
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, state *windowDragSnapshot, session *drag) {
+	// Ordinary windows retain the pre-rewrite handoff when live thumbnails
+	// are disabled. Stateful windows always use the protected handoff below:
+	// their native mode can be normalized while Windows unwinds the move loop.
+	if (state == nil || !state.stateful()) && !a.settings.DWMContinuousCorrection {
+		a.sendDraggedToStripLegacy(d, w, next, home, origin, cancelMove, session)
+		return
+	}
 	debugf("%q prepared for direct strip-card handoff", w.Title)
 	started := time.Now()
 	if session != nil && !session.started.IsZero() { started = session.started }
@@ -728,6 +735,112 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	} else {
 		launchFromCapture()
 	}
+}
+
+// sendDraggedToStripLegacy preserves the original ordinary-window handoff.
+// It deliberately keeps the old capture/park ordering when live thumbnails
+// are disabled; stateful windows and live-thumbnail ordinary windows use the
+// newer protected transaction above.
+func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, session *drag) {
+	debugf("%q prepared for legacy strip-card handoff", w.Title)
+	previousStage := a.heading(d)
+	from := poseOf(origin)
+	key := a.groupKey(w)
+	card := d.card(key)
+	rollback := func() {
+		d.model.Switch(previousStage, time.Now())
+		card.externalLayer, card.externalPresented, card.externalAnimating = false, false, false
+		if d.strip != nil {
+			d.strip.setDragging(false)
+			d.strip.win.Invalidate()
+		}
+		a.setCardDrag(nil)
+		if a.flights != nil {
+			a.flights.endDrag(d, 0)
+		}
+		if session != nil {
+			session.toStrip = false
+			if session.nativeEnded {
+				if a.drag == session {
+					a.drag = nil
+				}
+			} else {
+				a.drag = session
+			}
+		}
+		a.windows = a.cat.Windows()
+		a.refresh()
+		a.redraw()
+	}
+
+	handoff := func(done func(bool)) {
+		// Match the pre-rewrite ordinary-window path: cancel the native move
+		// loop synchronously after the first covering flight frame, then park
+		// through the original asynchronous parking path.
+		liveWindow := winapi.WindowRect(w.HWND)
+		liveFrame := winapi.FrameBounds(w.HWND)
+		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
+			debugf("legacy drag into card: could not end native move loop for %v", w.HWND)
+			done(false)
+			return
+		}
+		if cancelMove && !liveWindow.Empty() {
+			if now := winapi.WindowRect(w.HWND); now != liveWindow {
+				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
+					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+			}
+		}
+		if cancelMove && !liveFrame.Empty() && d != nil {
+			fit := winapi.FitInto(liveFrame, d.mon.Handle)
+			dx, dy := fit.Left-liveFrame.Left, fit.Top-liveFrame.Top
+			if dx != 0 || dy != 0 {
+				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left+dx, liveWindow.Top+dy, 0, 0,
+					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				winapi.DwmFlush()
+				if d.strip != nil {
+					d.strip.dropCardThumbnails(key)
+				}
+			}
+		}
+		parked := false
+		if a.settings.HideInactive {
+			parked = a.parkWindow(w.HWND, false)
+			if parked {
+				a.park.Rehome(w.HWND, home)
+			}
+		}
+		if !parked {
+			winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
+				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+			if a.settings.HideInactive {
+				debugf("legacy drag into card: could not park real window %v; restored it at its home", w.HWND)
+			}
+		}
+		done(true)
+	}
+
+	d.model.Switch(next, time.Now())
+	card.externalLayer = true
+	card.externalPresented = false
+	card.externalAnimating = false
+	card.externalFrom = pose{}
+	card.externalStarted = time.Time{}
+	a.windows = a.cat.Windows()
+	a.refresh()
+
+	startFlight := func() bool {
+		return a.flights != nil && a.flights.dragIntoCard(d, w, from, handoff, rollback)
+	}
+	// Keep the original single capture attempt and timeout. captureActive is
+	// used because this explicit handoff is allowed to capture the HWND while
+	// its native move loop is still active.
+	a.media.captureActive([]winapi.HWND{w.HWND}, true, false, 300*time.Millisecond, func() {
+		if !startFlight() {
+			rollback()
+			debugf("legacy drag into card: capture produced no drawable animation; rolled back")
+		}
+		a.redraw()
+	})
 }
 
 // sendToStrip takes the app of a window dragged into a display's strip off

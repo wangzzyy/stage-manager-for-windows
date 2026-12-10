@@ -996,25 +996,23 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		return false
 	}
 	placement := state.Placement
-	// A snapped window's live rectangle is restored separately below, but
-	// Windows also needs its pre-drag NormalPosition for the next title-bar
-	// maximize/restore cycle. SetWindowPlacement moves the live HWND to that
-	// normal rectangle, so keep the intermediate frame out of composition
-	// until the exact snap rectangle has been applied.
-	wasCloaked := false
-	temporaryCloak := false
+	// SetWindowPlacement must update NormalPosition for the next
+	// title-bar maximize/restore cycle, but it also moves the live HWND to
+	// that normal rectangle. Suppress composition with the same temporary
+	// layered-alpha mechanism used during drag handoff, then reveal only after
+	// the exact snapped rectangle has been applied. Unlike DWM cloak this
+	// does not depend on the window's desktop-cloak state.
+	temporaryAlpha := false
 	if state.Mode == RestoreModeSnapped && state.PlacementValid {
-		wasCloaked = winapi.IsCloaked(h)
-		if !wasCloaked {
-			temporaryCloak = winapi.SetCloaked(h, true)
+		temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
+		s.logRestoreTrace("snap-alpha-requested", h, state, fmt.Sprintf("temporary=%v", temporaryAlpha))
+		if !temporaryAlpha {
+			s.logRestoreTrace("snap-alpha-failed", h, state, "cannot safely suppress layered HWND")
+			return false
 		}
-		s.logRestoreTrace("snap-cloak-requested", h, state, fmt.Sprintf("was=%v temporary=%v", wasCloaked, temporaryCloak))
 		if !winapi.SetWindowPlacementSnapshot(h, snappedNormalPlacement(placement)) {
 			s.logRestoreTrace("snap-placement-failed", h, state, "SetWindowPlacement=false")
-			if temporaryCloak {
-				winapi.DwmFlush()
-				winapi.SetCloaked(h, false)
-			}
+			winapi.RestoreTemporaryWindowAlpha(h)
 			return false
 		}
 		s.logRestoreTrace("snap-placement-applied", h, state, "SetWindowPlacement=true")
@@ -1084,19 +1082,17 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		ok := winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags)
 		if !ok {
 			s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
-			if temporaryCloak {
-				winapi.DwmFlush()
-				winapi.SetCloaked(h, false)
+			if temporaryAlpha {
+				winapi.RestoreTemporaryWindowAlpha(h)
 			}
 			return false
 		}
-		winapi.DwmFlush()
-		if temporaryCloak {
+		// Wait until DWM has composed the window at its final snapped
+		// rectangle before restoring its original non-layered rendering mode.
+		if temporaryAlpha {
 			winapi.DwmFlush()
-			if !winapi.SetCloaked(h, false) {
-				s.logRestoreTrace("snap-uncloak-failed", h, state, "SetCloaked=false")
-				return false
-			}
+			winapi.RestoreTemporaryWindowAlpha(h)
+			winapi.DwmFlush()
 		}
 		s.logRestoreTrace("snap-restored", h, state, "success")
 		return true

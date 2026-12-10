@@ -950,6 +950,13 @@ func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.Window
 
 func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {}
 
+// snappedNormalPlacement keeps the original restored position available to
+// Windows after the visible snapped frame is applied.
+func snappedNormalPlacement(snapshot winapi.WindowPlacementSnapshot) winapi.WindowPlacementSnapshot {
+	snapshot.ShowCmd = 1 // SW_SHOWNORMAL
+	return snapshot
+}
+
 // snappedOuterForVisibleFrame converts a desired DWM-visible rectangle to
 // the Win32 outer rectangle using insets captured before the window was parked.
 // Insets are signed edge deltas: FrameBounds edge minus WindowRect edge.
@@ -982,6 +989,27 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		return false
 	}
 	placement := state.Placement
+	// A snapped window's live rectangle is restored separately below, but
+	// Windows also needs its pre-drag NormalPosition for the next title-bar
+	// maximize/restore cycle. SetWindowPlacement moves the live HWND to that
+	// normal rectangle, so keep the intermediate frame out of composition
+	// until the exact snap rectangle has been applied.
+	wasCloaked := false
+	temporaryCloak := false
+	if state.Mode == RestoreModeSnapped && state.PlacementValid {
+		wasCloaked = winapi.IsCloaked(h)
+		if !wasCloaked {
+			temporaryCloak = winapi.SetCloaked(h, true)
+		}
+		if !winapi.SetWindowPlacementSnapshot(h, snappedNormalPlacement(placement)) {
+			s.logf("snap restore: hwnd=%x set saved normal placement failed; target=%+v", h, placement.NormalPosition)
+			if temporaryCloak {
+				winapi.DwmFlush()
+				winapi.SetCloaked(h, false)
+			}
+			return false
+		}
+	}
 	if state.PlacementValid {
 		if state.Mode == RestoreModeMaximized {
 			// First restore the saved normal placement while the HWND is still
@@ -1060,6 +1088,13 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		winapi.DwmFlush()
 		s.logSnappedRestoreGeometry("after", h, state.Rect)
 		s.logf("snap restore: hwnd=%x set_window_pos=true outer=%+v insets=%+v", h, outer, insets)
+		if temporaryCloak {
+			winapi.DwmFlush()
+			if !winapi.SetCloaked(h, false) {
+				s.logf("snap restore: hwnd=%x could not remove temporary DWM cloak", h)
+				return false
+			}
+		}
 		return true
 	case RestoreModeFullscreen:
 		if state.Frame.Empty() {

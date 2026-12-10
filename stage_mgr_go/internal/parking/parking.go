@@ -899,7 +899,7 @@ func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {
 // verifyMaximizedPlacement checks the observable native state after
 // SetWindowPlacement. A successful API return is not enough: apps can finish
 // unwinding a caption-drag loop and overwrite the requested show state.
-func (s *Service) verifyMaximizedPlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot) bool {
+func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.WindowPlacementSnapshot) bool {
 	actual, valid := winapi.CaptureWindowPlacement(h)
 	zoomed := winapi.IsZoomed(h)
 	r := winapi.WindowRect(h)
@@ -940,7 +940,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			// SetWindowPlacement can succeed while the target app's move-loop
 			// unwind subsequently leaves the HWND in its restored state. Verify
 			// the native result instead of treating the API return as a commit.
-			if !s.verifyMaximizedPlacement(h, state, placement) {
+			if !s.verifyMaximizedPlacement(h, placement) {
 				return false
 			}
 		}

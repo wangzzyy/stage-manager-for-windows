@@ -356,6 +356,7 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 	if a.drag != nil && a.drag.h == h {
 		return
 	}
+	debugf("card restore: attempt hwnd=%x mode=%d attempt=%d already_restored=%v", h, state.mode, attempt+1, alreadyRestored)
 	// If the original display disappeared while the card was parked, adapt
 	// the saved normal placement and visible mode to the nearest live monitor.
 	target := winapi.MonitorInfo(winapi.MonitorFromRect(state.home))
@@ -385,6 +386,7 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 		a.park.RememberRestoreState(h, state.home, state.parkingState())
 	}
 	if attempt < 3 {
+		debugf("card restore: retry scheduled hwnd=%x mode=%d next_attempt=%d delay=90ms", h, state.mode, attempt+2)
 		after(90*time.Millisecond, func() {
 			current, ok := a.dragRestore[h]
 			if !ok || current.mode != state.mode || current.home != state.home {

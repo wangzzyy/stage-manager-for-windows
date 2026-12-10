@@ -381,9 +381,7 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		if state.Mode != RestoreModeMaximized || !state.PlacementValid {
 			s.sendHome(w, homePoint)
 		}
-		s.logf("native restore: path=unpark hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", w, restoreModeName(state.Mode), homeRect, state.Rect, state.Frame, state.PlacementValid)
 		if s.restoreWindowState(w, state) {
-			s.logf("native restore: path=unpark hwnd=%x mode=%s result=success", w, restoreModeName(state.Mode))
 			delete(s.restoreOnly, w)
 			if w == h {
 				restored = true
@@ -426,7 +424,6 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 	if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 		state = relocateRestoreState(state, home)
 	}
-	s.logf("native restore: path=remembered hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
 	if !s.restoreWindowState(h, state) {
 		s.logf("native restore: path=remembered hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 		return false
@@ -936,6 +933,18 @@ func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expecte
 		actual.ShowCmd, actual.NormalPosition, winapi.WindowRect(h), winapi.IsZoomed(h))
 }
 
+// logSnappedRestoreGeometry records the requested snap cell against both
+// Win32's outer rectangle and DWM's visible frame. The difference identifies
+// whether an edge gap comes from placement or from invisible frame borders.
+func (s *Service) logSnappedRestoreGeometry(phase string, h winapi.HWND, target winapi.Rect) {
+	window := winapi.WindowRect(h)
+	frame := winapi.FrameBounds(h)
+	s.logf("snap restore geometry: phase=%s hwnd=%x target=%+v window=%+v frame=%+v delta_window={L:%d T:%d R:%d B:%d} delta_frame={L:%d T:%d R:%d B:%d}",
+		phase, h, target, window, frame,
+		window.Left-target.Left, window.Top-target.Top, window.Right-target.Right, window.Bottom-target.Bottom,
+		frame.Left-target.Left, frame.Top-target.Top, frame.Right-target.Right, frame.Bottom-target.Bottom)
+}
+
 func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	if !winapi.IsWindow(h) || state.Mode == 0 {
 		return false
@@ -984,10 +993,16 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		return true
 	case RestoreModeSnapped:
 		if state.Rect.Empty() {
+			s.logf("snap restore: hwnd=%x rejected: empty target=%+v", h, state.Rect)
 			return false
 		}
-		return winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(),
+		s.logSnappedRestoreGeometry("before", h, state.Rect)
+		ok := winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(),
 			winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
+		winapi.DwmFlush()
+		s.logSnappedRestoreGeometry("after", h, state.Rect)
+		s.logf("snap restore: hwnd=%x set_window_pos=%v", h, ok)
+		return ok
 	case RestoreModeFullscreen:
 		if state.Frame.Empty() {
 			return false

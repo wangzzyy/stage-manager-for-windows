@@ -1003,7 +1003,9 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	// the exact snapped rectangle has been applied. Unlike DWM cloak this
 	// does not depend on the window's desktop-cloak state.
 	temporaryAlpha := false
+	var suppressedFrom winapi.Rect
 	if state.Mode == RestoreModeSnapped && state.PlacementValid {
+		suppressedFrom = winapi.WindowRect(h)
 		temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
 		s.logRestoreTrace("snap-alpha-requested", h, state, fmt.Sprintf("temporary=%v", temporaryAlpha))
 		if !temporaryAlpha {
@@ -1083,6 +1085,12 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		if !ok {
 			s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
 			if temporaryAlpha {
+				// Do not reveal the intermediate NormalPosition if the snap
+				// move fails. Put the HWND back where it was parked first.
+				winapi.SetWindowPos(h, 0, suppressedFrom.Left, suppressedFrom.Top,
+					suppressedFrom.W(), suppressedFrom.H(),
+					winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				winapi.DwmFlush()
 				winapi.RestoreTemporaryWindowAlpha(h)
 			}
 			return false

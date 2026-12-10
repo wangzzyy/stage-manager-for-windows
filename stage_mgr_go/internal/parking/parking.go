@@ -381,7 +381,10 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		// maximized frame against the monitor recorded in the placement.
 		// Sending it to home first can leave IsZoomed=true while the frame
 		// remains offset by the old drag-loop position.
-		if state.Mode != RestoreModeMaximized || !state.PlacementValid {
+		// A snapped restore computes the Win32 outer rectangle directly from
+		// its saved visible frame and insets, so it can land from the parking
+		// position without an intermediate home move.
+		if state.Mode != RestoreModeMaximized && state.Mode != RestoreModeSnapped {
 			s.sendHome(w, homePoint)
 		}
 		if s.restoreWindowState(w, state) {
@@ -417,13 +420,15 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 	}
 	r := winapi.WindowRect(h)
 	home := onDesktop(winapi.Rect{Left:e.HomeX, Top:e.HomeY, Right:e.HomeX+r.W(), Bottom:e.HomeY+r.H()})
-	if r.Left != home.Left || r.Top != home.Top {
+	state := *e.Restore
+	// Snapped state has an exact visible target; restore it directly rather
+	// than first moving to the ordinary home and then snapping a second time.
+	if state.Mode != RestoreModeSnapped && (r.Left != home.Left || r.Top != home.Top) {
 		if !winapi.SetWindowPos(h, 0, home.Left, home.Top, 0, 0,
 			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate) {
 			return false
 		}
 	}
-	state := *e.Restore
 	if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 		state = relocateRestoreState(state, home)
 	}
@@ -995,7 +1000,11 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			if !s.verifyMaximizedPlacement(h, placement, state.Frame) {
 				return false
 			}
-		} else {
+			} else if state.Mode != RestoreModeSnapped {
+			// A snapped window is already in normal show state. Applying its
+			// WINDOWPLACEMENT first can move/resize it before the final snap
+			// geometry, causing two client-size transitions. Its one SetWindowPos
+			// below owns both the landing and final size.
 			placement.ShowCmd = 1 // SW_SHOWNORMAL
 			if !winapi.SetWindowPlacementSnapshot(h, placement) {
 				s.logRestorePlacement(h, state, placement, "set-window-placement-failed")

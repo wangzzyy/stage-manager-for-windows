@@ -908,15 +908,24 @@ func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {
 // verifyMaximizedPlacement checks the observable native state after
 // SetWindowPlacement. A successful API return is not enough: apps can finish
 // unwinding a caption-drag loop and overwrite the requested show state.
-func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.WindowPlacementSnapshot) bool {
+func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.WindowPlacementSnapshot, expectedFrame winapi.Rect) bool {
 	actual, valid := winapi.CaptureWindowPlacement(h)
 	zoomed := winapi.IsZoomed(h)
 	r := winapi.WindowRect(h)
 	widthOK := valid && actual.NormalPosition.W() == expected.NormalPosition.W()
 	heightOK := valid && actual.NormalPosition.H() == expected.NormalPosition.H()
-	ok := zoomed && widthOK && heightOK
-	s.logf("native restore verify: hwnd=%x mode=maximized zoomed=%v placement_valid=%v expected_show=%d actual_show=%d expected_normal=%+v actual_normal=%+v rect=%+v result=%v",
-		h, zoomed, valid, expected.ShowCmd, actual.ShowCmd, expected.NormalPosition, actual.NormalPosition, r, ok)
+	// A maximized HWND can still report IsZoomed while its frame remains at
+	// the off-screen parking coordinate. Require the live frame to overlap
+	// the target monitor instead of treating the show command as sufficient.
+	frameOK := false
+	if !expectedFrame.Empty() && !r.Empty() {
+		cx, cy := r.Left+r.W()/2, r.Top+r.H()/2
+		frameOK = cx >= expectedFrame.Left-32 && cx < expectedFrame.Right+32 &&
+			cy >= expectedFrame.Top-32 && cy < expectedFrame.Bottom+32
+	}
+	ok := zoomed && widthOK && heightOK && frameOK
+	s.logf("native restore verify: hwnd=%x mode=maximized zoomed=%v placement_valid=%v expected_show=%d actual_show=%d expected_normal=%+v actual_normal=%+v expected_frame=%+v rect=%+v frame_ok=%v result=%v",
+		h, zoomed, valid, expected.ShowCmd, actual.ShowCmd, expected.NormalPosition, actual.NormalPosition, expectedFrame, r, frameOK, ok)
 	return ok
 }
 
@@ -933,23 +942,29 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	}
 	placement := state.Placement
 	if state.PlacementValid {
-		switch state.Mode {
-		case RestoreModeMaximized:
-			// Restore the original normal position and maximized show command
-			// atomically; do not expose an intermediate normal-size window.
-			placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
-		default:
-			placement.ShowCmd = 1 // SW_SHOWNORMAL
-		}
-		if !winapi.SetWindowPlacementSnapshot(h, placement) {
-			s.logRestorePlacement(h, state, placement, "set-window-placement-failed")
-			return false
-		}
 		if state.Mode == RestoreModeMaximized {
-			// SetWindowPlacement can succeed while the target app's move-loop
-			// unwind subsequently leaves the HWND in its restored state. Verify
-			// the native result instead of treating the API return as a commit.
-			if !s.verifyMaximizedPlacement(h, placement) {
+			// First restore the saved normal placement while the HWND is still
+			// parked. This moves it off the parking monitor without applying a
+			// maximized frame to the parking coordinates. Then maximize from
+			// that monitor-local normal placement so Windows computes the
+			// correct target frame.
+			placement.ShowCmd = 1 // SW_SHOWNORMAL
+			if !winapi.SetWindowPlacementSnapshot(h, placement) {
+				s.logRestorePlacement(h, state, placement, "set-normal-placement-failed")
+				return false
+			}
+			placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
+			if !winapi.SetWindowPlacementSnapshot(h, placement) {
+				s.logRestorePlacement(h, state, placement, "set-maximized-placement-failed")
+				return false
+			}
+			if !s.verifyMaximizedPlacement(h, placement, state.Frame) {
+				return false
+			}
+		} else {
+			placement.ShowCmd = 1 // SW_SHOWNORMAL
+			if !winapi.SetWindowPlacementSnapshot(h, placement) {
+				s.logRestorePlacement(h, state, placement, "set-window-placement-failed")
 				return false
 			}
 		}

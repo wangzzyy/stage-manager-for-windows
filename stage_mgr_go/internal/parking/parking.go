@@ -876,7 +876,12 @@ func restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	}
 	switch state.Mode {
 	case RestoreModeMaximized:
-		winapi.MaximizeNoActivate(h)
+		// SetWindowPlacement already requested SW_SHOWMAXIMIZED when the
+		// original placement was available. Only use ShowWindowAsync as a
+		// fallback when no placement snapshot could be captured.
+		if !state.PlacementValid {
+			winapi.MaximizeNoActivate(h)
+		}
 		return true
 	case RestoreModeSnapped:
 		if state.Rect.Empty() {

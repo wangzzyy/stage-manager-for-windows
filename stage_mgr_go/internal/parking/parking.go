@@ -925,6 +925,20 @@ func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.Window
 
 func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {}
 
+// snappedOuterForVisibleFrame expands/shifts the Win32 outer rectangle so
+// DWM's visible frame, rather than the invisible resize border, matches target.
+func snappedOuterForVisibleFrame(window, frame, target winapi.Rect) winapi.Rect {
+	if window.Empty() || frame.Empty() || target.Empty() {
+		return window
+	}
+	return winapi.Rect{
+		Left: window.Left + target.Left - frame.Left,
+		Top: window.Top + target.Top - frame.Top,
+		Right: window.Right + target.Right - frame.Right,
+		Bottom: window.Bottom + target.Bottom - frame.Bottom,
+	}
+}
+
 // logSnappedRestoreGeometry records the requested snap cell against both
 // Win32's outer rectangle and DWM's visible frame. The difference identifies
 // whether an edge gap comes from placement or from invisible frame borders.
@@ -989,12 +1003,27 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			return false
 		}
 		s.logSnappedRestoreGeometry("before", h, state.Rect)
-		ok := winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(),
-			winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
+		flags := winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpFrameChanged | winapi.SwpShowWindow
+		ok := winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(), flags)
+		if !ok {
+			s.logf("snap restore: hwnd=%x initial set_window_pos=false", h)
+			return false
+		}
 		winapi.DwmFlush()
+		window, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
+		adjusted := snappedOuterForVisibleFrame(window, frame, state.Rect)
+		if adjusted != window {
+			s.logf("snap restore: hwnd=%x correcting invisible-frame inset outer=%+v adjusted=%+v", h, window, adjusted)
+			ok = winapi.SetWindowPos(h, 0, adjusted.Left, adjusted.Top, adjusted.W(), adjusted.H(), flags)
+			if !ok {
+				s.logf("snap restore: hwnd=%x frame-alignment set_window_pos=false", h)
+				return false
+			}
+			winapi.DwmFlush()
+		}
 		s.logSnappedRestoreGeometry("after", h, state.Rect)
-		s.logf("snap restore: hwnd=%x set_window_pos=%v", h, ok)
-		return ok
+		s.logf("snap restore: hwnd=%x set_window_pos=true frame_aligned=%v", h, adjusted != window)
+		return true
 	case RestoreModeFullscreen:
 		if state.Frame.Empty() {
 			return false

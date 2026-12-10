@@ -895,6 +895,29 @@ func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {
 	return winapi.Rect{Left: left, Top: top, Right: left + width, Bottom: top + height}
 }
 
+
+// verifyMaximizedPlacement checks the observable native state after
+// SetWindowPlacement. A successful API return is not enough: apps can finish
+// unwinding a caption-drag loop and overwrite the requested show state.
+func (s *Service) verifyMaximizedPlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot) bool {
+	actual, valid := winapi.CaptureWindowPlacement(h)
+	zoomed := winapi.IsZoomed(h)
+	r := winapi.WindowRect(h)
+	widthOK := valid && actual.NormalPosition.W() == expected.NormalPosition.W()
+	heightOK := valid && actual.NormalPosition.H() == expected.NormalPosition.H()
+	ok := zoomed && widthOK && heightOK
+	s.logf("native restore verify: hwnd=%x mode=maximized zoomed=%v placement_valid=%v expected_show=%d actual_show=%d expected_normal=%+v actual_normal=%+v rect=%+v result=%v",
+		h, zoomed, valid, expected.ShowCmd, actual.ShowCmd, expected.NormalPosition, actual.NormalPosition, r, ok)
+	return ok
+}
+
+func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {
+	actual, valid := winapi.CaptureWindowPlacement(h)
+	s.logf("native restore verify: hwnd=%x mode=%s result=%s placement_valid=%v expected_show=%d expected_normal=%+v actual_show=%d actual_normal=%+v rect=%+v zoomed=%v",
+		h, restoreModeName(state.Mode), result, valid, expected.ShowCmd, expected.NormalPosition,
+		actual.ShowCmd, actual.NormalPosition, winapi.WindowRect(h), winapi.IsZoomed(h))
+}
+
 func restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	if !winapi.IsWindow(h) || state.Mode == 0 {
 		return false
@@ -910,7 +933,16 @@ func restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			placement.ShowCmd = 1 // SW_SHOWNORMAL
 		}
 		if !winapi.SetWindowPlacementSnapshot(h, placement) {
+			s.logRestorePlacement(h, state, placement, "set-window-placement-failed")
 			return false
+		}
+		if state.Mode == RestoreModeMaximized {
+			// SetWindowPlacement can succeed while the target app's move-loop
+			// unwind subsequently leaves the HWND in its restored state. Verify
+			// the native result instead of treating the API return as a commit.
+			if !s.verifyMaximizedPlacement(h, state, placement) {
+				return false
+			}
 		}
 	}
 	switch state.Mode {
@@ -920,6 +952,10 @@ func restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		// fallback when no placement snapshot could be captured.
 		if !state.PlacementValid {
 			winapi.MaximizeNoActivate(h)
+			if !winapi.IsZoomed(h) {
+				s.logf("native restore verify: hwnd=%x mode=maximized result=not-maximized fallback=true rect=%+v", h, winapi.WindowRect(h))
+				return false
+			}
 		}
 		return true
 	case RestoreModeSnapped:

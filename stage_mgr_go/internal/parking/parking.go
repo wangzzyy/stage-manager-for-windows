@@ -830,7 +830,9 @@ func restoreJournal(path string, removeWhenDone bool, service *Service) int {
 			continue
 		}
 		home := onDesktop(winapi.Rect{Left:e.HomeX, Top:e.HomeY, Right:e.HomeX+r.W(), Bottom:e.HomeY+r.H()})
-		place(h, winapi.Point{X:home.Left, Y:home.Top})
+		if e.Restore == nil || e.Restore.Mode != RestoreModeSnapped {
+			place(h, winapi.Point{X:home.Left, Y:home.Top})
+		}
 		if e.Restore != nil {
 			state := *e.Restore
 			if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {

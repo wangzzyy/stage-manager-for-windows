@@ -367,7 +367,9 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 		restored = a.park.RestoreRemembered(h)
 	}
 	if restored {
-		a.park.ClearRestoreState(h)
+		if a.park != nil {
+			a.park.ClearRestoreState(h)
+		}
 		delete(a.dragRestore, h)
 		if a.dragHints == nil {
 			a.dragHints = make(map[winapi.HWND]windowDragSnapshot)

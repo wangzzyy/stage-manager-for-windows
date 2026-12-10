@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/parking"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
@@ -65,5 +66,61 @@ func TestWindowDragSnapshotAdaptsMaximizedFrameToTargetDisplay(t *testing.T) {
 	}
 	if got.monitor.Device != target.Device {
 		t.Fatalf("adapted monitor = %q, want %q", got.monitor.Device, target.Device)
+	}
+}
+
+func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
+	placement := winapi.WindowPlacementSnapshot{
+		Flags: 2,
+		ShowCmd: 3,
+		NormalPosition: winapi.Rect{Left: 120, Top: 80, Right: 920, Bottom: 680},
+	}
+	work := winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040}
+	monitor := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	cases := []struct {
+		name string
+		snapshot windowDragSnapshot
+		mode parking.RestoreMode
+		rect, frame winapi.Rect
+	}{
+		{
+			name: "maximized",
+			snapshot: windowDragSnapshot{
+				mode: windowDragMaximized, frame: work, home: placement.NormalPosition,
+				placement: placement, placementValid: true,
+				monitor: winapi.Monitor{Work: work, Monitor: monitor},
+			},
+			mode: parking.RestoreModeMaximized, frame: work,
+		},
+		{
+			name: "snapped",
+			snapshot: windowDragSnapshot{
+				mode: windowDragSnapped, frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+				snap: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+				home: placement.NormalPosition, placement: placement, placementValid: true,
+				monitor: winapi.Monitor{Work: work, Monitor: monitor},
+			},
+			mode: parking.RestoreModeSnapped,
+			rect: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		},
+		{
+			name: "fullscreen",
+			snapshot: windowDragSnapshot{
+				mode: windowDragFullscreen, frame: monitor, home: placement.NormalPosition,
+				placement: placement, placementValid: true,
+				monitor: winapi.Monitor{Work: work, Monitor: monitor},
+			},
+			mode: parking.RestoreModeFullscreen, frame: monitor,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.snapshot.parkingState()
+			if got.Mode != tc.mode || got.Placement != placement || !got.PlacementValid ||
+				got.Rect != tc.rect || got.Frame != tc.frame ||
+				got.Work != work || got.Monitor != monitor {
+				t.Fatalf("parkingState() = %#v", got)
+			}
+		})
 	}
 }

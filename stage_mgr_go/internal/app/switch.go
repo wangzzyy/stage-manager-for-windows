@@ -301,6 +301,9 @@ func (h *handover) land() {
 		if !slices.ContainsFunc(returning, func(x catalog.Window) bool { return x.HWND == w.HWND }) {
 			returning = append(returning, w)
 		}
+		if h.a.park.IsParked(w.HWND) && !slices.Contains(parked, w.HWND) {
+			parked = append(parked, w.HWND)
+		}
 	}
 	for _, w := range h.arriving {
 		// Coming back from outside the desktop, a window is faded in by

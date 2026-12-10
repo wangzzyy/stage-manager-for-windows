@@ -755,22 +755,21 @@ type entry struct {
 
 // Recover brings back the windows a previous run left parked.
 func (s *Service) Recover() {
-	restoreJournal(s.journal)
-	os.Remove(s.journal)
+	restoreJournal(s.journal, true)
 }
 
 // Rescue brings back every window the journal in dir says is parked, from
 // any goroutine and without the Service: the last resort when the thread
 // that owns the Service stops answering. It leaves the journal in place.
 func Rescue(dir string) int {
-	return restoreJournal(filepath.Join(dir, "parked-windows.json"))
+	return restoreJournal(filepath.Join(dir, "parked-windows.json"), false)
 }
 
 // restoreJournal moves the windows a journal lists home, those that are
 // still where they were parked or, moved by their app since, still off the
 // desktop, and returns how many it moved. Skipping one of those would leave
 // it where nobody can reach it: the journal is all that knows its home.
-func restoreJournal(path string) int {
+func restoreJournal(path string, removeWhenDone bool) int {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0
@@ -780,28 +779,41 @@ func restoreJournal(path string) int {
 		return 0
 	}
 	n := 0
+	var pending []entry
 	for _, e := range entries {
 		h := winapi.HWND(e.Handle)
 		r := at(h)
 		if !winapi.IsWindow(h) || (r.Left != e.SpotX || r.Top != e.SpotY) && !winapi.MostlyOffscreen(r) {
 			continue
 		}
-		home := onDesktop(winapi.Rect{Left: e.HomeX, Top: e.HomeY, Right: e.HomeX + r.W(), Bottom: e.HomeY + r.H()})
-		place(h, winapi.Point{X: home.Left, Y: home.Top})
+		home := onDesktop(winapi.Rect{Left:e.HomeX, Top:e.HomeY, Right:e.HomeX+r.W(), Bottom:e.HomeY+r.H()})
+		place(h, winapi.Point{X:home.Left, Y:home.Top})
 		if e.Restore != nil {
 			state := *e.Restore
 			if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 				state = relocateRestoreState(state, home)
 			}
-			restoreWindowState(h, state)
+			if !restoreWindowState(h, state) {
+				// The HWND is now home; preserve a mode-only entry for the
+				// next recovery attempt rather than discarding its last state.
+				e.HomeX, e.HomeY = home.Left, home.Top
+				e.SpotX, e.SpotY = home.Left, home.Top
+				e.Restore = &state
+				pending = append(pending, e)
+			}
 		}
 		winapi.Redraw(h)
 		n++
 	}
+	if len(pending) > 0 {
+		if data, err := json.Marshal(pending); err == nil {
+			_ = os.WriteFile(path, data, 0o644)
+		}
+	} else if removeWhenDone {
+		_ = os.Remove(path)
+	}
 	return n
 }
-
-
 
 func relocateRestoreState(state RestoreState, home winapi.Rect) RestoreState {
 	target := winapi.MonitorInfo(winapi.MonitorFromRect(home))

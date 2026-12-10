@@ -418,7 +418,7 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 		state = relocateRestoreState(state, home)
 	}
 	s.logf("native restore: path=remembered hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
-	if !s.restoreWindowState(h, state) {
+	if !service.restoreWindowState(h, state) {
 		s.logf("native restore: path=remembered hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 		return false
 	}
@@ -785,21 +785,21 @@ type entry struct {
 
 // Recover brings back the windows a previous run left parked.
 func (s *Service) Recover() {
-	restoreJournal(s.journal, true)
+	restoreJournal(s.journal, true, s)
 }
 
 // Rescue brings back every window the journal in dir says is parked, from
 // any goroutine and without the Service: the last resort when the thread
 // that owns the Service stops answering. It leaves the journal in place.
 func Rescue(dir string) int {
-	return restoreJournal(filepath.Join(dir, "parked-windows.json"), false)
+	return restoreJournal(filepath.Join(dir, "parked-windows.json"), false, &Service{})
 }
 
 // restoreJournal moves the windows a journal lists home, those that are
 // still where they were parked or, moved by their app since, still off the
 // desktop, and returns how many it moved. Skipping one of those would leave
 // it where nobody can reach it: the journal is all that knows its home.
-func restoreJournal(path string, removeWhenDone bool) int {
+func restoreJournal(path string, removeWhenDone bool, service *Service) int {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0

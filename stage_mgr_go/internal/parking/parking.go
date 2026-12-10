@@ -372,6 +372,7 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 			continue
 		}
 		state := *p.Restore
+		s.logRestoreTrace("unpark-before", w, state, "begin")
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, homeRect)
 		}
@@ -387,14 +388,19 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		if state.Mode != RestoreModeMaximized && state.Mode != RestoreModeSnapped {
 			s.sendHome(w, homePoint)
 		}
-		if s.restoreWindowState(w, state) {
+		ok := s.restoreWindowState(w, state)
+		result := "failed"
+		if ok {
+			result = "success"
+		}
+		s.logRestoreTrace("unpark-after", w, state, result)
+		if ok {
 			delete(s.restoreOnly, w)
 			if w == h {
 				restored = true
 			}
 			continue
 		}
-		s.logf("native restore: path=unpark hwnd=%x mode=%s result=failed; journal retained", w, restoreModeName(state.Mode))
 		// Preserve a retry/recovery record when the native mode could not
 		// be applied. The card-return transaction can retry it after landing.
 		s.rememberRestore(w, homeRect, state)
@@ -433,7 +439,6 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 		state = relocateRestoreState(state, home)
 	}
 	if !s.restoreWindowState(h, state) {
-		s.logf("native restore: path=remembered hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 		return false
 	}
 	delete(s.restoreOnly, h)
@@ -703,15 +708,12 @@ func (s *Service) RestoreAll() {
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, home)
 		}
-		s.logf("native restore: path=restore-all hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
 		if !s.restoreWindowState(h, state) {
-			s.logf("native restore: path=restore-all hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 			pending[h] = entry{
 				Handle:uint64(h), HomeX:home.Left, HomeY:home.Top,
 				SpotX:home.Left, SpotY:home.Top, Restore:&state,
 			}
 		} else {
-			s.logf("native restore: path=restore-all hwnd=%x mode=%s result=success", h, restoreModeName(state.Mode))
 		}
 	}
 	for h, e := range s.restoreOnly {
@@ -728,15 +730,12 @@ func (s *Service) RestoreAll() {
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, home)
 		}
-		s.logf("native restore: path=restore-all-visible hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
 		if !s.restoreWindowState(h, state) {
-			s.logf("native restore: path=restore-all-visible hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 			e.HomeX, e.HomeY = home.Left, home.Top
 			e.SpotX, e.SpotY = home.Left, home.Top
 			e.Restore = &state
 			pending[h] = e
 		} else {
-			s.logf("native restore: path=restore-all-visible hwnd=%x mode=%s result=success", h, restoreModeName(state.Mode))
 		}
 	}
 	s.parked = map[winapi.HWND]parked{}
@@ -948,8 +947,6 @@ func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.Window
 	return ok
 }
 
-func (s *Service) logRestorePlacement(h winapi.HWND, state RestoreState, expected winapi.WindowPlacementSnapshot, result string) {}
-
 // snappedNormalPlacement keeps the original restored position available to
 // Windows after the visible snapped frame is applied.
 func snappedNormalPlacement(snapshot winapi.WindowPlacementSnapshot) winapi.WindowPlacementSnapshot {
@@ -972,24 +969,24 @@ func snappedOuterForVisibleFrame(target, insets winapi.Rect) winapi.Rect {
 	}
 }
 
-// logSnappedRestoreGeometry records the requested snap cell against both
-// Win32's outer rectangle and DWM's visible frame. The difference identifies
-// whether an edge gap comes from placement or from invisible frame borders.
-func (s *Service) logSnappedRestoreGeometry(phase string, h winapi.HWND, target winapi.Rect) {
-	window := winapi.WindowRect(h)
+// logRestoreTrace records the native state at a card-return boundary. Keep
+// this compact and phase-oriented so a single HWND can be followed end-to-end.
+func (s *Service) logRestoreTrace(phase string, h winapi.HWND, state RestoreState, result string) {
+	r := winapi.WindowRect(h)
 	frame := winapi.FrameBounds(h)
-	s.logf("snap restore geometry: phase=%s hwnd=%x target=%+v window=%+v frame=%+v delta_window={L:%d T:%d R:%d B:%d} delta_frame={L:%d T:%d R:%d B:%d}",
-		phase, h, target, window, frame,
-		window.Left-target.Left, window.Top-target.Top, window.Right-target.Right, window.Bottom-target.Bottom,
-		frame.Left-target.Left, frame.Top-target.Top, frame.Right-target.Right, frame.Bottom-target.Bottom)
+	s.logf("restore-trace phase=%s hwnd=%x mode=%s result=%s valid=%v visible=%v cloaked=%v zoomed=%v window=%+v frame=%+v target=%+v normal=%+v show_cmd=%d",
+		phase, h, restoreModeName(state.Mode), result, winapi.IsWindow(h),
+		winapi.IsWindowVisible(h), winapi.IsCloaked(h), winapi.IsZoomed(h),
+		r, frame, state.Rect, state.Placement.NormalPosition, state.Placement.ShowCmd)
 }
 
 func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
+	s.logRestoreTrace("restore-enter", h, state, "begin")
 	if !winapi.IsWindow(h) || state.Mode == 0 {
+		s.logRestoreTrace("restore-exit", h, state, "invalid-hwnd-or-mode")
 		return false
 	}
 	if state.Mode == RestoreModeSnapped && state.Rect.Empty() {
-		s.logf("snap restore: hwnd=%x rejected: empty target=%+v", h, state.Rect)
 		return false
 	}
 	placement := state.Placement
@@ -1005,8 +1002,9 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		if !wasCloaked {
 			temporaryCloak = winapi.SetCloaked(h, true)
 		}
+		s.logRestoreTrace("snap-cloak-requested", h, state, fmt.Sprintf("was=%v temporary=%v", wasCloaked, temporaryCloak))
 		if !winapi.SetWindowPlacementSnapshot(h, snappedNormalPlacement(placement)) {
-			s.logf("snap restore: hwnd=%x set saved normal placement failed; target=%+v", h, placement.NormalPosition)
+			s.logRestoreTrace("snap-placement-failed", h, state, "SetWindowPlacement=false")
 			if temporaryCloak {
 				winapi.DwmFlush()
 				winapi.SetCloaked(h, false)
@@ -1023,12 +1021,10 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			// correct target frame.
 			placement.ShowCmd = 1 // SW_SHOWNORMAL
 			if !winapi.SetWindowPlacementSnapshot(h, placement) {
-				s.logRestorePlacement(h, state, placement, "set-normal-placement-failed")
 				return false
 			}
 			placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
 			if !winapi.SetWindowPlacementSnapshot(h, placement) {
-				s.logRestorePlacement(h, state, placement, "set-maximized-placement-failed")
 				return false
 			}
 			if !s.verifyMaximizedPlacement(h, placement, state.Frame) {
@@ -1041,7 +1037,6 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			// below owns both the landing and final size.
 			placement.ShowCmd = 1 // SW_SHOWNORMAL
 			if !winapi.SetWindowPlacementSnapshot(h, placement) {
-				s.logRestorePlacement(h, state, placement, "set-window-placement-failed")
 				return false
 			}
 		}
@@ -1054,13 +1049,11 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		if !state.PlacementValid {
 			winapi.MaximizeNoActivate(h)
 			if !winapi.IsZoomed(h) {
-				s.logf("native restore verify: hwnd=%x mode=maximized result=not-maximized fallback=true rect=%+v", h, winapi.WindowRect(h))
 				return false
 			}
 		}
 		return true
 	case RestoreModeSnapped:
-		s.logSnappedRestoreGeometry("before", h, state.Rect)
 		insets := state.FrameInsets
 		if insets == (winapi.Rect{}) {
 			// Backward compatibility for journals written before FrameInsets
@@ -1080,9 +1073,10 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		// an unnecessary non-client recalculation. Land once at the precomputed
 		// outer rectangle and let Windows issue its normal size/paint messages.
 		flags := uint32(winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpShowWindow)
+		s.logRestoreTrace("snap-before-setpos", h, state, fmt.Sprintf("outer=%+v insets=%+v flags=%#x", outer, insets, flags))
 		ok := winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags)
 		if !ok {
-			s.logf("snap restore: hwnd=%x set_window_pos=false outer=%+v insets=%+v", h, outer, insets)
+			s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
 			if temporaryCloak {
 				winapi.DwmFlush()
 				winapi.SetCloaked(h, false)
@@ -1090,15 +1084,14 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			return false
 		}
 		winapi.DwmFlush()
-		s.logSnappedRestoreGeometry("after", h, state.Rect)
-		s.logf("snap restore: hwnd=%x set_window_pos=true outer=%+v insets=%+v", h, outer, insets)
 		if temporaryCloak {
 			winapi.DwmFlush()
 			if !winapi.SetCloaked(h, false) {
-				s.logf("snap restore: hwnd=%x could not remove temporary DWM cloak", h)
+				s.logRestoreTrace("snap-uncloak-failed", h, state, "SetCloaked=false")
 				return false
 			}
 		}
+		s.logRestoreTrace("snap-restored", h, state, "success")
 		return true
 	case RestoreModeFullscreen:
 		if state.Frame.Empty() {

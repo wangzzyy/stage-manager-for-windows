@@ -693,6 +693,9 @@ func (s *Service) RestoreAll() {
 			state = relocateRestoreState(state, home)
 		}
 		if !restoreWindowState(h, state) {
+			e.HomeX, e.HomeY = home.Left, home.Top
+			e.SpotX, e.SpotY = home.Left, home.Top
+			e.Restore = &state
 			pending[h] = e
 		}
 	}

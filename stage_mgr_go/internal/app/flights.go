@@ -1043,7 +1043,15 @@ func (l *layer) view(c *ui.Context) {
 				}
 				landing.started = c.Now()
 			}
-			p := min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+			// Do not spend the shrink animation while the native HWND is
+			// still being cancelled, parked and synchronized with DWM. Those
+			// operations can take several compositor frames; advancing the
+			// wall-clock animation underneath them makes the first presented
+			// moving frame jump straight toward the card.
+			p := 0.0
+			if landing.handoffDone {
+				p = min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+			}
 			e := flightEase(p)
 			// Use the same projected slot geometry as the strip card itself.
 			// This includes its lift, tilt, perspective and exact window slot;
@@ -1110,6 +1118,9 @@ func (l *layer) view(c *ui.Context) {
 								return
 							}
 							logWindowDragState("flight/handoff-committed", landing.hwnd, time.Now(), nil)
+							// Start the 420 ms shrink only after the real HWND is
+							// safely parked and the handoff callback has completed.
+							landing.started = time.Now()
 							landing.handoffDone = true
 							l.win.Invalidate()
 							l.pace.frame(l.win)

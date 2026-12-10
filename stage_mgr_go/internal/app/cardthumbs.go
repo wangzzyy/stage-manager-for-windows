@@ -10,6 +10,63 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// cardThumbnailSourceBounds returns the visible DWM frame in source-window
+// coordinates, which is the coordinate space DwmUpdateThumbnailProperties
+// expects. Re-read both rectangles after parking: maximized/restored windows
+// can have a different live frame from the pre-drag snapshot.
+func cardThumbnailSourceBounds(frame, window winapi.Rect) (winapi.Rect, bool) {
+	if frame.Empty() {
+		frame = window
+	}
+	if frame.Empty() {
+		return winapi.Rect{}, false
+	}
+	source := winapi.Rect{
+		Left: frame.Left - window.Left, Top: frame.Top - window.Top,
+		Right: frame.Right - window.Left, Bottom: frame.Bottom - window.Top,
+	}
+	return source, !source.Empty()
+}
+
+// refreshCardThumbnailSource reapplies the live source rectangle to any
+// existing card thumbnail registrations for h. It deliberately preserves
+// each registration and its visibility: re-registering every thumbnail would
+// change DWM's stacking order and can introduce a blank frame.
+func (a *App) refreshCardThumbnailSource(h winapi.HWND) {
+	if !a.settings.DWMContinuousCorrection || !winapi.IsWindow(h) {
+		return
+	}
+	window, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
+	source, ok := cardThumbnailSourceBounds(frame, window)
+	if !ok {
+		debugf("card thumbnail refresh: invalid source bounds hwnd=%x window=%+v frame=%+v", h, window, frame)
+		return
+	}
+	found := false
+	for _, d := range a.displays {
+		if d.strip == nil {
+			continue
+		}
+		for key, thumbs := range d.strip.line.cards {
+			th := thumbs[h]
+			if th == nil {
+				continue
+			}
+			found = true
+			if th.t.Refresh(th.dest, source, th.op, th.visible) {
+				th.src = source
+				debugf("card thumbnail refresh: hwnd=%x card=%q window=%+v frame=%+v source=%+v visible=%v",
+					h, key, window, frame, source, th.visible)
+			} else {
+				debugf("card thumbnail refresh: DwmUpdateThumbnailProperties failed hwnd=%x card=%q", h, key)
+			}
+		}
+	}
+	if !found {
+		debugf("card thumbnail refresh: no existing card registration hwnd=%x", h)
+	}
+}
+
 // cardThumbnailBounds maps a window rectangle in the card's local layout to
 // the strip client area. The card and its window group have independent scale
 // origins; applying both transforms here keeps the DWM image registered to the

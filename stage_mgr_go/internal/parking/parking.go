@@ -666,15 +666,49 @@ func (s *Service) Lower() {
 
 // RestoreAll brings every parked window home. It is safe while quitting.
 func (s *Service) RestoreAll() {
+	pending := make(map[winapi.HWND]entry)
 	for h, p := range s.parked {
 		s.invalidateEdgeZ(h)
-		if winapi.IsWindow(h) {
-			home := onDesktop(p.Home)
-			s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
-			winapi.Redraw(h)
+		if !winapi.IsWindow(h) {
+			continue
+		}
+		home := onDesktop(p.Home)
+		s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
+		winapi.Redraw(h)
+		if p.Restore == nil {
+			continue
+		}
+		state := *p.Restore
+		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
+			state = relocateRestoreState(state, home)
+		}
+		if !restoreWindowState(h, state) {
+			pending[h] = entry{
+				Handle:uint64(h), HomeX:home.Left, HomeY:home.Top,
+				SpotX:home.Left, SpotY:home.Top, Restore:&state,
+			}
+		}
+	}
+	for h, e := range s.restoreOnly {
+		if !winapi.IsWindow(h) || e.Restore == nil {
+			continue
+		}
+		r := winapi.WindowRect(h)
+		home := onDesktop(winapi.Rect{Left:e.HomeX, Top:e.HomeY, Right:e.HomeX+r.W(), Bottom:e.HomeY+r.H()})
+		if r.Left != home.Left || r.Top != home.Top {
+			winapi.SetWindowPos(h, 0, home.Left, home.Top, 0, 0,
+				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+		}
+		state := *e.Restore
+		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
+			state = relocateRestoreState(state, home)
+		}
+		if !restoreWindowState(h, state) {
+			pending[h] = e
 		}
 	}
 	s.parked = map[winapi.HWND]parked{}
+	s.restoreOnly = pending
 	clear(s.lifted)
 	s.save()
 }

@@ -140,14 +140,7 @@ func (s *Service) RememberRestoreState(h winapi.HWND, home winapi.Rect, state Re
 		s.SetRestoreState(h, state)
 		return
 	}
-	if s.restoreOnly == nil {
-		s.restoreOnly = make(map[winapi.HWND]entry)
-	}
-	copy := state
-	s.restoreOnly[h] = entry{
-		Handle: uint64(h), HomeX: home.Left, HomeY: home.Top,
-		SpotX: home.Left, SpotY: home.Top, Restore: &copy,
-	}
+	s.rememberRestore(h, home, state)
 	s.save()
 }
 
@@ -329,44 +322,77 @@ func (s *Service) parkUsing(h winapi.HWND, place func(winapi.Rect) (winapi.Rect,
 // windows, the first in front.
 func (s *Service) Unpark(hs ...winapi.HWND) { s.UnparkUnder(0, hs...) }
 
-// UnparkUnder is Unpark with a window to keep above the ones coming home:
-// front, if it is not 0, is raised last in the same order, so that the
-// windows it stays over do not come home on top of it. Raised apart, the
-// two would race: the raise asked for first may land after the other.
-func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) {
+// UnparkUnder brings windows home and reapplies any journaled native mode.
+// The returned map identifies HWNDs whose saved mode was restored here.
+func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) map[winapi.HWND]bool {
+	return s.unparkUnder(front, true, hs...)
+}
+
+// UnparkUnderDeferredRestore is used by the card-return transaction. It
+// brings HWNDs home but leaves their native-mode journal pending so the
+// caller can coordinate restoration with the flight/card handoff.
+func (s *Service) UnparkUnderDeferredRestore(front winapi.HWND, hs ...winapi.HWND) map[winapi.HWND]bool {
+	return s.unparkUnder(front, false, hs...)
+}
+
+func (s *Service) unparkUnder(front winapi.HWND, restore bool, hs ...winapi.HWND) map[winapi.HWND]bool {
+	restored := make(map[winapi.HWND]bool)
 	var home []winapi.HWND
 	for _, h := range hs {
-		if s.unpark(h) {
+		ok, stateRestored := s.unpark(h, restore)
+		if ok {
 			home = append(home, h)
+		}
+		if stateRestored {
+			restored[h] = true
 		}
 	}
 	if len(home) == 0 {
-		return
+		return restored
 	}
 	s.save()
 	if front != 0 {
 		home = append([]winapi.HWND{front}, home...)
 	}
 	raise(home)
+	return restored
 }
 
-func (s *Service) unpark(h winapi.HWND) bool {
+func (s *Service) unpark(h winapi.HWND, restore bool) (bool, bool) {
 	root, ok := s.parked[h]
 	if !ok {
-		return false
+		return false, false
 	}
 	home := onDesktop(root.Home)
 	shiftX, shiftY := home.Left-root.Home.Left, home.Top-root.Home.Top
+	var restored bool
 	for w, p := range s.parked {
-		if w == h || p.Owner == h {
-			s.invalidateEdgeZ(w)
-			delete(s.parked, w)
-			delete(s.restoreOnly, w)
-			s.sendHome(w, reachable(p.Home.Offset(shiftX, shiftY)))
-			if p.Restore != nil {
-				restoreWindowState(w, *p.Restore)
-			}
+		if w != h && p.Owner != h {
+			continue
 		}
+		s.invalidateEdgeZ(w)
+		delete(s.parked, w)
+		homeRect := p.Home.Offset(shiftX, shiftY)
+		homePoint := reachable(homeRect)
+		s.sendHome(w, homePoint)
+		if p.Restore == nil {
+			delete(s.restoreOnly, w)
+			continue
+		}
+		state := *p.Restore
+		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
+			state = relocateRestoreState(state, homeRect)
+		}
+		if restore && restoreWindowState(w, state) {
+			delete(s.restoreOnly, w)
+			if w == h {
+				restored = true
+			}
+			continue
+		}
+		// Preserve a retry/recovery record if the native mode could not be
+		// applied now, or if the caller owns the post-flight restore.
+		s.rememberRestore(w, homeRect, state)
 	}
 	// A dialog opened while its owner was parked was placed next to the
 	// parked window: bring it along by the same distance.
@@ -376,7 +402,46 @@ func (s *Service) unpark(h winapi.HWND) bool {
 			s.sendHome(o, reachable(r.Offset(dx, dy)))
 		}
 	}
+	return true, restored
+}
+
+// RestoreRemembered applies a mode-only journal record to an HWND already
+// returned to its home. The record remains durable until the native call
+// succeeds, so a failed restore can be retried or recovered after a crash.
+func (s *Service) RestoreRemembered(h winapi.HWND) bool {
+	e, ok := s.restoreOnly[h]
+	if !ok || e.Restore == nil || !winapi.IsWindow(h) {
+		return false
+	}
+	r := winapi.WindowRect(h)
+	home := onDesktop(winapi.Rect{Left:e.HomeX, Top:e.HomeY, Right:e.HomeX+r.W(), Bottom:e.HomeY+r.H()})
+	if r.Left != home.Left || r.Top != home.Top {
+		if !winapi.SetWindowPos(h, 0, home.Left, home.Top, 0, 0,
+			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate) {
+			return false
+		}
+	}
+	state := *e.Restore
+	if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
+		state = relocateRestoreState(state, home)
+	}
+	if !restoreWindowState(h, state) {
+		return false
+	}
+	delete(s.restoreOnly, h)
+	s.save()
 	return true
+}
+
+func (s *Service) rememberRestore(h winapi.HWND, home winapi.Rect, state RestoreState) {
+	if s.restoreOnly == nil {
+		s.restoreOnly = make(map[winapi.HWND]entry)
+	}
+	copy := state
+	s.restoreOnly[h] = entry{
+		Handle:uint64(h), HomeX:home.Left, HomeY:home.Top,
+		SpotX:home.Left, SpotY:home.Top, Restore:&copy,
+	}
 }
 
 // reachable is where a window that comes along with another goes: where
@@ -756,33 +821,42 @@ func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {
 	return winapi.Rect{Left: left, Top: top, Right: left + width, Bottom: top + height}
 }
 
-func restoreWindowState(h winapi.HWND, state RestoreState) {
+func restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	if !winapi.IsWindow(h) || state.Mode == 0 {
-		return
+		return false
 	}
 	placement := state.Placement
 	if state.PlacementValid {
-		placement.ShowCmd = 1 // SW_SHOWNORMAL
-		winapi.SetWindowPlacementSnapshot(h, placement)
+		switch state.Mode {
+		case RestoreModeMaximized:
+			// Restore the original normal position and maximized show command
+			// atomically; do not expose an intermediate normal-size window.
+			placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
+		default:
+			placement.ShowCmd = 1 // SW_SHOWNORMAL
+		}
+		if !winapi.SetWindowPlacementSnapshot(h, placement) {
+			return false
+		}
 	}
 	switch state.Mode {
 	case RestoreModeMaximized:
-		if state.PlacementValid {
-			placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
-			winapi.SetWindowPlacementSnapshot(h, placement)
-		}
 		winapi.MaximizeNoActivate(h)
+		return true
 	case RestoreModeSnapped:
-		if !state.Rect.Empty() {
-			winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(),
-				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
+		if state.Rect.Empty() {
+			return false
 		}
+		return winapi.SetWindowPos(h, 0, state.Rect.Left, state.Rect.Top, state.Rect.W(), state.Rect.H(),
+			winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
 	case RestoreModeFullscreen:
-		if !state.Frame.Empty() {
-			winapi.SetWindowPos(h, 0, state.Frame.Left, state.Frame.Top, state.Frame.W(), state.Frame.H(),
-				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
+		if state.Frame.Empty() {
+			return false
 		}
+		return winapi.SetWindowPos(h, 0, state.Frame.Left, state.Frame.Top, state.Frame.W(), state.Frame.H(),
+			winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
 	}
+	return false
 }
 
 // onDesktop returns where a window can go back to: its home, or, for a

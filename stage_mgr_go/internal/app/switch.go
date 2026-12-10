@@ -311,7 +311,9 @@ func (h *handover) land() {
 		winapi.SetTransitionsDisabled(w.HWND, true)
 		switch {
 		case h.a.park.IsParked(w.HWND):
-			parked = append(parked, w.HWND)
+			if !slices.Contains(parked, w.HWND) {
+				parked = append(parked, w.HWND)
+			}
 		case winapi.IsIconic(w.HWND) && !(h.activate && !h.early && w.HWND == h.focus):
 			winapi.ShowNoActivate(w.HWND)
 		}

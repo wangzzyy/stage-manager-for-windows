@@ -418,7 +418,7 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 		state = relocateRestoreState(state, home)
 	}
 	s.logf("native restore: path=remembered hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
-	if !service.restoreWindowState(h, state) {
+	if !s.restoreWindowState(h, state) {
 		s.logf("native restore: path=remembered hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 		return false
 	}
@@ -823,7 +823,7 @@ func restoreJournal(path string, removeWhenDone bool, service *Service) int {
 			if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 				state = relocateRestoreState(state, home)
 			}
-			if !s.restoreWindowState(h, state) {
+			if !service.restoreWindowState(h, state) {
 				// The HWND is now home; preserve a mode-only entry for the
 				// next recovery attempt rather than discarding its last state.
 				e.HomeX, e.HomeY = home.Left, home.Top

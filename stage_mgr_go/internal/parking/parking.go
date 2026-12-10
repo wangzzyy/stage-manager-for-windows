@@ -9,6 +9,7 @@ package parking
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1011,6 +1012,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			}
 			return false
 		}
+		s.logRestoreTrace("snap-placement-applied", h, state, "SetWindowPlacement=true")
 	}
 	if state.PlacementValid {
 		if state.Mode == RestoreModeMaximized {

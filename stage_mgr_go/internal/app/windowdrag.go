@@ -163,41 +163,6 @@ func (s windowDragSnapshot) onDisplay(target winapi.Monitor) windowDragSnapshot 
 	return out
 }
 
-// restore reapplies the saved native mode only after the card's return flight
-// has landed and the real HWND has been brought home.
-func (s windowDragSnapshot) restore(h winapi.HWND) bool {
-	if !winapi.IsWindow(h) || !s.stateful() {
-		return false
-	}
-	placement := s.placement
-	if s.placementValid {
-		placement.ShowCmd = 1 // SW_SHOWNORMAL
-		if !winapi.SetWindowPlacementSnapshot(h, placement) {
-			return false
-		}
-	}
-	switch s.mode {
-	case windowDragMaximized:
-		if s.placementValid {
-			placement.ShowCmd = 3
-			if !winapi.SetWindowPlacementSnapshot(h, placement) {
-				return false
-			}
-		}
-		winapi.MaximizeNoActivate(h)
-		return true
-	case windowDragSnapped:
-		if s.snap.Empty() { return false }
-		return winapi.SetWindowPos(h, 0, s.snap.Left, s.snap.Top, s.snap.W(), s.snap.H(),
-			winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
-	case windowDragFullscreen:
-		if s.frame.Empty() { return false }
-		return winapi.SetWindowPos(h, 0, s.frame.Left, s.frame.Top, s.frame.W(), s.frame.H(),
-			winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow)
-	}
-	return false
-}
-
 func (s windowDragSnapshot) parkingState() parking.RestoreState {
 	state := parking.RestoreState{
 		Placement: s.placement,

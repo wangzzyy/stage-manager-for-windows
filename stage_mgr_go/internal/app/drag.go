@@ -760,6 +760,7 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 		}
 		if session != nil {
 			session.toStrip = false
+			session.handoffPending = false
 			if session.nativeEnded {
 				if a.drag == session {
 					a.drag = nil
@@ -773,14 +774,21 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 		a.redraw()
 	}
 
+	if cancelMove && session != nil {
+		session.handoffPending = true
+	}
 	handoff := func(done func(bool)) {
 		// Match the pre-rewrite ordinary-window path: cancel the native move
 		// loop synchronously after the first covering flight frame, then park
-		// through the original asynchronous parking path.
+		// through the original asynchronous parking path. If the user releases
+		// while capture is pending, the move-size-end event owns cancellation.
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
-		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
+		if cancelMove && (session == nil || !session.nativeEnded) && !winapi.CancelMoveSize(w.HWND) {
 			debugf("legacy drag into card: could not end native move loop for %v", w.HWND)
+			if session != nil {
+				session.handoffPending = false
+			}
 			done(false)
 			return
 		}
@@ -814,6 +822,12 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 			if a.settings.HideInactive {
 				debugf("legacy drag into card: could not park real window %v; restored it at its home", w.HWND)
+			}
+		}
+		if session != nil {
+			session.handoffPending = false
+			if session.nativeEnded && a.drag == session {
+				a.drag = nil
 			}
 		}
 		done(true)

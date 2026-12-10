@@ -89,3 +89,24 @@ func TestVisibleWindowRestoreStateIsJournaledWithoutParking(t *testing.T) {
 		t.Fatalf("restore-only journal remains after clear: %v", err)
 	}
 }
+ 
+func TestSnappedNormalPlacementPreservesPreDragRestorePosition(t *testing.T) {
+	original := winapi.WindowPlacementSnapshot{
+		Flags: 2,
+		ShowCmd: 3,
+		NormalPosition: winapi.Rect{Left: 140, Top: 90, Right: 1140, Bottom: 790},
+	}
+	got := snappedNormalPlacement(original)
+	if got.ShowCmd != 1 {
+		t.Fatalf("snapped normal placement ShowCmd = %d, want SW_SHOWNORMAL (1)", got.ShowCmd)
+	}
+	if got.NormalPosition != original.NormalPosition {
+		t.Fatalf("snapped normal placement NormalPosition = %#v, want pre-drag position %#v", got.NormalPosition, original.NormalPosition)
+	}
+	if got.Flags != original.Flags {
+		t.Fatalf("snapped normal placement Flags = %d, want %d", got.Flags, original.Flags)
+	}
+	if original.ShowCmd != 3 {
+		t.Fatalf("helper mutated snapshot ShowCmd = %d, want original 3", original.ShowCmd)
+	}
+}

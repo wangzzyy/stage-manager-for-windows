@@ -63,8 +63,16 @@ func (a *App) startDrag(h winapi.HWND) {
 	snapshot := captureWindowDragSnapshot(h)
 	logWindowDragState("movesize-start/snapshot-captured", h, started, &snapshot)
 	if hint, ok := a.dragHints[h]; ok {
-		if !snapshot.stateful() {
-			snapshot = hint
+		// Prefer the stable snapshot captured before the native caption loop.
+		// The first MOVE-SIZE-START notification can arrive after Windows has
+		// already rewritten NormalPosition for the drag-restored window; the
+		// live HWND may still report IsZoomed/ShowCmd as maximized, so testing
+		// only snapshot.stateful() is not a safe way to choose the source.
+		snapshot = preferCachedDragSnapshot(snapshot, hint, ok)
+		if snapshot.stateful() {
+			debugf("drag %x: using cached pre-drag state mode=%d placement_valid=%v show=%d normal=%+v frame=%+v home=%+v",
+				h, snapshot.mode, snapshot.placementValid, snapshot.placement.ShowCmd,
+				snapshot.placement.NormalPosition, snapshot.frame, snapshot.home)
 		}
 		delete(a.dragHints, h)
 	}

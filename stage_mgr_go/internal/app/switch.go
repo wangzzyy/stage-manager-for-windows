@@ -264,7 +264,6 @@ func (h *handover) land() {
 	clear(h.d.landing)
 	h.a.redraw()
 	var parked []winapi.HWND
-	parkedOnReturn := make(map[winapi.HWND]bool)
 	for _, w := range h.arriving {
 		// Coming back from outside the desktop, a window is faded in by
 		// DWM; the flight already showed it arrive.
@@ -272,37 +271,41 @@ func (h *handover) land() {
 		switch {
 		case h.a.park.IsParked(w.HWND):
 			parked = append(parked, w.HWND)
-			parkedOnReturn[w.HWND] = true
 		case winapi.IsIconic(w.HWND) && !(h.activate && !h.early && w.HWND == h.focus):
 			winapi.ShowNoActivate(w.HWND)
 		}
 	}
-	// Together, so that they come home in the order they flew in, under
-	// the window they stay under: they come home on top, and it goes back
-	// above them in the same raise, not in one of its own that would race
-	// with theirs.
-	h.a.park.UnparkUnder(h.front, parked...)
-	// Restore the native window mode only after the real HWND has reached
-	// the card's landing frame. The flight remains the visual owner until
-	// this point, so maximize/snap/fullscreen cannot flash over the card.
+	// Return all HWNDs to their saved homes in one z-order operation. The
+	// parking service is the sole native-mode restore executor; it also
+	// keeps a durable retry record if a native call fails.
+	restoredByParking := h.a.park.UnparkUnder(h.front, parked...)
 	for _, w := range h.arriving {
-		if state, ok := h.a.dragRestore[w.HWND]; ok {
-			restored := parkedOnReturn[w.HWND]
-			if !restored {
-				restored = state.restore(w.HWND)
-				if restored && h.a.park != nil {
-					h.a.park.ClearRestoreState(w.HWND)
-				}
+		state, ownsRestore := h.a.dragRestore[w.HWND]
+		if !ownsRestore {
+			continue
+		}
+		restored := restoredByParking[w.HWND]
+		if !restored {
+			// HideInactive=false windows have a mode-only journal record.
+			// A failed parked restore is also retained there by UnparkUnder.
+			restored = h.a.park.RestoreRemembered(w.HWND)
+		}
+		if !restored {
+			// Rebuild the durable record from the immutable drag snapshot if
+			// the journal entry was absent (for example after a partial write).
+			h.a.park.RememberRestoreState(w.HWND, state.home, state.parkingState())
+			restored = h.a.park.RestoreRemembered(w.HWND)
+		}
+		if restored {
+			h.a.park.ClearRestoreState(w.HWND)
+			delete(h.a.dragRestore, w.HWND)
+			if h.a.dragHints == nil {
+				h.a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 			}
-			if restored {
-				delete(h.a.dragRestore, w.HWND)
-				if h.a.dragHints == nil {
-					h.a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
-				}
-				h.a.dragHints[w.HWND] = state
-			} else {
-				debugf("card restore: native mode %d could not be reapplied to %x", state.mode, w.HWND)
-			}
+			h.a.dragHints[w.HWND] = state
+			debugf("card restore: native mode %d restored for %x", state.mode, w.HWND)
+		} else {
+			debugf("card restore: native mode %d remains pending for %x", state.mode, w.HWND)
 		}
 	}
 	if h.activate && !h.early && h.focus != 0 {

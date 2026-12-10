@@ -44,11 +44,18 @@ func (a *App) start(r *switchRequest) {
 	air := a.flights.airborne(d)
 	var leaving []string
 	var departing, arriving, restoreOnPick []catalog.Window
+	if r.restoreHandles != nil {
+		// A card pick carries the exact HWND membership rendered by that card.
+		// Do not infer restore ownership from app/group names: after a merge,
+		// multiple real windows may share an app identity while only one owns
+		// the saved pre-drag snap placement.
+		restoreOnPick = restoreWindowsForHandles(r.restoreHandles, a.windows, a.dragRestore)
+	}
 	for _, g := range groups {
 		in := slices.Contains(next, g.app)
 		stays := in || !a.settings.HideInactive
 		for _, w := range g.windows {
-			if in {
+			if in && r.restoreHandles == nil {
 				if _, pendingRestore := a.dragRestore[w.HWND]; pendingRestore {
 					restoreOnPick = append(restoreOnPick, w)
 				}
@@ -447,6 +454,9 @@ type switchRequest struct {
 	focus    winapi.HWND
 	activate bool
 	followed bool
+	// restoreHandles is non-nil for a card pick and records that card's
+	// exact HWND membership. It survives queued switches and card merges.
+	restoreHandles []winapi.HWND
 	// split is the app whose set breaks into sets of one app each as the
 	// stage changes (App.split), or "".
 	split string
@@ -559,7 +569,45 @@ func (a *App) request(act action, d *display, s *set) {
 
 // pick puts the apps of a card on the stage, in place of those there.
 func (a *App) pick(d *display, s *set) {
-	a.switchStage(d, s.names(), s.front().HWND, true, false)
+	if s == nil {
+		return
+	}
+	handles := make([]winapi.HWND, 0, len(s.windows))
+	for _, w := range s.windows {
+		handles = append(handles, w.HWND)
+	}
+	a.start(&switchRequest{
+		d: d, next: s.names(), focus: s.front().HWND, activate: true,
+		restoreHandles: handles,
+	})
+}
+
+// restoreWindowsForHandles resolves native restore ownership from a card's
+// exact HWND membership, never from an app key that may have absorbed other
+// windows during a merge. The returned order follows the card's window list.
+func restoreWindowsForHandles(handles []winapi.HWND, windows []catalog.Window, snapshots map[winapi.HWND]windowDragSnapshot) []catalog.Window {
+	if len(handles) == 0 || len(snapshots) == 0 {
+		return nil
+	}
+	byHandle := make(map[winapi.HWND]catalog.Window, len(windows))
+	for _, w := range windows {
+		byHandle[w.HWND] = w
+	}
+	out := make([]catalog.Window, 0, len(handles))
+	seen := make(map[winapi.HWND]bool, len(handles))
+	for _, h := range handles {
+		if h == 0 || seen[h] {
+			continue
+		}
+		seen[h] = true
+		if _, ownsRestore := snapshots[h]; !ownsRestore {
+			continue
+		}
+		if w, exists := byHandle[h]; exists {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // requestOverview opens the overview of a display once the frame is

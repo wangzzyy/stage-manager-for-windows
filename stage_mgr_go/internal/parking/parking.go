@@ -690,11 +690,15 @@ func (s *Service) RestoreAll() {
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, home)
 		}
+		s.logf("native restore: path=restore-all hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
 		if !restoreWindowState(h, state) {
+			s.logf("native restore: path=restore-all hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 			pending[h] = entry{
 				Handle:uint64(h), HomeX:home.Left, HomeY:home.Top,
 				SpotX:home.Left, SpotY:home.Top, Restore:&state,
 			}
+		} else {
+			s.logf("native restore: path=restore-all hwnd=%x mode=%s result=success", h, restoreModeName(state.Mode))
 		}
 	}
 	for h, e := range s.restoreOnly {
@@ -711,11 +715,15 @@ func (s *Service) RestoreAll() {
 		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
 			state = relocateRestoreState(state, home)
 		}
+		s.logf("native restore: path=restore-all-visible hwnd=%x mode=%s home=%+v rect=%+v frame=%+v placement_valid=%v", h, restoreModeName(state.Mode), home, state.Rect, state.Frame, state.PlacementValid)
 		if !restoreWindowState(h, state) {
+			s.logf("native restore: path=restore-all-visible hwnd=%x mode=%s result=failed; journal retained", h, restoreModeName(state.Mode))
 			e.HomeX, e.HomeY = home.Left, home.Top
 			e.SpotX, e.SpotY = home.Left, home.Top
 			e.Restore = &state
 			pending[h] = e
+		} else {
+			s.logf("native restore: path=restore-all-visible hwnd=%x mode=%s result=success", h, restoreModeName(state.Mode))
 		}
 	}
 	s.parked = map[winapi.HWND]parked{}

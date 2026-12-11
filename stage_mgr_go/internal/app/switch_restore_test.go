@@ -89,16 +89,30 @@ func TestSortWindowsByCapturedZOrderIgnoresParkedEnumeration(t *testing.T) {
 	}
 }
 
-func TestRememberMergedCardZOrderUsesSourceThenTarget(t *testing.T) {
+func TestRememberMergedCardZOrderPreservesEachCardsSavedOrder(t *testing.T) {
 	const (
-		source winapi.HWND = 101
-		target winapi.HWND = 202
+		sourceFront winapi.HWND = 101
+		sourceBack  winapi.HWND = 102
+		targetFront winapi.HWND = 201
+		targetBack  winapi.HWND = 202
 	)
-	d := &display{}
-	s := &set{windows: []catalog.Window{{HWND: source}}}
-	targetSet := &set{windows: []catalog.Window{{HWND: target}}}
+	d := &display{zOrder: map[winapi.HWND]int{
+		sourceFront: 4, sourceBack: 9,
+		targetFront: 2, targetBack: 7,
+	}}
+	// The slices intentionally disagree with the saved order, as can happen
+	// when newSet groups windows by app after an earlier merge.
+	s := &set{windows: []catalog.Window{{HWND: sourceBack}, {HWND: sourceFront}}}
+	targetSet := &set{windows: []catalog.Window{{HWND: targetBack}, {HWND: targetFront}}}
 	rememberMergedCardZOrder(d, s, targetSet)
-	if d.zOrder[source] != 0 || d.zOrder[target] != 1 {
-		t.Fatalf("merged ranks = source:%d target:%d, want 0 and 1", d.zOrder[source], d.zOrder[target])
+
+	want := map[winapi.HWND]int{
+		sourceFront: 0, sourceBack: 1,
+		targetFront: 2, targetBack: 3,
+	}
+	for h, rank := range want {
+		if got := d.zOrder[h]; got != rank {
+			t.Fatalf("merged rank for %x = %d, want %d (all ranks: %v)", h, got, rank, d.zOrder)
+		}
 	}
 }

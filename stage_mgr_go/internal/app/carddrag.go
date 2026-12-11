@@ -591,7 +591,7 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// Keep the absorbed slot and suppress the source card's old drag/position
 	// animations on that surviving state, not on the now-removed target key.
 	mergedState := d.card(source.key)
-	mergedState.mergeLayoutSlots++
+	absorbMergeLayoutSlots(mergedState, d.cards[target])
 	mergedState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
 	mergedState.mergeTargetUntil = mergeStarted.Add(mergeReflow)
 	// The model order alone cannot change the desktop's native HWND
@@ -609,6 +609,20 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// layout box passed to card(), not the previous frame's cached layout.
 	a.redraw()
 	a.refreshSoon()
+}
+
+// absorbMergeLayoutSlots transfers the absorbed card's accumulated
+// placeholders to the surviving card, then accounts for the newly absorbed
+// card itself. The survivor is the merged set's stable key.
+func absorbMergeLayoutSlots(survivor, absorbed *cardState) {
+	if survivor == nil {
+		return
+	}
+	if absorbed != nil && absorbed != survivor {
+		survivor.mergeLayoutSlots += absorbed.mergeLayoutSlots
+		absorbed.mergeLayoutSlots = 0
+	}
+	survivor.mergeLayoutSlots++
 }
 
 // startMergeReflow captures every unaffected card's last rendered bounds

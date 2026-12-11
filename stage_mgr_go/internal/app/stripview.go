@@ -239,6 +239,29 @@ func stageBadge(c *ui.Context, r ui.Rect, pop, turn float32) {
 	})
 }
 
+// mergeLayoutSlotCount counts absorbed card slots for every live logical
+// card, including the card currently represented by the stage. A merged set
+// keeps the same layout footprint as it switches on and off the stage.
+// Stale cardState entries for apps no longer in either place do not count.
+func mergeLayoutSlotCount(sets []*set, stage []string, cards map[string]*cardState) int {
+	active := make(map[string]struct{}, len(sets)+len(stage))
+	for _, card := range sets {
+		if card != nil {
+			active[card.key] = struct{}{}
+		}
+	}
+	for _, app := range stage {
+		active[app] = struct{}{}
+	}
+	total := 0
+	for key, state := range cards {
+		if _, ok := active[key]; ok && state != nil {
+			total += state.mergeLayoutSlots
+		}
+	}
+	return total
+}
+
 // view draws a strip: the cards of the apps off the stage, over nothing.
 func (s *strip) view(c *ui.Context) {
 	a, d := s.a, s.d
@@ -257,15 +280,11 @@ func (s *strip) view(c *ui.Context) {
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
 	line := layoutLineup(len(staged), w, h, right)
-	// A merge removes a card from the model, but the strip keeps its old
-	// slot count as trailing empty space. That way the remaining cards keep
-	// the same scale and origin while every card after the source moves up.
-	mergeSlots := 0
-	for _, card := range d.sets {
-		if st := d.cards[card.key]; st != nil {
-			mergeSlots += st.mergeLayoutSlots
-		}
-	}
+	// A merged card keeps its absorbed layout slots while it moves between
+	// the strip and the stage. Counting only d.sets makes those slots vanish
+	// while the merged card is on the stage, then reappear when another card
+	// replaces it; that changes the scale and vertical origin of every card.
+	mergeSlots := mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
 	layoutCount := len(d.sets) + mergeSlots
 	l := layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
 	if len(l.cards) > len(d.sets) {

@@ -38,6 +38,60 @@ func testStrip(t *testing.T) (*strip, *[]request, *ui.Tester) {
 
 func center(r ui.Rect) (float32, float32) { return r.X + r.W/2, r.Y + r.H/2 }
 
+func TestAbsorbMergeLayoutSlotsKeepsAllHistoryOnSurvivingCard(t *testing.T) {
+	survivor := &cardState{mergeLayoutSlots: 2}
+	absorbed := &cardState{mergeLayoutSlots: 3}
+
+	absorbMergeLayoutSlots(survivor, absorbed)
+
+	if survivor.mergeLayoutSlots != 6 {
+		t.Fatalf("surviving card slots = %d, want 6", survivor.mergeLayoutSlots)
+	}
+	if absorbed.mergeLayoutSlots != 0 {
+		t.Fatalf("absorbed card retained %d layout slots", absorbed.mergeLayoutSlots)
+	}
+}
+
+func TestMergeLayoutSlotsStayStableWhenMergedCardMovesBetweenStripAndStage(t *testing.T) {
+	cards := map[string]*cardState{
+		"special": {mergeLayoutSlots: 1},
+		"stale":   {mergeLayoutSlots: 4},
+	}
+
+	// The merged card is off-stage and appears as a normal strip card.
+	offStage := []*set{{key: "special"}, {key: "other"}}
+	offStageSlots := mergeLayoutSlotCount(offStage, []string{"active"}, cards)
+	if offStageSlots != 1 {
+		t.Fatalf("off-stage merge slots = %d, want 1", offStageSlots)
+	}
+
+	// Picking it replaces its strip slot with the previous stage card.
+	// The merged set is now the stage, but its absorbed slot must still be
+	// counted so the total layout footprint does not change.
+	onStage := []*set{{key: "active"}, {key: "other"}}
+	onStageSlots := mergeLayoutSlotCount(onStage, []string{"special", "target"}, cards)
+	if onStageSlots != 1 {
+		t.Fatalf("on-stage merge slots = %d, want 1", onStageSlots)
+	}
+
+	// Switching back replaces the selected card with the same merged set.
+	returned := []*set{{key: "active"}, {key: "special"}}
+	returnedSlots := mergeLayoutSlotCount(returned, []string{"other"}, cards)
+	if returnedSlots != 1 {
+		t.Fatalf("returned merge slots = %d, want 1", returnedSlots)
+	}
+	if len(offStage)+offStageSlots != len(onStage)+onStageSlots ||
+		len(onStage)+onStageSlots != len(returned)+returnedSlots {
+		t.Fatalf("logical layout count changed across stage switches: off=%d on=%d returned=%d",
+			len(offStage)+offStageSlots, len(onStage)+onStageSlots, len(returned)+returnedSlots)
+	}
+
+	// A removed app's stale card state must not leave phantom slots behind.
+	if got := mergeLayoutSlotCount([]*set{{key: "other"}}, []string{"active"}, cards); got != 0 {
+		t.Fatalf("stale merge slots = %d, want 0", got)
+	}
+}
+
 func TestClickPicksCard(t *testing.T) {
 	s, got, tt := testStrip(t)
 	x, y := center(s.d.layout.cards[1])

@@ -421,23 +421,48 @@ func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
 // parkWindow uses PR #93's two-pixel edge parking only while continuous
 // correction is enabled. Turning it off restores PR #96's off-screen parking.
 func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	var parked bool
 	if !a.settings.DWMContinuousCorrection {
 		if immediate {
-			return a.park.ParkImmediate(h)
+			parked = a.park.ParkImmediate(h)
+		} else {
+			parked = a.park.Park(h)
 		}
-		return a.park.Park(h)
-	}
-	d := a.displayByHandle(winapi.MonitorFromWindow(h))
-	if d == nil || !a.managed(d) {
-		if immediate {
-			return a.park.ParkImmediate(h)
+	} else {
+		d := a.displayByHandle(winapi.MonitorFromWindow(h))
+		if d == nil || !a.managed(d) {
+			if immediate {
+				parked = a.park.ParkImmediate(h)
+			} else {
+				parked = a.park.Park(h)
+			}
+		} else if immediate {
+			parked = a.park.ParkImmediateOnEdge(h, d.mon.Monitor, a.right(d))
+		} else {
+			parked = a.park.ParkOnEdge(h, d.mon.Monitor, a.right(d))
 		}
-		return a.park.Park(h)
 	}
-	if immediate {
-		return a.park.ParkImmediateOnEdge(h, d.mon.Monitor, a.right(d))
+	// A stateful window can return from its card, lose its one-shot
+	// dragRestore ownership, and later leave the stage again. Reattach the
+	// stable native-mode hint to this new parking transaction so subsequent
+	// card returns do not degrade into an ordinary unpark.
+	if parked && a.park != nil {
+		if snapshot, ok := a.dragHints[h]; ok {
+			if state, stateful := dragRestoreStateForParking(snapshot, ok); stateful {
+				a.park.SetRestoreState(h, state)
+			}
+		}
 	}
-	return a.park.ParkOnEdge(h, d.mon.Monitor, a.right(d))
+	return parked
+}
+
+// dragRestoreStateForParking converts a stable stateful-window hint into
+// the parking journal payload. Ordinary windows deliberately carry no mode.
+func dragRestoreStateForParking(snapshot windowDragSnapshot, ok bool) (parking.RestoreState, bool) {
+	if !ok || !snapshot.stateful() {
+		return parking.RestoreState{}, false
+	}
+	return snapshot.parkingState(), true
 }
 
 func (a *App) displayByDevice(dev string) *display {

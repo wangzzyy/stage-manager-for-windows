@@ -241,6 +241,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		}
 	}
 	if orderChanged {
+		debugf("card thumbnail order changed: card=%q old=%x new=%x", g.key, oldOrder, order)
 		for _, th := range s.line.cards[g.key] {
 			th.t.Unregister()
 		}
@@ -335,6 +336,9 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 // release uses this for both cards so the two independent live stacks cannot
 // remain visible while the merge is being committed and reflowed.
 func (s *strip) dropCardThumbnails(key string) {
+	if len(s.line.cards[key]) > 0 {
+		debugf("card thumbnail drop: card=%q count=%d", key, len(s.line.cards[key]))
+	}
 	for _, th := range s.line.cards[key] {
 		th.t.Unregister()
 	}
@@ -367,6 +371,7 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 		if alive[key] {
 			continue
 		}
+		debugf("card thumbnail prune: card=%q count=%d", key, len(thumbs))
 		for _, th := range thumbs {
 			th.t.Unregister()
 		}

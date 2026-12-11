@@ -585,6 +585,30 @@ func (a *App) captureStageZOrder(d *display) {
 	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
 }
 
+// rememberMergedCardZOrder records the explicit source-then-target order
+// chosen by the merge transaction. The ranks are local to this card; every
+// member is updated together so later card sorting never compares mixed epochs.
+func rememberMergedCardZOrder(d *display, source, target *set) {
+	if d == nil || source == nil || target == nil {
+		return
+	}
+	if d.zOrder == nil {
+		d.zOrder = make(map[winapi.HWND]int)
+	}
+	rank := 0
+	seen := make(map[winapi.HWND]bool, len(source.windows)+len(target.windows))
+	for _, card := range []*set{source, target} {
+		for _, w := range card.windows {
+			if w.HWND == 0 || seen[w.HWND] {
+				continue
+			}
+			seen[w.HWND] = true
+			d.zOrder[w.HWND] = rank
+			rank++
+		}
+	}
+}
+
 // cardWindowOrder returns a card's HWNDs in the last captured live desktop
 // order. The card list supplies membership only; it is not a stacking-order
 // authority because it may have been rebuilt while its windows were parked.
@@ -593,20 +617,7 @@ func cardWindowOrder(s *set, saved map[winapi.HWND]int) []winapi.HWND {
 		return nil
 	}
 	windows := slices.Clone(s.windows)
-	slices.SortStableFunc(windows, func(x, y catalog.Window) int {
-		rx, okx := saved[x.HWND]
-		ry, oky := saved[y.HWND]
-		switch {
-		case okx && oky:
-			return rx - ry
-		case okx:
-			return -1
-		case oky:
-			return 1
-		default:
-			return frontFirst(x, y)
-		}
-	})
+	sortWindowsByCapturedZOrder(windows, saved)
 	out := make([]winapi.HWND, 0, len(windows))
 	seen := make(map[winapi.HWND]bool, len(windows))
 	for _, w := range windows {
@@ -776,6 +787,9 @@ func (a *App) arrange(d *display, groups []*group, now time.Time) {
 			apps[i] = by[app]
 		}
 		s := newSet(apps)
+		// newSet's fallback sort uses catalog Z values. Replace that order
+		// with the stable live snapshot while these HWNDs are parked.
+		sortWindowsByCapturedZOrder(s.windows, d.zOrder)
 		// A strip that lists every stage has the stage's own set in it.
 		s.staged = d.model.OnStage(names[0])
 		d.sets = append(d.sets, s)

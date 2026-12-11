@@ -38,6 +38,38 @@ func testStrip(t *testing.T) (*strip, *[]request, *ui.Tester) {
 
 func center(r ui.Rect) (float32, float32) { return r.X + r.W/2, r.Y + r.H/2 }
 
+func TestMergeReflowRetargetsFromCurrentVisualBounds(t *testing.T) {
+	start := time.Unix(100, 0)
+	st := &cardState{
+		mergeFrom: ui.Rect{X: 0, Y: 10, W: 100, H: 80},
+		mergeTo: ui.Rect{X: 100, Y: 110, W: 100, H: 80},
+		mergeStarted: start,
+		mergeAnimating: true,
+	}
+	at := start.Add(170 * time.Millisecond)
+	before, stillAnimating := mergeReflowBounds(st, st.mergeTo, at)
+	if !stillAnimating {
+		t.Fatal("merge animation ended before its duration")
+	}
+
+	newTarget := ui.Rect{X: 220, Y: 240, W: 120, H: 90}
+	first, stillAnimating := mergeReflowBounds(st, newTarget, at)
+	if !stillAnimating {
+		t.Fatal("retargeted merge animation ended immediately")
+	}
+	if first != before {
+		t.Fatalf("retarget introduced a visual jump: before=%+v after=%+v", before, first)
+	}
+
+	last, stillAnimating := mergeReflowBounds(st, newTarget, at.Add(mergeReflow))
+	if stillAnimating {
+		t.Fatal("retargeted merge animation did not finish")
+	}
+	if last != newTarget {
+		t.Fatalf("final bounds = %+v, want new target %+v", last, newTarget)
+	}
+}
+
 func TestAbsorbMergeLayoutSlotsKeepsAllHistoryOnSurvivingCard(t *testing.T) {
 	survivor := &cardState{mergeLayoutSlots: 2}
 	absorbed := &cardState{mergeLayoutSlots: 3}

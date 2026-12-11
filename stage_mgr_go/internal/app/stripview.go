@@ -669,6 +669,48 @@ func (s *strip) cardDrawOrder(order []int) []int {
 	return s.drawOrder
 }
 
+// mergeReflowBounds returns the card's current interpolated bounds. If
+// the strip layout changes during a merge (for example, because the merged
+// card is picked for the stage), it rebases the animation from the current
+// visual bounds to the new layout target. This prevents an old merge target
+// from being animated to first and corrected only when the animation ends.
+func mergeReflowBounds(st *cardState, target ui.Rect, now time.Time) (ui.Rect, bool) {
+	if st == nil || !st.mergeAnimating {
+		return target, false
+	}
+	interpolate := func(from, to ui.Rect, progress float32) ui.Rect {
+		return ui.Rect{
+			X: from.X + (to.X-from.X)*progress,
+			Y: from.Y + (to.Y-from.Y)*progress,
+			W: from.W + (to.W-from.W)*progress,
+			H: from.H + (to.H-from.H)*progress,
+		}
+	}
+	progressAt := func(start time.Time) float32 {
+		elapsed := now.Sub(start)
+		p := float32(max(elapsed, time.Duration(0))) / float32(mergeReflow)
+		p = min(max(p, 0), 1)
+		// Ease out: cards move decisively at first and settle gently.
+		return 1 - (1-p)*(1-p)*(1-p)
+	}
+
+	if st.mergeTo.W <= 0 || st.mergeTo.H <= 0 {
+		st.mergeTo = target
+	} else if st.mergeTo != target {
+		// Preserve the exact currently rendered position before changing
+		// destinations; do not restart from the original mergeFrom.
+		current := interpolate(st.mergeFrom, st.mergeTo, progressAt(st.mergeStarted))
+		st.mergeFrom = current
+		st.mergeTo = target
+		st.mergeStarted = now
+	}
+
+	if now.Sub(st.mergeStarted) >= mergeReflow {
+		return target, false
+	}
+	return interpolate(st.mergeFrom, st.mergeTo, progressAt(st.mergeStarted)), true
+}
+
 // card draws the card of a set of apps and handles its input. It returns
 // where the card showed, in DIPs of the window, for hit testing.
 func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
@@ -681,27 +723,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// the card underneath the manually interpolated layout bounds.
 	mergePositionLocked := mergeFrame || c.Now().Before(st.mergeTargetUntil)
 	if mergeFrame {
-		if st.mergeTo.W <= 0 || st.mergeTo.H <= 0 {
-			st.mergeTo = layoutBox
-		}
-		elapsed := c.Now().Sub(st.mergeStarted)
-		if elapsed >= mergeReflow {
-			box = layoutBox
+		var animating bool
+		box, animating = mergeReflowBounds(st, layoutBox, c.Now())
+		if animating {
+			c.AnimationFrame()
+		} else {
 			st.mergeAnimating = false
 			st.mergeFrom, st.mergeTo = ui.Rect{}, ui.Rect{}
 			st.mergeStarted = time.Time{}
-		} else {
-			progress := float32(max(elapsed, time.Duration(0))) / float32(mergeReflow)
-			progress = min(max(progress, 0), 1)
-			// Ease out: the cards move decisively at first and settle gently.
-			progress = 1 - (1-progress)*(1-progress)*(1-progress)
-			box = ui.Rect{
-				X: st.mergeFrom.X + (st.mergeTo.X-st.mergeFrom.X)*progress,
-				Y: st.mergeFrom.Y + (st.mergeTo.Y-st.mergeFrom.Y)*progress,
-				W: st.mergeFrom.W + (st.mergeTo.W-st.mergeFrom.W)*progress,
-				H: st.mergeFrom.H + (st.mergeTo.H-st.mergeFrom.H)*progress,
-			}
-			c.AnimationFrame()
 		}
 	}
 	st.box = box

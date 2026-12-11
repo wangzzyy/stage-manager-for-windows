@@ -347,7 +347,7 @@ func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) map[winapi.H
 	if front != 0 {
 		home = append([]winapi.HWND{front}, home...)
 	}
-	raise(home)
+	raise(home, s.logf)
 	return restored
 }
 
@@ -608,7 +608,7 @@ var raiseOrder sync.Mutex
 // after they land. These wait for each app in turn instead, on a goroutine
 // of their own so that a slow app cannot hold the main thread; an app
 // that hangs gets its move sent off, not to hold up the windows after it.
-func raise(hs []winapi.HWND) {
+func raise(hs []winapi.HWND, logf func(string, ...any)) {
 	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate | winapi.SwpNoRedraw
 	gen := raising.Add(1)
 	go func() {
@@ -617,12 +617,32 @@ func raise(hs []winapi.HWND) {
 		// A newer raise was asked for since, whose order is the one that
 		// counts: this one would only flash its windows above before it.
 		if raising.Load() != gen {
+			if logf != nil {
+				logf("parking raise superseded requested=%x", hs)
+			}
 			return
 		}
 		for _, h := range slices.Backward(hs) {
 			if winapi.IsHung(h) || !winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags) {
 				winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 			}
+		}
+		// EnumWindows is the authoritative live desktop order. The card's
+		// thumbnail registration order is not evidence that the HWND Z order
+		// was applied, so record the resulting order of this exact batch.
+		wanted := make(map[winapi.HWND]bool, len(hs))
+		for _, h := range hs {
+			wanted[h] = true
+		}
+		var actual []winapi.HWND
+		winapi.EnumWindows(func(h winapi.HWND) bool {
+			if wanted[h] {
+				actual = append(actual, h)
+			}
+			return true
+		})
+		if logf != nil {
+			logf("parking raise applied requested=%x actual=%x", hs, actual)
 		}
 	}()
 }

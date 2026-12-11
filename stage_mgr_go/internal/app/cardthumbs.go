@@ -32,9 +32,9 @@ func cardThumbnailSourceBounds(frame, window winapi.Rect) (winapi.Rect, bool) {
 // existing card thumbnail registrations for h. It deliberately preserves
 // each registration and its visibility: re-registering every thumbnail would
 // change DWM's stacking order and can introduce a blank frame.
-func (a *App) refreshCardThumbnailSource(h winapi.HWND) {
+func (a *App) refreshCardThumbnailSource(h winapi.HWND) bool {
 	if !a.settings.DWMContinuousCorrection || !winapi.IsWindow(h) {
-		return
+		return false
 	}
 	window, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
 	source, ok := cardThumbnailSourceBounds(frame, window)
@@ -63,8 +63,13 @@ func (a *App) refreshCardThumbnailSource(h winapi.HWND) {
 		}
 	}
 	if !found {
-		debugf("card thumbnail refresh: no existing card registration hwnd=%x", h)
+		// A newly handed-off window may not have a DWM thumbnail yet: the
+		// first card paint creates it after the flight layer releases the card.
+		// The caller can retry once after that paint instead of treating this
+		// expected registration gap as a failed refresh.
+		debugf("card thumbnail refresh: no existing registration yet hwnd=%x", h)
 	}
+	return found
 }
 
 // cardThumbnailBounds maps a window rectangle in the card's local layout to

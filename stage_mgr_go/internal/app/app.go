@@ -647,7 +647,33 @@ func (a *App) groupsOf(d *display) []*group {
 		}
 		g.windows = append(g.windows, w)
 	}
+	// Catalog enumeration follows the current native Z order. Parked windows
+	// can be enumerated in a different order after every restore, so card
+	// membership must be sorted by the last live order captured before parking.
+	for _, g := range out {
+		sortWindowsByCapturedZOrder(g.windows, d.zOrder)
+	}
 	return out
+}
+
+// sortWindowsByCapturedZOrder keeps a card's HWND order independent of
+// EnumWindows changes caused by parking. Missing entries retain the catalog
+// order as a fallback, while captured entries always precede uncaptured ones.
+func sortWindowsByCapturedZOrder(windows []catalog.Window, saved map[winapi.HWND]int) {
+	slices.SortStableFunc(windows, func(x, y catalog.Window) int {
+		rx, okx := saved[x.HWND]
+		ry, oky := saved[y.HWND]
+		switch {
+		case okx && oky:
+			return rx - ry
+		case okx:
+			return -1
+		case oky:
+			return 1
+		default:
+			return frontFirst(x, y)
+		}
+	})
 }
 
 func showing(a *App, g *group) bool {
@@ -832,6 +858,13 @@ func (a *App) initStage() {
 	a.windows = a.cat.Windows()
 	a.refreshDragHints()
 	a.updateParkingLayout()
+	// Preserve the initial live desktop order before initStage parks the
+	// inactive windows. Their later EnumWindows positions are parking order.
+	for _, d := range a.displays {
+		if a.managed(d) {
+			a.captureStageZOrder(d)
+		}
+	}
 	now := time.Now()
 	fg := catalog.RootOwner(winapi.Foreground())
 	var leaving []winapi.HWND

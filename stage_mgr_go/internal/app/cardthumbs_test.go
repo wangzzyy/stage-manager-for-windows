@@ -198,11 +198,11 @@ func TestCardThumbnailRegistrationOrderTracksFrontToBackWindows(t *testing.T) {
 }
 
 func TestSameCardThumbnailOrderRequiresExactOrder(t *testing.T) {
-	if !sameCardThumbnailOrder(
+	if sameCardThumbnailOrder(
 		[]winapi.HWND{33, 22, 11},
 		[]winapi.HWND{11, 33, 22},
 	) {
-		t.Fatal("same members in a different order must trigger thumbnail re-registration")
+		t.Fatal("different registration order must trigger thumbnail re-registration")
 	}
 	if !sameCardThumbnailOrder(
 		[]winapi.HWND{33, 22, 11},

@@ -268,7 +268,6 @@ func TestClipCardThumbnailRejectsOutsideCard(t *testing.T) {
 	}
 }
 
-
 func TestPrepareCardThumbnailStackRegistersInOrder(t *testing.T) {
 	var registered []winapi.HWND
 	thumbs, ok := prepareCardThumbnailStack(

@@ -40,7 +40,7 @@ func (a *App) refreshCardThumbnailSource(h winapi.HWND) bool {
 	source, ok := cardThumbnailSourceBounds(frame, window)
 	if !ok {
 		debugf("card thumbnail refresh: invalid source bounds hwnd=%x window=%+v frame=%+v", h, window, frame)
-		return
+		return false
 	}
 	found := false
 	for _, d := range a.displays {

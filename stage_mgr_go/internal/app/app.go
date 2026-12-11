@@ -516,24 +516,25 @@ func dragHintCandidate(frame winapi.Rect, monitor winapi.Monitor, style uint32, 
 // rememberDragHint snapshots a window after Windows changes its geometry
 // outside a native move loop. Snap Assist's second, clicked window commonly
 // receives only LOCATIONCHANGE notifications, not MOVE-SIZE-START.
-func (a *App) rememberDragHint(h winapi.HWND) {
+func (a *App) rememberDragHint(h winapi.HWND) bool {
 	if a == nil || a.drag != nil || h == 0 || !a.isListed(h) {
-		return
+		return false
 	}
 	frame := winapi.FrameBounds(h)
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
 	if !dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
-		return
+		return false
 	}
 	snapshot := captureWindowDragSnapshot(h)
 	if !snapshot.stateful() {
-		return
+		return false
 	}
 	if a.dragHints == nil {
 		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 	}
 	a.dragHints[h] = snapshot
 	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v", h, snapshot.mode, snapshot.frame, snapshot.home)
+	return true
 }
 
 func (a *App) refreshDragHints() {

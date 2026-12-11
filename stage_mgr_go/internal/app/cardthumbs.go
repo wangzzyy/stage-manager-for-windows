@@ -203,6 +203,27 @@ func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 	return order
 }
 
+// sameCardThumbnailMembers reports whether two registration orders contain
+// the same HWNDs, regardless of order. DWM registration order is fixed at
+// creation time, so a front-window/focus reorder must not tear down an
+// otherwise valid thumbnail stack on every card switch.
+func sameCardThumbnailMembers(a, b []winapi.HWND) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	members := make(map[winapi.HWND]bool, len(a))
+	for _, h := range a {
+		members[h] = true
+	}
+	for _, h := range b {
+		if !members[h] {
+			return false
+		}
+		delete(members, h)
+	}
+	return len(members) == 0
+}
+
 func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
 	// Keep the original strip HWND as the DWM destination. The dedicated
 	// thumb window is not a drop-in replacement: changing hosts disrupts the
@@ -220,10 +241,10 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		s.line.cardOrder = make(map[string][]winapi.HWND)
 	}
 	// DWM stacks thumbnails by registration order, not by the order of later
-	// UpdateThumbnailProperties calls. A merged card can keep the target's old
-	// registrations while acquiring the source's windows, so merely showing
-	// them in the new order leaves the live images stacked incorrectly.
-	// Re-register the whole card whenever its front-to-back HWND order changes.
+	// UpdateThumbnailProperties calls. Rebuild only when membership changes:
+	// ordinary card switches can change which window is first in g.windows,
+	// but unregistering/re-registering the same HWNDs causes needless DWM
+	// churn. Explicit merge handling drops both stacks before membership moves.
 	handles := make([]winapi.HWND, len(g.windows))
 	for i, w := range g.windows {
 		handles[i] = w.HWND
@@ -231,15 +252,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	order := cardThumbnailRegistrationOrder(handles)
 	order = slices.DeleteFunc(order, func(h winapi.HWND) bool { return !winapi.IsWindow(h) })
 	oldOrder := s.line.cardOrder[g.key]
-	orderChanged := len(oldOrder) != len(order)
-	if !orderChanged {
-		for i := range order {
-			if oldOrder[i] != order[i] {
-				orderChanged = true
-				break
-			}
-		}
-	}
+	orderChanged := !sameCardThumbnailMembers(oldOrder, order)
 	if orderChanged {
 		debugf("card thumbnail order changed: card=%q old=%x new=%x", g.key, oldOrder, order)
 		for _, th := range s.line.cards[g.key] {
@@ -357,8 +370,11 @@ func (s *strip) hideCardThumbnails(key string) {
 	}
 }
 
-// keepCardThumbnails unregisters cards that no longer exist after refresh or
-// a completed merge. Windows still in a merged card keep their own DWM handle.
+// keepCardThumbnails hides registrations for cards temporarily absent from
+// this strip's set list (for example, the card currently on the stage). Keep
+// those registrations while any source HWND is still alive so switching back
+// does not destroy and recreate the DWM stack. Explicit merge/drop paths still
+// unregister immediately; dead HWND groups are pruned here.
 func (s *strip) keepCardThumbnails(sets []*set) {
 	if len(s.line.cards) == 0 {
 		return
@@ -369,6 +385,19 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 	}
 	for key, thumbs := range s.line.cards {
 		if alive[key] {
+			continue
+		}
+		hasLiveWindow := false
+		for h, th := range thumbs {
+			if h != 0 && winapi.IsWindow(h) {
+				hasLiveWindow = true
+				if th.visible {
+					th.t.Hide()
+					th.visible = false
+				}
+			}
+		}
+		if hasLiveWindow {
 			continue
 		}
 		debugf("card thumbnail prune: card=%q count=%d", key, len(thumbs))

@@ -503,6 +503,39 @@ func stageHome(frame, window, parkedHome, work winapi.Rect, parked, maximized bo
 }
 
 
+func dragHintCandidate(frame winapi.Rect, monitor winapi.Monitor, style uint32, maximized bool) bool {
+	const (
+		wsMaximize = 0x01000000
+		wsCaption  = 0x00C00000
+	)
+	return maximized || style&wsMaximize != 0 ||
+		snappedFrame(frame, monitor.Work) ||
+		(frameCovers(frame, monitor.Monitor) && style&wsCaption == 0)
+}
+
+// rememberDragHint snapshots a window after Windows changes its geometry
+// outside a native move loop. Snap Assist's second, clicked window commonly
+// receives only LOCATIONCHANGE notifications, not MOVE-SIZE-START.
+func (a *App) rememberDragHint(h winapi.HWND) {
+	if a == nil || a.drag != nil || h == 0 || !a.isListed(h) {
+		return
+	}
+	frame := winapi.FrameBounds(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	if !dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
+		return
+	}
+	snapshot := captureWindowDragSnapshot(h)
+	if !snapshot.stateful() {
+		return
+	}
+	if a.dragHints == nil {
+		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+	}
+	a.dragHints[h] = snapshot
+	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v", h, snapshot.mode, snapshot.frame, snapshot.home)
+}
+
 func (a *App) refreshDragHints() {
 	if a == nil || a.drag != nil {
 		return
@@ -515,15 +548,7 @@ func (a *App) refreshDragHints() {
 		alive[w.HWND] = true
 		frame := winapi.FrameBounds(w.HWND)
 		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
-		style := winapi.Style(w.HWND)
-		const (
-			wsMaximize = 0x01000000
-			wsCaption = 0x00C00000
-		)
-		candidate := winapi.IsZoomed(w.HWND) || style&wsMaximize != 0 ||
-			snappedFrame(frame, monitor.Work) ||
-			(frameCovers(frame, monitor.Monitor) && style&wsCaption == 0)
-		if candidate {
+		if dragHintCandidate(frame, monitor, winapi.Style(w.HWND), winapi.IsZoomed(w.HWND)) {
 			if snapshot := captureWindowDragSnapshot(w.HWND); snapshot.stateful() {
 				a.dragHints[w.HWND] = snapshot
 			}

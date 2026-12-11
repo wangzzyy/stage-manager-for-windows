@@ -598,12 +598,18 @@ func rememberMergedCardZOrder(d *display, source, target *set) {
 	rank := 0
 	seen := make(map[winapi.HWND]bool, len(source.windows)+len(target.windows))
 	for _, card := range []*set{source, target} {
-		for _, w := range card.windows {
-			if w.HWND == 0 || seen[w.HWND] {
+		// A set's windows slice is a membership/layout representation, not
+		// necessarily its established native stacking order. This matters
+		// when the target is itself the result of an earlier merge: newSet
+		// groups windows by app, which can differ from the saved cross-app
+		// Z order. Preserve each card's existing order before concatenating
+		// the source block and target block into the new merged card.
+		for _, h := range cardWindowOrder(card, d.zOrder) {
+			if h == 0 || seen[h] {
 				continue
 			}
-			seen[w.HWND] = true
-			d.zOrder[w.HWND] = rank
+			seen[h] = true
+			d.zOrder[h] = rank
 			rank++
 		}
 	}

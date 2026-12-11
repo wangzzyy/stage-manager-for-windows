@@ -73,3 +73,32 @@ func TestOrderArrivingForCardUsesCapturedOrderNotParkedZOrder(t *testing.T) {
 		t.Fatalf("arriving order = %v, want captured order [%x %x]", hwnds(arriving), source, target)
 	}
 }
+
+func TestSortWindowsByCapturedZOrderIgnoresParkedEnumeration(t *testing.T) {
+	const (
+		front winapi.HWND = 101
+		back  winapi.HWND = 202
+	)
+	windows := []catalog.Window{
+		{HWND: back, Z: 0},
+		{HWND: front, Z: 1},
+	}
+	sortWindowsByCapturedZOrder(windows, map[winapi.HWND]int{front: 0, back: 1})
+	if len(windows) != 2 || windows[0].HWND != front || windows[1].HWND != back {
+		t.Fatalf("sorted windows = %v, want captured order [%x %x]", hwnds(windows), front, back)
+	}
+}
+
+func TestRememberMergedCardZOrderUsesSourceThenTarget(t *testing.T) {
+	const (
+		source winapi.HWND = 101
+		target winapi.HWND = 202
+	)
+	d := &display{}
+	s := &set{windows: []catalog.Window{{HWND: source}}}
+	targetSet := &set{windows: []catalog.Window{{HWND: target}}}
+	rememberMergedCardZOrder(d, s, targetSet)
+	if d.zOrder[source] != 0 || d.zOrder[target] != 1 {
+		t.Fatalf("merged ranks = source:%d target:%d, want 0 and 1", d.zOrder[source], d.zOrder[target])
+	}
+}

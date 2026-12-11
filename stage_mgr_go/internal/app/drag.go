@@ -445,6 +445,9 @@ func (a *App) stripUnder(p winapi.Point) *display {
 // native move loop has already ended; for an in-drag handoff it is cancelled
 // only after the flight layer has drawn its first frame over the real window.
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, state *windowDragSnapshot, session *drag) {
+	// Capture the live desktop order before this direct drag handoff parks
+	// its source HWND outside the normal switchStage transaction.
+	a.captureStageZOrder(d)
 	// Ordinary windows retain the pre-rewrite handoff when live thumbnails
 	// are disabled. Stateful windows always use the protected handoff below:
 	// their native mode can be normalized while Windows unwinds the move loop.

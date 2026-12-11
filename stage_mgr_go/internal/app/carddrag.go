@@ -555,8 +555,9 @@ func (a *App) requestMerge(d *display, source *set, target string) {
 	post(func() { a.mergeSet(d, source, target) })
 }
 
-// mergeSet joins the dragged card into the card it rested on. The target
-// keeps its place and identity; the dragged card disappears from the strip.
+// mergeSet joins the dragged card into the card it rested on. The merged
+// card takes the target's slot, but keeps the dragged card's identity because
+// its apps remain first in the merged set; the target key is absorbed.
 func (a *App) mergeSet(d *display, source *set, target string) {
 	defer a.cardLanded()
 	if !a.ready || a.quitting || d == nil || source == nil || source.key == target {

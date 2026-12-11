@@ -537,27 +537,11 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					logWindowDragState("handoff/uncloaked-after-park", w.HWND, started, state)
 				}
 			}
-			// The HWND is now at its final parking spot and visible to DWM.
-			// Flush that geometry, then refresh any existing live card
-			// thumbnail with the post-park frame/source coordinates. This
-			// avoids changing the source window's size or disturbing the
-			// registration order by unregistering/re-registering the stack.
-			if parked && a.settings.DWMContinuousCorrection {
-				winapi.DwmFlush()
-				if !a.refreshCardThumbnailSource(w.HWND) {
-					// The handoff card is still covered by its flight layer here,
-					// so its first DWM registration may not exist yet. Retry after
-					// the card has had a chance to paint; registration itself also
-					// reads the live post-park frame.
-					// Live-thumbnail visibility is intentionally delayed while a
-					// new card's still/icon overlay is established. The hover-to-live
-					// transition itself waits 250ms, so an 80ms retry races ahead of
-					// the first DWM registration and only repeats the same miss.
-					after(350*time.Millisecond, func() {
-						a.refreshCardThumbnailSource(w.HWND)
-					})
-				}
-			}
+			// Do not poll for a card thumbnail here. The landing flight still
+			// covers the card, so its DWM registration is intentionally deferred
+			// until the strip presents the real card. showCardThumbnails reads
+			// WindowRect and FrameBounds at that point, after parking, and thus
+			// registers the correct post-handoff source rectangle on first use.
 			logWindowDragState("handoff/after-park", w.HWND, started, state)
 			if state != nil && state.stateful() {
 				if a.dragRestore == nil {

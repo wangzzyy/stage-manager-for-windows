@@ -275,8 +275,8 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			}
 			th = &lineThumb{t: t}
 			thumbs[h] = th
-		}
 			debugf("card thumbnail register: created hwnd=%x card=%q host=%x", h, g.key, host)
+		}
 		frame, window := winapi.FrameBounds(h), winapi.WindowRect(h)
 		if frame.Empty() || window.Empty() || stack[i].W <= 0 || stack[i].H <= 0 {
 			th.t.Hide()

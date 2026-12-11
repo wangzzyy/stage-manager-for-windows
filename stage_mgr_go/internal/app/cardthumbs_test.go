@@ -268,3 +268,51 @@ func TestClipCardThumbnailRejectsOutsideCard(t *testing.T) {
 	}
 }
 
+
+func TestPrepareCardThumbnailStackRegistersInOrder(t *testing.T) {
+	var registered []winapi.HWND
+	thumbs, ok := prepareCardThumbnailStack(
+		[]winapi.HWND{33, 22, 11},
+		func(h winapi.HWND) (winapi.Thumbnail, bool) {
+			registered = append(registered, h)
+			return winapi.Thumbnail(h), true
+		},
+		func(winapi.Thumbnail) {},
+	)
+	if !ok {
+		t.Fatal("prepareCardThumbnailStack unexpectedly failed")
+	}
+	want := []winapi.HWND{33, 22, 11}
+	if len(registered) != len(want) || len(thumbs) != len(want) {
+		t.Fatalf("registered=%v thumbs=%v, want %v", registered, thumbs, want)
+	}
+	for i := range want {
+		if registered[i] != want[i] || thumbs[want[i]] == nil {
+			t.Fatalf("registration transaction = %v, want %v with all handles", registered, want)
+		}
+	}
+}
+
+func TestPrepareCardThumbnailStackDiscardsPartialReplacement(t *testing.T) {
+	var registered, unregistered []winapi.HWND
+	thumbs, ok := prepareCardThumbnailStack(
+		[]winapi.HWND{33, 22, 11},
+		func(h winapi.HWND) (winapi.Thumbnail, bool) {
+			registered = append(registered, h)
+			if h == 11 {
+				return 0, false
+			}
+			return winapi.Thumbnail(h), true
+		},
+		func(th winapi.Thumbnail) {
+			unregistered = append(unregistered, winapi.HWND(th))
+		},
+	)
+	if ok || thumbs != nil {
+		t.Fatalf("partial replacement = (%v, %v), want (nil, false)", thumbs, ok)
+	}
+	if len(registered) != 3 || len(unregistered) != 2 ||
+		unregistered[0] != 33 || unregistered[1] != 22 {
+		t.Fatalf("registered=%v unregistered=%v, want partial registrations cleaned up", registered, unregistered)
+	}
+}

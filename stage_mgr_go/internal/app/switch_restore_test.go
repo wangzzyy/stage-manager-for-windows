@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"

@@ -574,12 +574,15 @@ func (a *App) captureStageZOrder(d *display) {
 	if d.zOrder == nil {
 		d.zOrder = make(map[winapi.HWND]int)
 	}
+	var captured []catalog.Window
 	for _, w := range a.windows {
 		if a.hidden(w) || a.displayOf(w) != d {
 			continue
 		}
 		d.zOrder[w.HWND] = w.Z
+		captured = append(captured, w)
 	}
+	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
 }
 
 // cardWindowOrder returns a card's HWNDs in the last captured live desktop

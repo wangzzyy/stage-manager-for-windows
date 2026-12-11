@@ -79,7 +79,11 @@ func TestOrderArrivingForCardIgnoresChangedLiveZOrder(t *testing.T) {
 	}
 	orderArrivingForCard(arriving, order, source, true)
 	want := []winapi.HWND{source, target, other}
-	if got := hwnds(arriving); !slices.Equal(got, []string{"a", "14", "1e"}) {
+	got := make([]winapi.HWND, len(arriving))
+	for i, w := range arriving {
+		got[i] = w.HWND
+	}
+	if !slices.Equal(got, want) {
 		t.Fatalf("arriving order = %v, want HWNDs %v", got, want)
 	}
 }

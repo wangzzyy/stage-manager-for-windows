@@ -36,6 +36,9 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw := newStopwatch()
 	a.windows = a.cat.Windows()
+	// Snapshot the actual desktop order before any departing HWND is parked.
+	// The native Z order of parked windows is allowed to change afterwards.
+	a.captureStageZOrder(d)
 	a.updateParkingLayout()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
@@ -84,7 +87,11 @@ func (a *App) start(r *switchRequest) {
 	// The windows fly and land overlapping as they did on the desktop, and
 	// the one activated comes in front of the others, as it does on landing.
 	slices.SortStableFunc(departing, frontFirst)
-	slices.SortStableFunc(arriving, frontFirst)
+	if r.restoreHandles != nil {
+		orderArrivingForCard(arriving, r.restoreHandles, focus, activate)
+	} else {
+		slices.SortStableFunc(arriving, frontFirst)
+	}
 	if len(departing)+len(arriving) == 0 {
 		// A switch with no flights supersedes any interrupted landing state.
 		// Stateful cards can remain visible when HideInactive is disabled (or
@@ -557,25 +564,100 @@ func (a *App) request(act action, d *display, s *set) {
 	})
 }
 
+// captureStageZOrder remembers the live desktop stacking order for every
+// window currently shown on d. It must run before parking: EnumWindows order
+// after parking describes the parking operations, not the user's stage.
+func (a *App) captureStageZOrder(d *display) {
+	if d == nil {
+		return
+	}
+	if d.zOrder == nil {
+		d.zOrder = make(map[winapi.HWND]int)
+	}
+	for _, w := range a.windows {
+		if a.hidden(w) || a.displayOf(w) != d {
+			continue
+		}
+		d.zOrder[w.HWND] = w.Z
+	}
+}
+
+// cardWindowOrder returns a card's HWNDs in the last captured live desktop
+// order. The card list supplies membership only; it is not a stacking-order
+// authority because it may have been rebuilt while its windows were parked.
+func cardWindowOrder(s *set, saved map[winapi.HWND]int) []winapi.HWND {
+	if s == nil {
+		return nil
+	}
+	windows := slices.Clone(s.windows)
+	slices.SortStableFunc(windows, func(x, y catalog.Window) int {
+		rx, okx := saved[x.HWND]
+		ry, oky := saved[y.HWND]
+		switch {
+		case okx && oky:
+			return rx - ry
+		case okx:
+			return -1
+		case oky:
+			return 1
+		default:
+			return frontFirst(x, y)
+		}
+	})
+	out := make([]winapi.HWND, 0, len(windows))
+	seen := make(map[winapi.HWND]bool, len(windows))
+	for _, w := range windows {
+		if w.HWND != 0 && !seen[w.HWND] {
+			seen[w.HWND] = true
+			out = append(out, w.HWND)
+		}
+	}
+	return out
+}
+
+// orderArrivingForCard uses the order captured before the card's windows
+// were parked. Focus is promoted only when activation is requested.
+func orderArrivingForCard(arriving []catalog.Window, order []winapi.HWND, focus winapi.HWND, activate bool) {
+	rank := make(map[winapi.HWND]int, len(order))
+	for i, h := range order {
+		rank[h] = i
+	}
+	slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
+		if x.HWND == y.HWND {
+			return 0
+		}
+		if activate && x.HWND == focus {
+			return -1
+		}
+		if activate && y.HWND == focus {
+			return 1
+		}
+		rx, okx := rank[x.HWND]
+		ry, oky := rank[y.HWND]
+		switch {
+		case okx && oky:
+			return rx - ry
+		case okx:
+			return -1
+		case oky:
+			return 1
+		default:
+			return frontFirst(x, y)
+		}
+	})
+}
+
 // pick puts the apps of a card on the stage, in place of those there.
 func (a *App) pick(d *display, s *set) {
 	if s == nil || len(s.windows) == 0 {
 		return
 	}
-	// The card's current window list is rebuilt from the live catalog Z order.
-	// Preserve that order on every pick so changes made on the stage are not
-	// overwritten by the historical app order of a merged card.
-	handles := make([]winapi.HWND, 0, len(s.windows))
-	for _, w := range s.windows {
-		if w.HWND != 0 {
-			handles = append(handles, w.HWND)
-		}
-	}
+	handles := cardWindowOrder(s, d.zOrder)
 	if len(handles) == 0 {
 		return
 	}
 	a.start(&switchRequest{
-		d: d, next: s.names(), focus: s.front().HWND, activate: true,
+		d: d, next: s.names(), focus: handles[0], activate: true,
 		restoreHandles: handles,
 	})
 }

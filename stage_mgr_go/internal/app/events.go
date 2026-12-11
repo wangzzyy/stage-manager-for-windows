@@ -122,6 +122,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	case winapi.EventObjectLocationChange:
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
+		} else if winapi.Root(h) == h {
+			// Snap Assist applies the complementary layout to the clicked
+			// window without starting a native move loop for that HWND.
+			// Capture its snapped geometry now so a later drag uses the same
+			// stateful handoff and original-home restoration as the first one.
+			a.rememberDragHint(h)
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.settings.DWMContinuousCorrection {

@@ -544,7 +544,15 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// registration order by unregistering/re-registering the stack.
 			if parked && a.settings.DWMContinuousCorrection {
 				winapi.DwmFlush()
-				a.refreshCardThumbnailSource(w.HWND)
+				if !a.refreshCardThumbnailSource(w.HWND) {
+					// The handoff card is still covered by its flight layer here,
+					// so its first DWM registration may not exist yet. Retry after
+					// the card has had a chance to paint; registration itself also
+					// reads the live post-park frame.
+					after(80*time.Millisecond, func() {
+						a.refreshCardThumbnailSource(w.HWND)
+					})
+				}
 			}
 			logWindowDragState("handoff/after-park", w.HWND, started, state)
 			if state != nil && state.stateful() {

@@ -184,6 +184,24 @@ func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 }
 
 
+func TestUsesStatefulCardHandoffForSnappedWindows(t *testing.T) {
+	snapped := windowDragSnapshot{mode: windowDragSnapped}
+	maximized := windowDragSnapshot{mode: windowDragMaximized}
+	ordinary := windowDragSnapshot{mode: windowDragNormal}
+	if !usesStatefulCardHandoff(&snapped, false) {
+		t.Fatal("snapped window must use the stateful card handoff when live thumbnails are disabled")
+	}
+	if !usesStatefulCardHandoff(&maximized, false) {
+		t.Fatal("maximized window must use the stateful card handoff")
+	}
+	if usesStatefulCardHandoff(&ordinary, false) {
+		t.Fatal("ordinary window unexpectedly selected the stateful card handoff")
+	}
+	if !usesStatefulCardHandoff(nil, true) {
+		t.Fatal("continuous thumbnail correction must retain its protected handoff")
+	}
+}
+
 func TestDragRestoreStateForParkingRetainsStatefulMode(t *testing.T) {
 	base := windowDragSnapshot{
 		mode: windowDragSnapped,

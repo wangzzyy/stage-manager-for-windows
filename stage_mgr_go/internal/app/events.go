@@ -126,8 +126,13 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			// Snap Assist applies the complementary layout to the clicked
 			// window without starting a native move loop for that HWND.
 			// Capture its snapped geometry now so a later drag uses the same
-			// stateful handoff and original-home restoration as the first one.
-			a.rememberDragHint(h)
+			// stateful card handoff and original-home restoration as the first one.
+			if a.rememberDragHint(h) {
+				// The catalog may have enumerated the window just before Snap
+				// Assist committed its final bounds. Re-enumerate so the hint
+				// survives refreshDragHints' live-window reconciliation.
+				a.refreshSoon()
+			}
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.settings.DWMContinuousCorrection {

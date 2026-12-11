@@ -48,3 +48,38 @@ func TestRestoreWindowsForHandlesIgnoresMissingAndUnownedWindows(t *testing.T) {
 		t.Fatalf("restoreWindowsForHandles() = %v, want only owned HWND %x", hwnds(got), owned)
 	}
 }
+
+
+func TestCardWindowOrderKeepsMergedAppOrder(t *testing.T) {
+	const source, target, sourceChild, targetChild winapi.HWND = 10, 20, 11, 21
+	s := &set{
+		apps: []*group{
+			{app: "source", windows: []catalog.Window{{HWND: source}, {HWND: sourceChild}}},
+			{app: "target", windows: []catalog.Window{{HWND: target}, {HWND: targetChild}}},
+		},
+		// The display order may have changed after the first activation.
+		windows: []catalog.Window{{HWND: target}, {HWND: source}, {HWND: targetChild}, {HWND: sourceChild}},
+	}
+	got := cardWindowOrder(s)
+	want := []winapi.HWND{source, sourceChild, target, targetChild}
+	if !slices.Equal(got, want) {
+		t.Fatalf("cardWindowOrder() = %v, want merged app order %v", got, want)
+	}
+}
+
+func TestOrderArrivingForCardIgnoresChangedLiveZOrder(t *testing.T) {
+	const source, target, other winapi.HWND = 10, 20, 30
+	order := []winapi.HWND{source, target}
+	// The target is now above the source in the live catalog order, as can
+	// happen after the first pick activated the source window.
+	arriving := []catalog.Window{
+		{HWND: target, Z: 0},
+		{HWND: source, Z: 1},
+		{HWND: other, Z: 2},
+	}
+	orderArrivingForCard(arriving, order, source, true)
+	want := []winapi.HWND{source, target, other}
+	if got := hwnds(arriving); !slices.Equal(got, []string{"a", "14", "1e"}) {
+		t.Fatalf("arriving order = %v, want HWNDs %v", got, want)
+	}
+}

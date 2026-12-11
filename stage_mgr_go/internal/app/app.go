@@ -126,6 +126,10 @@ type display struct {
 	layout stripLayout // as the view last laid the cards out
 	viewW  float32
 	viewH  float32
+	// zOrder is the last live desktop Z order captured before these
+	// windows were parked. Parked HWND enumeration is not a valid substitute:
+	// parking itself can change their native Z order.
+	zOrder map[winapi.HWND]int
 	// landing lists the apps whose windows are still flying into their
 	// cards.
 	landing map[string]bool

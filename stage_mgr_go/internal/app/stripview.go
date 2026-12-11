@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"time"
@@ -78,6 +79,12 @@ type cardIconOverlay struct {
 	icon *ui.Bitmap
 	shadow *ui.Bitmap
 	opacity float32
+}
+
+// cardIconOverlayKey identifies an icon by its owning card, app and concrete
+// window. A merged card may contain multiple groups backed by the same EXE.
+func cardIconOverlayKey(cardKey, app string, hwnd winapi.HWND) string {
+	return fmt.Sprintf("%s:%s:%x", cardKey, app, hwnd)
 }
 
 // thumbView draws only app icons in a transparent sibling window. DWM keeps
@@ -1253,7 +1260,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
 				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
-					key: g.key + ":" + app, cardKey: g.key,
+					key: cardIconOverlayKey(g.key, app, g.apps[i].front().HWND), cardKey: g.key,
 					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
 					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
 				})

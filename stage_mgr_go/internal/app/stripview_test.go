@@ -581,3 +581,12 @@ func TestCardDrawOrderKeepsHeldAndHoveredCardsOnTop(t *testing.T) {
 		t.Fatalf("hovered card is not last: %v", got)
 	}
 }
+
+
+func TestCardIconOverlayKeysAreUniquePerWindow(t *testing.T) {
+	first := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0x230af4)
+	second := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0xe0578)
+	if first == second {
+		t.Fatalf("two windows in one merged card share overlay key %q", first)
+	}
+}

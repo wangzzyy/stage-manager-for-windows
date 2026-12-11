@@ -197,16 +197,22 @@ func TestCardThumbnailRegistrationOrderTracksFrontToBackWindows(t *testing.T) {
 	}
 }
 
-func TestSameCardThumbnailMembersIgnoresOrder(t *testing.T) {
-	if !sameCardThumbnailMembers(
+func TestSameCardThumbnailOrderRequiresExactOrder(t *testing.T) {
+	if !sameCardThumbnailOrder(
 		[]winapi.HWND{33, 22, 11},
 		[]winapi.HWND{11, 33, 22},
 	) {
-		t.Fatal("same HWND membership should not require the same order")
+		t.Fatal("same members in a different order must trigger thumbnail re-registration")
+	}
+	if !sameCardThumbnailOrder(
+		[]winapi.HWND{33, 22, 11},
+		[]winapi.HWND{33, 22, 11},
+	) {
+		t.Fatal("identical registration order should be preserved")
 	}
 }
 
-func TestSameCardThumbnailMembersDetectsMembershipChanges(t *testing.T) {
+func TestSameCardThumbnailOrderDetectsMembershipChanges(t *testing.T) {
 	tests := []struct {
 		name string
 		a, b []winapi.HWND
@@ -217,8 +223,8 @@ func TestSameCardThumbnailMembersDetectsMembershipChanges(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if sameCardThumbnailMembers(tt.a, tt.b) {
-				t.Fatalf("sameCardThumbnailMembers(%v, %v) = true, want false", tt.a, tt.b)
+			if sameCardThumbnailOrder(tt.a, tt.b) {
+				t.Fatalf("sameCardThumbnailOrder(%v, %v) = true, want false", tt.a, tt.b)
 			}
 		})
 	}

@@ -1143,6 +1143,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil
 	thumbOpacity := op * shown * fade * thumbBlend
+	// During a held merge, keep the source card's live DWM stack and hide
+	// the receiving card's stack. This exposes the dragged source above the
+	// target without unregistering/re-registering it just to change DWM order.
+	// The target's still image remains underneath as the merge destination.
+	if (mergeTargetCard) {
+		s.hideCardThumbnails(g.key)
+	}
+
 	// The icon copy lives in a sibling HWND, so its first paint trails this
 	// strip frame. Arm a one-time handoff barrier before exposing DWM.
 	iconOverlayEligible := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 &&
@@ -1177,7 +1185,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// Disabled means no live DWM registrations, not merely hidden images.
 		s.dropCardThumbnails(g.key)
 	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && !landing &&
-		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
+		(idleCard || draggingCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 && !s.iconOverlayPending[g.key] {
 		// Bounds is the previous frame's transformed card rectangle. The
 		// element tree applies cardMotion to the still image, but DWM does not

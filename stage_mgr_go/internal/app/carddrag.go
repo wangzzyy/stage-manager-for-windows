@@ -196,9 +196,9 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 						sourceIndex := slices.IndexFunc(d.sets, func(card *set) bool { return card.key == drag.key })
 						drag.at = mergeDestinationSlot(sourceIndex, j)
 						drag.aim, drag.to, drag.target = aimMerge, d, target
-						// Re-register the held card's DWM thumbnails so they
-						// stack above the receiving card while the mouse remains down.
-						d.strip.dropCardThumbnails(drag.key)
+						// Keep the source registration intact. The receiving card
+						// hides its DWM stack during the merge preview, allowing
+						// the dragged source to remain visible without a rebuild.
 						d.strip.win.Invalidate()
 						return
 					}

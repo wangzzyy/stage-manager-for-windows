@@ -210,6 +210,28 @@ func sameCardThumbnailOrder(a, b []winapi.HWND) bool {
 	return slices.Equal(a, b)
 }
 
+// prepareCardThumbnailStack registers a complete replacement stack without
+// disturbing the currently visible registrations. If any registration fails,
+// the partial replacement is discarded and the caller can keep the old stack.
+func prepareCardThumbnailStack(
+	order []winapi.HWND,
+	register func(winapi.HWND) (winapi.Thumbnail, bool),
+	unregister func(winapi.Thumbnail),
+) (map[winapi.HWND]*lineThumb, bool) {
+	thumbs := make(map[winapi.HWND]*lineThumb, len(order))
+	for _, h := range order {
+		t, ok := register(h)
+		if !ok {
+			for _, th := range thumbs {
+				unregister(th.t)
+			}
+			return nil, false
+		}
+		thumbs[h] = &lineThumb{t: t}
+	}
+	return thumbs, true
+}
+
 func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
 	// Keep the original strip HWND as the DWM destination. The dedicated
 	// thumb window is not a drop-in replacement: changing hosts disrupts the
@@ -238,18 +260,28 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	order = slices.DeleteFunc(order, func(h winapi.HWND) bool { return !winapi.IsWindow(h) })
 	oldOrder := s.line.cardOrder[g.key]
 	orderChanged := !sameCardThumbnailOrder(oldOrder, order)
+	oldThumbs := s.line.cards[g.key]
+	thumbs := oldThumbs
+	replacingStack := false
 	if orderChanged {
 		debugf("card thumbnail order changed: card=%q old=%x new=%x", g.key, oldOrder, order)
-		for _, th := range s.line.cards[g.key] {
-			th.t.Unregister()
+		replacement, ok := prepareCardThumbnailStack(order,
+			func(h winapi.HWND) (winapi.Thumbnail, bool) { return winapi.RegisterThumbnail(host, h) },
+			func(t winapi.Thumbnail) { t.Unregister() })
+		if ok {
+			thumbs = replacement
+			replacingStack = true
+		} else {
+			// Keep the old, visible stack intact. The next paint retries the
+			// replacement because cardOrder is deliberately left unchanged.
+			debugf("card thumbnail rebuild deferred: card=%q; retaining old stack", g.key)
 		}
-		delete(s.line.cards, g.key)
-		s.line.cardOrder[g.key] = order
 	}
-	thumbs := s.line.cards[g.key]
 	if thumbs == nil {
 		thumbs = make(map[winapi.HWND]*lineThumb)
-		s.line.cards[g.key] = thumbs
+		if !replacingStack {
+			s.line.cards[g.key] = thumbs
+		}
 	}
 	want := make(map[winapi.HWND]bool, len(g.windows))
 	// Register from back to front so the front window remains the topmost
@@ -321,7 +353,17 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			th.visible = false
 		}
 	}
-	if orderChanged {
+	if replacingStack {
+		// The new stack is now fully registered and has its final geometry.
+		// Publish it before unregistering the old stack so DWM never composes
+		// an empty/intermediate stack between the two.
+		s.line.cards[g.key] = thumbs
+		s.line.cardOrder[g.key] = order
+		for _, th := range oldThumbs {
+			th.t.Unregister()
+		}
+	}
+	if orderChanged && replacingStack {
 		// Merge and split rebuild the DWM thumbnail stack. Reassert the
 		// sibling icon HWND's position after that rebuild so the newly
 		// registered DWM visuals cannot leave it behind the strip content.

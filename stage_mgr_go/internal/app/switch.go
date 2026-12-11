@@ -84,17 +84,7 @@ func (a *App) start(r *switchRequest) {
 	// The windows fly and land overlapping as they did on the desktop, and
 	// the one activated comes in front of the others, as it does on landing.
 	slices.SortStableFunc(departing, frontFirst)
-	slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
-		switch {
-		case x.HWND == y.HWND:
-			return 0
-		case activate && x.HWND == focus:
-			return -1
-		case activate && y.HWND == focus:
-			return 1
-		}
-		return frontFirst(x, y)
-	})
+	orderArrivingForCard(arriving, r.restoreHandles, focus, activate)
 	if len(departing)+len(arriving) == 0 {
 		// A switch with no flights supersedes any interrupted landing state.
 		// Stateful cards can remain visible when HideInactive is disabled (or
@@ -572,13 +562,73 @@ func (a *App) pick(d *display, s *set) {
 	if s == nil {
 		return
 	}
-	handles := make([]winapi.HWND, 0, len(s.windows))
-	for _, w := range s.windows {
-		handles = append(handles, w.HWND)
+	handles := cardWindowOrder(s)
+	if len(handles) == 0 {
+		return
 	}
 	a.start(&switchRequest{
-		d: d, next: s.names(), focus: s.front().HWND, activate: true,
+		d: d, next: s.names(), focus: handles[0], activate: true,
 		restoreHandles: handles,
+	})
+}
+
+// cardWindowOrder is the order in which a card's windows must return.
+// A merged card's app list is its durable stacking order: the dragged/source
+// apps precede the target apps even after Windows changes the live Z order
+// when the card is activated. A single-app card keeps its current window order.
+func cardWindowOrder(s *set) []winapi.HWND {
+	if s == nil {
+		return nil
+	}
+	var windows []catalog.Window
+	if len(s.apps) > 1 {
+		for _, g := range s.apps {
+			windows = append(windows, g.windows...)
+		}
+	} else {
+		windows = s.windows
+	}
+	out := make([]winapi.HWND, 0, len(windows))
+	seen := make(map[winapi.HWND]bool, len(windows))
+	for _, w := range windows {
+		if w.HWND != 0 && !seen[w.HWND] {
+			seen[w.HWND] = true
+			out = append(out, w.HWND)
+		}
+	}
+	return out
+}
+
+// orderArrivingForCard restores the card's captured stacking order rather
+// than sorting by the live desktop Z order. Activating the first card window
+// can change that live order, so using it again on the next pick is unstable.
+func orderArrivingForCard(arriving []catalog.Window, order []winapi.HWND, focus winapi.HWND, activate bool) {
+	rank := make(map[winapi.HWND]int, len(order))
+	for i, h := range order {
+		rank[h] = i
+	}
+	slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
+		if x.HWND == y.HWND {
+			return 0
+		}
+		if activate && x.HWND == focus {
+			return -1
+		}
+		if activate && y.HWND == focus {
+			return 1
+		}
+		rx, okx := rank[x.HWND]
+		ry, oky := rank[y.HWND]
+		switch {
+		case okx && oky:
+			return rx - ry
+		case okx:
+			return -1
+		case oky:
+			return 1
+		default:
+			return frontFirst(x, y)
+		}
 	})
 }
 

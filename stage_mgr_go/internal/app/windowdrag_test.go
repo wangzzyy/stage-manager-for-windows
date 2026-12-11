@@ -156,3 +156,30 @@ func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 		})
 	}
 }
+
+
+func TestDragRestoreStateForParkingRetainsStatefulMode(t *testing.T) {
+	base := windowDragSnapshot{
+		mode: windowDragSnapped,
+		snap: winapi.Rect{Left: 960, Right: 1920, Bottom: 1080},
+		home: winapi.Rect{Left: 200, Top: 100, Right: 1400, Bottom: 900},
+	}
+	state, ok := dragRestoreStateForParking(base, true)
+	if !ok {
+		t.Fatal("stateful snapshot was not attached to the next parking transaction")
+	}
+	if state.Mode != parking.RestoreModeSnapped || state.Rect != base.snap {
+		t.Fatalf("parking state = %+v, want snapped rect %+v", state, base.snap)
+	}
+}
+
+func TestDragRestoreStateForParkingSkipsOrdinaryOrMissingHints(t *testing.T) {
+	ordinary := windowDragSnapshot{mode: windowDragNormal}
+	if _, ok := dragRestoreStateForParking(ordinary, true); ok {
+		t.Fatal("ordinary window unexpectedly acquired a native restore mode")
+	}
+	stateful := windowDragSnapshot{mode: windowDragMaximized}
+	if _, ok := dragRestoreStateForParking(stateful, false); ok {
+		t.Fatal("missing snapshot unexpectedly acquired a native restore mode")
+	}
+}

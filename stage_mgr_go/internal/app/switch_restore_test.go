@@ -49,3 +49,27 @@ func TestRestoreWindowsForHandlesIgnoresMissingAndUnownedWindows(t *testing.T) {
 	}
 }
 
+
+func TestCardWindowOrderUsesCapturedStageZOrder(t *testing.T) {
+	const (
+		source winapi.HWND = 101
+		target winapi.HWND = 202
+	)
+	s := &set{windows: []catalog.Window{{HWND: target, Z: 0}, {HWND: source, Z: 1}}}
+	got := cardWindowOrder(s, map[winapi.HWND]int{source: 0, target: 1})
+	if len(got) != 2 || got[0] != source || got[1] != target {
+		t.Fatalf("cardWindowOrder() = %v, want captured order [%x %x]", got, source, target)
+	}
+}
+
+func TestOrderArrivingForCardUsesCapturedOrderNotParkedZOrder(t *testing.T) {
+	const (
+		source winapi.HWND = 101
+		target winapi.HWND = 202
+	)
+	arriving := []catalog.Window{{HWND: target, Z: 0}, {HWND: source, Z: 1}}
+	orderArrivingForCard(arriving, []winapi.HWND{source, target}, 0, false)
+	if len(arriving) != 2 || arriving[0].HWND != source || arriving[1].HWND != target {
+		t.Fatalf("arriving order = %v, want captured order [%x %x]", hwnds(arriving), source, target)
+	}
+}

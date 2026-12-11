@@ -203,25 +203,11 @@ func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
 	return order
 }
 
-// sameCardThumbnailMembers reports whether two registration orders contain
-// the same HWNDs, regardless of order. DWM registration order is fixed at
-// creation time, so a front-window/focus reorder must not tear down an
-// otherwise valid thumbnail stack on every card switch.
-func sameCardThumbnailMembers(a, b []winapi.HWND) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	members := make(map[winapi.HWND]bool, len(a))
-	for _, h := range a {
-		members[h] = true
-	}
-	for _, h := range b {
-		if !members[h] {
-			return false
-		}
-		delete(members, h)
-	}
-	return len(members) == 0
+// sameCardThumbnailOrder reports whether two back-to-front registration
+// orders are identical. DWM fixes thumbnail stacking at registration time;
+// matching membership is insufficient when the real windows change Z order.
+func sameCardThumbnailOrder(a, b []winapi.HWND) bool {
+	return slices.Equal(a, b)
 }
 
 func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, originX, originY, verticalCompensation, lift, dx, dy, outerScale, opacity float32) bool {
@@ -241,10 +227,9 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		s.line.cardOrder = make(map[string][]winapi.HWND)
 	}
 	// DWM stacks thumbnails by registration order, not by the order of later
-	// UpdateThumbnailProperties calls. Rebuild only when membership changes:
-	// ordinary card switches can change which window is first in g.windows,
-	// but unregistering/re-registering the same HWNDs causes needless DWM
-	// churn. Explicit merge handling drops both stacks before membership moves.
+	// UpdateThumbnailProperties calls. Rebuild when either membership or
+	// front-to-back order changes; otherwise the thumbnail stack can disagree
+	// with the live Z order captured for the card.
 	handles := make([]winapi.HWND, len(g.windows))
 	for i, w := range g.windows {
 		handles[i] = w.HWND
@@ -252,7 +237,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	order := cardThumbnailRegistrationOrder(handles)
 	order = slices.DeleteFunc(order, func(h winapi.HWND) bool { return !winapi.IsWindow(h) })
 	oldOrder := s.line.cardOrder[g.key]
-	orderChanged := !sameCardThumbnailMembers(oldOrder, order)
+	orderChanged := !sameCardThumbnailOrder(oldOrder, order)
 	if orderChanged {
 		debugf("card thumbnail order changed: card=%q old=%x new=%x", g.key, oldOrder, order)
 		for _, th := range s.line.cards[g.key] {

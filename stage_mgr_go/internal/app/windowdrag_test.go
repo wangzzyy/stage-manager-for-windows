@@ -61,6 +61,32 @@ func TestSnappedFrameRecognizesCommonWindowsLayouts(t *testing.T) {
 	}
 }
 
+func TestDragHintCandidateRecognizesSnapAssistLayouts(t *testing.T) {
+	monitor := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work:    winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+	}
+	cases := []struct {
+		name string
+		frame winapi.Rect
+		style uint32
+		maximized bool
+		want bool
+	}{
+		{name: "snap-assist-left", frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040}, want: true},
+		{name: "snap-assist-right", frame: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040}, want: true},
+		{name: "ordinary-window", frame: winapi.Rect{Left: 120, Top: 100, Right: 900, Bottom: 700}, want: false},
+		{name: "maximized", frame: monitor.Work, maximized: true, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := dragHintCandidate(tc.frame, monitor, tc.style, tc.maximized); got != tc.want {
+				t.Fatalf("dragHintCandidate() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestScaleDragRectBetweenWorkAreas(t *testing.T) {
 	from := winapi.Rect{Left: 0, Top: 0, Right: 1000, Bottom: 1000}
 	to := winapi.Rect{Left: 1000, Top: 0, Right: 3000, Bottom: 1000}

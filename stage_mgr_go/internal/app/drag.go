@@ -549,7 +549,11 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					// so its first DWM registration may not exist yet. Retry after
 					// the card has had a chance to paint; registration itself also
 					// reads the live post-park frame.
-					after(80*time.Millisecond, func() {
+					// Live-thumbnail visibility is intentionally delayed while a
+					// new card's still/icon overlay is established. The hover-to-live
+					// transition itself waits 250ms, so an 80ms retry races ahead of
+					// the first DWM registration and only repeats the same miss.
+					after(350*time.Millisecond, func() {
 						a.refreshCardThumbnailSource(w.HWND)
 					})
 				}

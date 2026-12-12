@@ -177,10 +177,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				parkingHome, hasParkingHome = a.park.Home(h)
 			}
 			if wasParked {
-				// A snapped-looking intermediate rectangle is not the final
-				// Snap Assist result. Wait for two matching samples before
-				// switching the stage and restoring this HWND.
-				a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, 0)
+				// Parking itself generates LOCATIONCHANGE events. Ignore those
+				// while the HWND remains wholly in its off-screen parking slot;
+				// only a real on-monitor Snap Assist candidate starts a settle.
+				if a.snapAssistCandidate(h) {
+					a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, 0)
+				}
 			} else if a.rememberDragHint(h) {
 				a.refreshSoon()
 			}
@@ -236,6 +238,20 @@ func (a *App) updateCovered() {
 }
 
 // onForeground follows the user to another window: its app takes the stage.
+func (a *App) snapAssistCandidate(h winapi.HWND) bool {
+	if a == nil || a.park == nil || !a.park.HasParkingRecord(h) || !winapi.IsWindow(h) {
+		return false
+	}
+	frame := winapi.FrameBounds(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	work := monitor.Work
+	if frame.Empty() || work.Empty() || frame.Right <= work.Left || frame.Left >= work.Right ||
+		frame.Bottom <= work.Top || frame.Top >= work.Bottom {
+		return false
+	}
+	return snappedFrame(frame, work)
+}
+
 func (a *App) onForeground(h winapi.HWND) {
 	if !a.ready {
 		return
@@ -256,6 +272,26 @@ func (a *App) onForeground(h winapi.HWND) {
 		a.fg.h, a.fg.tries = 0, 0
 		a.fg.prev = catalog.RootOwner(h)
 		debugf("foreground %x ignored: excluded; pending switch cancelled", h)
+		return
+	}
+	// Snap Assist activates the parked companion before its geometry and
+	// stage membership have settled. Following that foreground immediately
+	// would replace the current stage with the companion; the settled
+	// handoff below instead appends it to the existing stage.
+	root := catalog.RootOwner(h)
+	if a.snapAssistCandidate(root) {
+		var home winapi.Rect
+		hasHome := false
+		if a.park != nil {
+			home, hasHome = a.park.Home(root)
+		}
+		if a.fg.timer != nil {
+			a.fg.timer.Stop()
+			a.fg.timer = nil
+		}
+		a.fg.h, a.fg.tries = 0, 0
+		a.scheduleSnapAssistHandoff(root, home, hasHome, 0)
+		debugf("foreground %x deferred: parked Snap Assist candidate hwnd=%x", h, root)
 		return
 	}
 	// The window the user left gets a fresh still, for when its app goes.

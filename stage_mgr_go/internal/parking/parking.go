@@ -115,9 +115,23 @@ func New(dir string) *Service {
 // IsParked reports whether a window is parked.
 func (s *Service) IsParked(h winapi.HWND) bool { _, ok := s.parked[h]; return ok }
 
-// Home returns where a parked window goes back to.
+// HasParkingRecord reports whether the service still owns a return transaction
+// for h, including a window that has escaped its parking spot.
+func (s *Service) HasParkingRecord(h winapi.HWND) bool {
+	if _, ok := s.parked[h]; ok {
+		return true
+	}
+	_, ok := s.escaped[h]
+	return ok
+}
+
+// Home returns the original desktop position while a window is parked or
+// while its escaped parking transaction is waiting to be re-established.
 func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 	p, ok := s.parked[h]
+	if !ok {
+		p, ok = s.escaped[h]
+	}
 	return p.Home, ok
 }
 

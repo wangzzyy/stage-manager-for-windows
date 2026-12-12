@@ -87,6 +87,17 @@ func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 	return s
 }
 
+func (s windowDragSnapshot) withHome(home winapi.Rect) windowDragSnapshot {
+	if home.Empty() {
+		return s
+	}
+	s.home = home
+	if s.placementValid {
+		s.placement.NormalPosition = placementWorkspaceRect(home, s.monitor, s.toolWindow)
+	}
+	return s
+}
+
 func (s windowDragSnapshot) stateful() bool { return s.mode != windowDragNormal }
 
 func placementScreenRect(r winapi.Rect, m winapi.Monitor, toolWindow bool) winapi.Rect {

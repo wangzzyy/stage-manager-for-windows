@@ -743,6 +743,14 @@ func (s *Service) RestoreAll() {
 		} else {
 		}
 	}
+	for h, p := range s.escaped {
+		if _, parked := s.parked[h]; !parked {
+			entries = append(entries, entry{
+				Handle: uint64(h), HomeX: p.Home.Left, HomeY: p.Home.Top,
+				SpotX: p.Spot.X, SpotY: p.Spot.Y, Restore: p.Restore,
+			})
+		}
+	}
 	for h, e := range s.restoreOnly {
 		if !winapi.IsWindow(h) || e.Restore == nil {
 			continue
@@ -809,6 +817,12 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 		changed = true
 		if p.Owner == 0 && winapi.OnAnyMonitor(r) {
 			escaped = append(escaped, h)
+		}
+	}
+	for h := range s.escaped {
+		if !winapi.IsWindow(h) {
+			delete(s.escaped, h)
+			changed = true
 		}
 	}
 	if changed {
@@ -1267,11 +1281,11 @@ func land(h winapi.HWND, p winapi.Point) bool {
 }
 
 func (s *Service) save() {
-	if len(s.parked) == 0 && len(s.restoreOnly) == 0 {
+	if len(s.parked) == 0 && len(s.escaped) == 0 && len(s.restoreOnly) == 0 {
 		os.Remove(s.journal)
 		return
 	}
-	entries := make([]entry, 0, len(s.parked)+len(s.restoreOnly))
+	entries := make([]entry, 0, len(s.parked)+len(s.escaped)+len(s.restoreOnly))
 	for h, p := range s.parked {
 		entries = append(entries, entry{
 			Handle: uint64(h), HomeX: p.Home.Left, HomeY: p.Home.Top,

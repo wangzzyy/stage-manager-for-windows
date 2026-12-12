@@ -552,6 +552,14 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 	}
 	a.dragHints[h] = snapshot
+	if a.park != nil {
+		if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
+			// Persist the native restore transaction while the HWND is still
+			// associated with its original parking record. CollectEscaped may
+			// run immediately after this location-change notification.
+			a.park.SetRestoreState(h, state)
+		}
+	}
 	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parked=%v", h, snapshot.mode, snapshot.frame, snapshot.home, parked)
 	return true
 }
@@ -594,6 +602,11 @@ func (a *App) refreshDragHints() {
 					snapshot = snapshot.withHome(parkedHome)
 				}
 				a.dragHints[h] = snapshot
+				if a.park != nil {
+					if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
+						a.park.SetRestoreState(h, state)
+					}
+				}
 			}
 		} else if !parked {
 			delete(a.dragHints, h)

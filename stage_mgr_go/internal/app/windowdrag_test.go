@@ -376,3 +376,24 @@ func TestSnapAssistHandoffUsesPreParkingOrdinaryWindowPlacement(t *testing.T) {
 		t.Fatalf("placement = %+v, want original ordinary placement %+v", got.placement, previous.placement)
 	}
 }
+
+
+func TestSameSnapFrameRequiresStableGeometry(t *testing.T) {
+	stable := winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1080}
+	if !sameSnapFrame(stable, stable) {
+		t.Fatal("identical snapped frames should be stable")
+	}
+	withinTolerance := stable
+	withinTolerance.Right++
+	if !sameSnapFrame(stable, withinTolerance) {
+		t.Fatal("one-pixel frame settling should be tolerated")
+	}
+	intermediate := stable
+	intermediate.Left = 24
+	if sameSnapFrame(stable, intermediate) {
+		t.Fatal("different intermediate and final frames must not be treated as stable")
+	}
+	if sameSnapFrame(winapi.Rect{}, stable) {
+		t.Fatal("empty frame must never be stable")
+	}
+}

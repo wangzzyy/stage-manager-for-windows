@@ -43,11 +43,15 @@ func snapAssistStageApps(current []string, app string) []string {
 // existing stage. It is deliberately limited to windows with a captured
 // snapped hint: ordinary location changes must not silently change stages.
 func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) {
-	if a == nil || a.busy || a.quitting || a.drag != nil {
+	if a == nil || a.quitting || a.drag != nil {
 		return
 	}
 	snapshot, ok := a.dragHints[h]
+	if !ok {
+		snapshot, ok = a.dragRestore[h]
+	}
 	if !ok || snapshot.mode != windowDragSnapped {
+		debugf("snap assist: skip stage join hwnd=%x hint=%v mode=%d", h, ok, snapshot.mode)
 		return
 	}
 	wi := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })

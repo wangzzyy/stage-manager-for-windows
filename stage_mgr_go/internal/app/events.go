@@ -166,13 +166,18 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			// Capture its snapped geometry now so a later drag uses the same
 			// stateful card handoff and original-home restoration as the first one.
 			wasParked := a.park != nil && a.park.HasParkingRecord(h)
-			if a.rememberDragHint(h) {
-				// A window selected from Stage Manager's parked set belongs to
-				// the same Snap Assist pair as the live stage window. Join it to
-				// the stage now; when that stage leaves, it becomes one merged card.
-				if wasParked {
-					a.joinSnapAssistWindowToStage(h)
-				}
+			captured := a.rememberDragHint(h)
+			if wasParked {
+				// Snap Assist can update an HWND that already owns a committed
+				// dragRestore snapshot. Refresh only its snapped cell geometry,
+				// preserving the original home/placement transaction.
+				captured = a.rememberSnapAssistHint(h) || captured
+				// Stage switching already knows how to queue requests while a
+				// flight is busy. Do not make Snap Assist membership depend on
+				// whether a new drag hint happened to be captured this event.
+				a.joinSnapAssistWindowToStage(h)
+			}
+			if captured {
 				// The catalog may have enumerated the window just before Snap
 				// Assist committed its final bounds. Re-enumerate so the hint
 				// survives refreshDragHints' live-window reconciliation.

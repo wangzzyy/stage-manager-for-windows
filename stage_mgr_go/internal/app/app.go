@@ -564,6 +564,48 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	return true
 }
 
+// rememberSnapAssistHint refreshes the complementary Snap Assist cell while
+// retaining the original pre-card home and WINDOWPLACEMENT. Snap Assist may
+// send several LOCATIONCHANGE events as it settles; each accepted snapped
+// frame replaces the previous cell geometry, never the original home.
+func (a *App) rememberSnapAssistHint(h winapi.HWND) bool {
+	if a == nil || a.drag != nil || h == 0 || !a.isListed(h) {
+		return false
+	}
+	frame := winapi.FrameBounds(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	if !snappedFrame(frame, monitor.Work) {
+		return false
+	}
+	current := captureWindowDragSnapshot(h)
+	if current.mode != windowDragSnapped {
+		return false
+	}
+	previous, hasPrevious := a.dragRestore[h]
+	if !hasPrevious {
+		previous, hasPrevious = a.dragHints[h]
+	}
+	if home, parked := a.park.Home(h); parked {
+		current = current.withHome(home)
+	} else if hasPrevious && previous.stateful() {
+		current = snapAssistSnapshot(current, previous, true)
+	}
+	if a.dragHints == nil {
+		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+	}
+	a.dragHints[h] = current
+	if _, ownsRestore := a.dragRestore[h]; ownsRestore {
+		a.dragRestore[h] = current
+	}
+	if a.park != nil {
+		if state, stateful := dragRestoreStateForParking(current, true); stateful {
+			a.park.SetRestoreState(h, state)
+		}
+	}
+	debugf("snap assist hint updated hwnd=%x frame=%+v home=%+v restore_owner=%v", h, current.frame, current.home, hasPrevious)
+	return true
+}
+
 func (a *App) refreshDragHints() {
 	if a == nil || a.drag != nil {
 		return

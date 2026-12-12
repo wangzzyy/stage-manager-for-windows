@@ -411,6 +411,13 @@ func (a *App) followMoved() bool {
 		return false
 	}
 	fg := catalog.RootOwner(winapi.Foreground())
+	// onForeground deliberately clears the ordinary foreground debounce
+	// while Snap Assist settles. Keep that independent handoff transaction
+	// from being mistaken for a normal cross-display move by refresh().
+	if a.snapAssistPending[fg] {
+		debugf("follow moved: hwnd=%x deferred for pending Snap Assist", fg)
+		return false
+	}
 	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == fg })
 	if i < 0 || a.park.IsParked(fg) {
 		return false

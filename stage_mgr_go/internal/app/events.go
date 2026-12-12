@@ -29,6 +29,44 @@ func (a *App) hookEvents() {
 	)
 }
 
+// snapAssistStageApps adds a newly selected Snap Assist app to the current
+// stage. Returning nil means there is no stage to join or the app is already
+// part of it.
+func snapAssistStageApps(current []string, app string) []string {
+	if len(current) == 0 || app == "" || slices.Contains(current, app) {
+		return nil
+	}
+	return append(slices.Clone(current), app)
+}
+
+// joinSnapAssistWindowToStage adopts the second snapped window into the
+// existing stage. It is deliberately limited to windows with a captured
+// snapped hint: ordinary location changes must not silently change stages.
+func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) {
+	if a == nil || a.busy || a.quitting || a.drag != nil {
+		return
+	}
+	snapshot, ok := a.dragHints[h]
+	if !ok || snapshot.mode != windowDragSnapped {
+		return
+	}
+	wi := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+	if wi < 0 {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(snapshot.frame))
+	if d == nil || !a.managed(d) {
+		return
+	}
+	app := a.groupKey(a.windows[wi])
+	next := snapAssistStageApps(d.model.Stage(), app)
+	if len(next) == 0 {
+		return
+	}
+	debugf("snap assist: join hwnd=%x app=%q to stage=%v on %s", h, app, next, d.mon.Device)
+	a.switchStage(d, next, h, false, false)
+}
+
 // syncWinTab takes Win+Tab from Task View for the overview while the
 // settings ask for it and a display has a strip to open it on, and gives
 // it back otherwise, and as Stage Manager quits. Task View spreads out
@@ -127,7 +165,14 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			// window without starting a native move loop for that HWND.
 			// Capture its snapped geometry now so a later drag uses the same
 			// stateful card handoff and original-home restoration as the first one.
+			wasParked := a.park != nil && a.park.HasParkingRecord(h)
 			if a.rememberDragHint(h) {
+				// A window selected from Stage Manager's parked set belongs to
+				// the same Snap Assist pair as the live stage window. Join it to
+				// the stage now; when that stage leaves, it becomes one merged card.
+				if wasParked {
+					a.joinSnapAssistWindowToStage(h)
+				}
 				// The catalog may have enumerated the window just before Snap
 				// Assist committed its final bounds. Re-enumerate so the hint
 				// survives refreshDragHints' live-window reconciliation.

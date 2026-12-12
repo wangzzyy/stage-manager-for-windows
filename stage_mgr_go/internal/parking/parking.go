@@ -1293,7 +1293,9 @@ func (s *Service) save() {
 		})
 	}
 	for h, e := range s.restoreOnly {
-		if _, parked := s.parked[h]; !parked {
+		_, parked := s.parked[h]
+		_, escaped := s.escaped[h]
+		if !parked && !escaped {
 			entries = append(entries, e)
 		}
 	}

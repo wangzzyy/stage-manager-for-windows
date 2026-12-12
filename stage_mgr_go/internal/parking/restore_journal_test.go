@@ -110,3 +110,51 @@ func TestSnappedNormalPlacementPreservesPreDragRestorePosition(t *testing.T) {
 		t.Fatalf("helper mutated snapshot ShowCmd = %d, want original 3", original.ShowCmd)
 	}
 }
+
+func TestReparkAfterEscapePreservesOriginalHomeAndNativeMode(t *testing.T) {
+	originalHome := winapi.Rect{Left: 273, Top: 59, Right: 1760, Bottom: 983}
+	transientHome := winapi.Rect{Left: 0, Top: 10, Right: 1487, Bottom: 934}
+	state := &RestoreState{
+		Mode: RestoreModeSnapped,
+		PlacementValid: true,
+		Placement: winapi.WindowPlacementSnapshot{
+			ShowCmd: 1,
+			NormalPosition: originalHome,
+		},
+		Rect: winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1042},
+	}
+	previous := parked{
+		Home: originalHome,
+		Spot: winapi.Point{X: -1485, Y: 51},
+		Restore: state,
+	}
+	current := parked{
+		Home: transientHome,
+		Spot: winapi.Point{X: -1485, Y: 10},
+		At: time.Now(),
+	}
+	got := preserveEscapedParking(current, previous, true)
+	if got.Home != originalHome {
+		t.Fatalf("reparked home = %#v, want original %#v", got.Home, originalHome)
+	}
+	if got.Spot != current.Spot {
+		t.Fatalf("reparked spot = %#v, want newly calculated spot %#v", got.Spot, current.Spot)
+	}
+	if got.Restore == nil || got.Restore.Mode != RestoreModeSnapped ||
+		got.Restore.Placement.NormalPosition != originalHome || got.Restore.Rect != state.Rect {
+		t.Fatalf("native restore transaction was not preserved: %#v", got.Restore)
+	}
+	if state.Placement.NormalPosition != originalHome {
+		t.Fatalf("preservation mutated source state: %#v", state)
+	}
+}
+
+func TestReparkWithoutEscapeDoesNotReuseStaleHome(t *testing.T) {
+	currentHome := winapi.Rect{Left: 0, Top: 10, Right: 1487, Bottom: 934}
+	previous := parked{Home: winapi.Rect{Left: 273, Top: 59, Right: 1760, Bottom: 983}}
+	current := parked{Home: currentHome, Spot: winapi.Point{X: -1485, Y: 10}}
+	got := preserveEscapedParking(current, previous, false)
+	if got.Home != currentHome {
+		t.Fatalf("ordinary parking reused stale home: got %#v want %#v", got.Home, currentHome)
+	}
+}

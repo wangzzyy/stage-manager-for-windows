@@ -679,6 +679,11 @@ func (a *App) refreshDragHints() {
 			delete(a.dragHints, h)
 		}
 	}
+	for h := range a.windowHomes {
+		if !alive[h] {
+			delete(a.windowHomes, h)
+		}
+	}
 }
 
 // home returns where a window shows when it is on the stage.

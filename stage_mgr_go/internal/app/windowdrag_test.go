@@ -296,7 +296,7 @@ func TestSnapAssistSnapshotUpdatesCellButPreservesOriginalRestoreHome(t *testing
 	}
 }
 
-func TestSnapAssistHandoffPrefersParkingHomeOverStaleDragRestore(t *testing.T) {
+func TestSnapAssistHandoffPrefersOriginalDragRestoreOverTransientParkingHome(t *testing.T) {
 	monitor := winapi.Monitor{
 		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
 		Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
@@ -326,10 +326,10 @@ func TestSnapAssistHandoffPrefersParkingHomeOverStaleDragRestore(t *testing.T) {
 	if got.frame != current.frame || got.snap != current.snap {
 		t.Fatalf("Snap Assist cell changed: got frame=%+v snap=%+v", got.frame, got.snap)
 	}
-	if got.home != parkingHome {
-		t.Fatalf("home = %+v, want original parking home %+v", got.home, parkingHome)
+	if got.home != previous.home {
+		t.Fatalf("home = %+v, want original drag-restore home %+v", got.home, previous.home)
 	}
-	wantPlacement := placementWorkspaceRect(parkingHome, monitor, false)
+	wantPlacement := placementWorkspaceRect(previous.home, monitor, false)
 	if got.placement.NormalPosition != wantPlacement {
 		t.Fatalf("NormalPosition = %+v, want original size and position %+v", got.placement.NormalPosition, wantPlacement)
 	}

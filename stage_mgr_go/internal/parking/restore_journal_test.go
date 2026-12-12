@@ -131,7 +131,6 @@ func TestReparkAfterEscapePreservesOriginalHomeAndNativeMode(t *testing.T) {
 	current := parked{
 		Home: transientHome,
 		Spot: winapi.Point{X: -1485, Y: 10},
-		At: time.Now(),
 	}
 	got := preserveEscapedParking(current, previous, true)
 	if got.Home != originalHome {

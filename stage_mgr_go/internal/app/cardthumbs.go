@@ -219,14 +219,19 @@ func prepareCardThumbnailStack(
 	unregister func(winapi.Thumbnail),
 ) (map[winapi.HWND]*lineThumb, bool) {
 	thumbs := make(map[winapi.HWND]*lineThumb, len(order))
+	registered := make([]winapi.Thumbnail, 0, len(order))
 	for _, h := range order {
 		t, ok := register(h)
 		if !ok {
-			for _, th := range thumbs {
-				unregister(th.t)
+			// A map iteration would make rollback order nondeterministic.
+			// Keep the acquisition order so every partial stack is torn down
+			// predictably before the old visible stack is retained.
+			for _, partial := range registered {
+				unregister(partial)
 			}
 			return nil, false
 		}
+		registered = append(registered, t)
 		thumbs[h] = &lineThumb{t: t}
 	}
 	return thumbs, true

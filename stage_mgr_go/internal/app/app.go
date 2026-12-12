@@ -205,6 +205,9 @@ type App struct {
 	// windowHomes keeps the pre-parking WINDOWPLACEMENT even for ordinary
 	// windows; Snap Assist may turn one into a stateful window later.
 	windowHomes map[winapi.HWND]windowDragSnapshot
+	// snapAssistPending prevents intermediate LOCATIONCHANGE rectangles from
+	// triggering a stage switch before the shell finishes the Snap operation.
+	snapAssistPending map[winapi.HWND]bool
 	// handoffHidden marks windows DWM-cloaked while a native drag is
 	// being converted into a card; queued WinEvent hide/show is not a close.
 	handoffHidden map[winapi.HWND]time.Time
@@ -270,6 +273,7 @@ func Start(o Options) *App {
 		dragRestore:   map[winapi.HWND]windowDragSnapshot{},
 		dragHints:     map[winapi.HWND]windowDragSnapshot{},
 		windowHomes:   map[winapi.HWND]windowDragSnapshot{},
+		snapAssistPending: map[winapi.HWND]bool{},
 		handoffHidden: map[winapi.HWND]time.Time{},
 		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},

@@ -46,11 +46,10 @@ func preferCachedDragSnapshot(current, cached windowDragSnapshot, hasCached bool
 // home authoritative. Only fall back to an earlier drag snapshot when no
 // parking transaction was available at the location-change boundary.
 func snapAssistHandoffSnapshot(current, previous windowDragSnapshot, hasPrevious bool, parkingHome winapi.Rect, hasParkingHome bool) windowDragSnapshot {
-	// The cached stateful snapshot is captured before Stage Manager parks the
-	// HWND. It is therefore the authoritative original size and placement.
-	// The parking journal is a fallback: a later park/repark can observe a
-	// transient snapped frame and must not overwrite the pre-card geometry.
-	if hasPrevious && previous.stateful() && !previous.home.Empty() {
+	// The pre-parking snapshot is authoritative even when the window was
+	// ordinary at startup. Snap Assist can turn that ordinary window into a
+	// snapped one without delivering MOVE-SIZE-START for it.
+	if hasPrevious && previous.placementValid && !previous.home.Empty() {
 		return snapAssistSnapshot(current, previous, true)
 	}
 	if hasParkingHome {
@@ -60,17 +59,38 @@ func snapAssistHandoffSnapshot(current, previous windowDragSnapshot, hasPrevious
 }
 
 func snapAssistSnapshot(current, previous windowDragSnapshot, hasPrevious bool) windowDragSnapshot {
-	if !hasPrevious || !previous.stateful() {
+	if !hasPrevious || !previous.placementValid || previous.home.Empty() {
 		return current
 	}
 	current = current.withHome(previous.home)
-	if previous.placementValid {
-		current.placement = previous.placement
-		current.placement.NormalPosition = placementWorkspaceRect(previous.home, current.monitor, current.toolWindow)
-		current.placementValid = true
-	}
+	current.placement = previous.placement
+	current.placement.NormalPosition = placementWorkspaceRect(previous.home, current.monitor, previous.toolWindow)
+	current.placementValid = true
 	current.toolWindow = previous.toolWindow
 	return current
+}
+
+// captureWindowHomes records native placement before Stage Manager moves any
+// HWND off-screen. Keep ordinary snapshots too: they are the only reliable
+// source of the original normal size when Snap Assist later snaps a parked
+// window without a native move-size-start event.
+func (a *App) captureWindowHomes() {
+	if a == nil {
+		return
+	}
+	if a.windowHomes == nil {
+		a.windowHomes = make(map[winapi.HWND]windowDragSnapshot)
+	}
+	for _, w := range a.windows {
+		h := w.HWND
+		if h == 0 || a.park != nil && a.park.IsParked(h) {
+			continue
+		}
+		snapshot := captureWindowDragSnapshot(h)
+		if snapshot.placementValid && !snapshot.home.Empty() {
+			a.windowHomes[h] = snapshot
+		}
+	}
 }
 
 func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {

@@ -46,11 +46,15 @@ func preferCachedDragSnapshot(current, cached windowDragSnapshot, hasCached bool
 // home authoritative. Only fall back to an earlier drag snapshot when no
 // parking transaction was available at the location-change boundary.
 func snapAssistHandoffSnapshot(current, previous windowDragSnapshot, hasPrevious bool, parkingHome winapi.Rect, hasParkingHome bool) windowDragSnapshot {
+	// The cached stateful snapshot is captured before Stage Manager parks the
+	// HWND. It is therefore the authoritative original size and placement.
+	// The parking journal is a fallback: a later park/repark can observe a
+	// transient snapped frame and must not overwrite the pre-card geometry.
+	if hasPrevious && previous.stateful() && !previous.home.Empty() {
+		return snapAssistSnapshot(current, previous, true)
+	}
 	if hasParkingHome {
 		return current.withHome(parkingHome)
-	}
-	if hasPrevious && previous.stateful() {
-		return snapAssistSnapshot(current, previous, true)
 	}
 	return current
 }

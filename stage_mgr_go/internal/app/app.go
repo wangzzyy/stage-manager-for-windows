@@ -585,15 +585,9 @@ func (a *App) rememberSnapAssistHint(h winapi.HWND, parkingHome winapi.Rect, has
 	if !hasPrevious {
 		previous, hasPrevious = a.dragHints[h]
 	}
-	if hasParkingHome {
-		// The parking journal predates Snap Assist and is the authority for
-		// the user's original window size and position. Do not let a stale
-		// dragRestore placement (or Snap Assist's rewritten NormalPosition)
-		// replace it.
-		current = current.withHome(parkingHome)
-	} else if hasPrevious && previous.stateful() {
-		current = snapAssistSnapshot(current, previous, true)
-	}
+	// Prefer the immutable home captured from the parking journal before
+	// this location-change handler can trigger any stage transition.
+	current = snapAssistHandoffSnapshot(current, previous, hasPrevious, parkingHome, hasParkingHome)
 	if a.dragHints == nil {
 		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 	}

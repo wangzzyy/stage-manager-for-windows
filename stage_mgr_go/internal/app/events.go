@@ -133,6 +133,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		delete(a.handoffHidden, h)
 		delete(a.dragRestore, h)
 		delete(a.dragHints, h)
+		delete(a.windowHomes, h)
 		delete(a.activeWindowHandoffs, h)
 		if a.park != nil {
 			a.park.ClearRestoreState(h)

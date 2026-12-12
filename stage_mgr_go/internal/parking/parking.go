@@ -743,14 +743,6 @@ func (s *Service) RestoreAll() {
 		} else {
 		}
 	}
-	for h, p := range s.escaped {
-		if _, parked := s.parked[h]; !parked {
-			entries = append(entries, entry{
-				Handle: uint64(h), HomeX: p.Home.Left, HomeY: p.Home.Top,
-				SpotX: p.Spot.X, SpotY: p.Spot.Y, Restore: p.Restore,
-			})
-		}
-	}
 	for h, e := range s.restoreOnly {
 		if !winapi.IsWindow(h) || e.Restore == nil {
 			continue
@@ -1291,6 +1283,14 @@ func (s *Service) save() {
 			Handle: uint64(h), HomeX: p.Home.Left, HomeY: p.Home.Top,
 			SpotX: p.Spot.X, SpotY: p.Spot.Y, Restore: p.Restore,
 		})
+	}
+	for h, p := range s.escaped {
+		if _, parked := s.parked[h]; !parked {
+			entries = append(entries, entry{
+				Handle: uint64(h), HomeX: p.Home.Left, HomeY: p.Home.Top,
+				SpotX: p.Spot.X, SpotY: p.Spot.Y, Restore: p.Restore,
+			})
+		}
 	}
 	for h, e := range s.restoreOnly {
 		_, parked := s.parked[h]

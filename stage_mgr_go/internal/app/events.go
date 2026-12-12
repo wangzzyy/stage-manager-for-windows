@@ -174,17 +174,21 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				// switch can unpark/repark this HWND during the handoff.
 				parkingHome, hasParkingHome = a.park.Home(h)
 			}
-			captured := a.rememberDragHint(h)
+			captured := false
 			if wasParked {
-				// A parking record alone is not evidence of Snap Assist: normal
-				// card flights, re-parking and escaped-window recovery also emit
-				// LOCATIONCHANGE. Only the event that actually captures a new
-				// snapped cell may add this HWND to the current stage.
+				// Try the Snap Assist handoff before the generic stateful hint
+				// capture. The latter can observe an intermediate restored frame;
+				// Snap Assist must commit its cell while the original parking
+				// transaction is still authoritative.
 				snapAssistCaptured := a.rememberSnapAssistHint(h, parkingHome, hasParkingHome)
-				captured = snapAssistCaptured || captured
 				if snapAssistCaptured {
+					captured = true
 					a.joinSnapAssistWindowToStage(h)
+				} else {
+					captured = a.rememberDragHint(h)
 				}
+			} else {
+				captured = a.rememberDragHint(h)
 			}
 			if captured {
 				// The catalog may have enumerated the window just before Snap

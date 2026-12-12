@@ -40,6 +40,22 @@ func preferCachedDragSnapshot(current, cached windowDragSnapshot, hasCached bool
 	return current
 }
 
+// snapAssistSnapshot takes the new snapped cell from current while keeping
+// the original pre-card restore transaction from previous.
+func snapAssistSnapshot(current, previous windowDragSnapshot, hasPrevious bool) windowDragSnapshot {
+	if !hasPrevious || !previous.stateful() {
+		return current
+	}
+	current = current.withHome(previous.home)
+	if previous.placementValid {
+		current.placement = previous.placement
+		current.placement.NormalPosition = placementWorkspaceRect(previous.home, current.monitor, current.toolWindow)
+		current.placementValid = true
+	}
+	current.toolWindow = previous.toolWindow
+	return current
+}
+
 func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 	window := winapi.WindowRect(h)
 	frame := winapi.FrameBounds(h)

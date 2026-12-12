@@ -218,3 +218,20 @@ func TestSetRestoreStateUpdatesEscapedParkingTransaction(t *testing.T) {
 		t.Fatalf("updated escaped native state missing from journal: %#v", entries)
 	}
 }
+
+func TestHomeAndParkingRecordRemainAvailableAfterEscape(t *testing.T) {
+	service := New(t.TempDir())
+	h := winapi.HWND(791)
+	home := winapi.Rect{Left: 296, Top: 124, Right: 1783, Bottom: 1048}
+	service.escaped[h] = parked{Home: home}
+
+	if service.IsParked(h) {
+		t.Fatal("escaped HWND must not be reported as actively parked")
+	}
+	if !service.HasParkingRecord(h) {
+		t.Fatal("escaped HWND lost its parking transaction")
+	}
+	if got, ok := service.Home(h); !ok || got != home {
+		t.Fatalf("escaped home = %#v, %v; want %#v, true", got, ok, home)
+	}
+}

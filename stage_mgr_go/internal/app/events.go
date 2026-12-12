@@ -279,19 +279,33 @@ func (a *App) onForeground(h winapi.HWND) {
 	// would replace the current stage with the companion; the settled
 	// handoff below instead appends it to the existing stage.
 	root := catalog.RootOwner(h)
-	if a.snapAssistCandidate(root) {
-		var home winapi.Rect
-		hasHome := false
-		if a.park != nil {
+	if a.park != nil && a.park.HasParkingRecord(root) {
+		if a.snapAssistCandidate(root) {
+			var home winapi.Rect
+			hasHome := false
 			home, hasHome = a.park.Home(root)
+			if a.fg.timer != nil {
+				a.fg.timer.Stop()
+				a.fg.timer = nil
+			}
+			a.fg.h, a.fg.tries = 0, 0
+			a.scheduleSnapAssistHandoff(root, home, hasHome, 0)
+			debugf("foreground %x deferred: parked Snap Assist candidate hwnd=%x", h, root)
+			return
+		}
+		// The shell can foreground the parked HWND hundreds of milliseconds
+		// before it moves it into the Snap cell. Do not follow it as an ordinary
+		// foreground switch yet. settleForeground rechecks the parking record
+		// and Snap geometry after this grace period.
+		if a.fg.h == h && a.fg.timer != nil {
+			return
 		}
 		if a.fg.timer != nil {
 			a.fg.timer.Stop()
-			a.fg.timer = nil
 		}
-		a.fg.h, a.fg.tries = 0, 0
-		a.scheduleSnapAssistHandoff(root, home, hasHome, 0)
-		debugf("foreground %x deferred: parked Snap Assist candidate hwnd=%x", h, root)
+		a.fg.h, a.fg.tries = h, 0
+		a.fg.timer = after(500*time.Millisecond, a.settleForeground)
+		debugf("foreground %x deferred: parked HWND %x awaiting shell placement", h, root)
 		return
 	}
 	// The window the user left gets a fresh still, for when its app goes.
@@ -403,6 +417,17 @@ func (a *App) settleForeground() {
 	if a.excludedHandle(h) {
 		debugf("foreground %x (root %x) ignored at settle: excluded", h, root)
 		a.fg.h, a.fg.tries = 0, 0
+		return
+	}
+	if a.snapAssistCandidate(root) {
+		var home winapi.Rect
+		hasHome := false
+		if a.park != nil {
+			home, hasHome = a.park.Home(root)
+		}
+		a.fg.h, a.fg.tries = 0, 0
+		a.scheduleSnapAssistHandoff(root, home, hasHome, 0)
+		debugf("foreground %x became Snap Assist candidate during settle; stage switch deferred", root)
 		return
 	}
 	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == root })

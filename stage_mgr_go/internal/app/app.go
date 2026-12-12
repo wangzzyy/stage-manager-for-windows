@@ -585,9 +585,13 @@ func (a *App) rememberSnapAssistHint(h winapi.HWND, parkingHome winapi.Rect, has
 	if !hasPrevious {
 		previous, hasPrevious = a.dragHints[h]
 	}
+	debugf("snap assist handoff source hwnd=%x parking_home=%+v has_parking_home=%v previous_home=%+v has_previous=%v current_normal=%+v",
+		h, parkingHome, hasParkingHome, previous.home, hasPrevious, current.placement.NormalPosition)
 	// Prefer the immutable home captured from the parking journal before
 	// this location-change handler can trigger any stage transition.
 	current = snapAssistHandoffSnapshot(current, previous, hasPrevious, parkingHome, hasParkingHome)
+	debugf("snap assist handoff committed hwnd=%x frame=%+v home=%+v normal=%+v mode=%d",
+		h, current.frame, current.home, current.placement.NormalPosition, current.mode)
 	if a.dragHints == nil {
 		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 	}

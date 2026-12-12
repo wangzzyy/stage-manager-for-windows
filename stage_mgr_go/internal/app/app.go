@@ -433,6 +433,14 @@ func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
 // parkWindow uses PR #93's two-pixel edge parking only while continuous
 // correction is enabled. Turning it off restores PR #96's off-screen parking.
 func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	// Snap Assist temporarily exposes a parked HWND while the shell moves it
+	// through intermediate rectangles. Guard the common parking boundary,
+	// not only reparkEscaped/followMoved: delayed parkStrays callbacks and
+	// other callers must not send the candidate off-screen during sampling.
+	if h != 0 && a.snapAssistPending[h] {
+		debugf("park deferred: hwnd=%x pending Snap Assist immediate=%v", h, immediate)
+		return false
+	}
 	// Refresh the normal baseline immediately before a normal window leaves
 	// the desktop. Never replace it with a maximized/snapped/fullscreen frame.
 	if h != 0 && (a.park == nil || !a.park.HasParkingRecord(h)) {

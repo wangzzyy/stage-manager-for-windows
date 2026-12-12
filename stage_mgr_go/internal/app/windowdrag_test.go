@@ -126,6 +126,34 @@ func TestWindowDragSnapshotAdaptsMaximizedFrameToTargetDisplay(t *testing.T) {
 	}
 }
 
+func TestWindowDragSnapshotWithHomePreservesParkingHome(t *testing.T) {
+	monitor := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+	}
+	snapshot := windowDragSnapshot{
+		mode: windowDragSnapped,
+		monitor: monitor,
+		toolWindow: false,
+		placementValid: true,
+		placement: winapi.WindowPlacementSnapshot{
+			NormalPosition: winapi.Rect{Left: -1485, Top: 25, Right: 2, Bottom: 949},
+		},
+	}
+	home := winapi.Rect{Left: 322, Top: 148, Right: 1809, Bottom: 1072}
+	got := snapshot.withHome(home)
+	if got.home != home {
+		t.Fatalf("home = %+v, want parking service home %+v", got.home, home)
+	}
+	wantPlacement := placementWorkspaceRect(home, monitor, false)
+	if got.placement.NormalPosition != wantPlacement {
+		t.Fatalf("placement normal position = %+v, want %+v", got.placement.NormalPosition, wantPlacement)
+	}
+	if got.frame != snapshot.frame || got.mode != snapshot.mode {
+		t.Fatalf("withHome changed snapped geometry/mode: before=%+v after=%+v", snapshot, got)
+	}
+}
+
 func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 	placement := winapi.WindowPlacementSnapshot{
 		Flags: 2,

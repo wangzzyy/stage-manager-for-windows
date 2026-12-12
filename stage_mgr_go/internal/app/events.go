@@ -167,13 +167,20 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			// Capture its snapped geometry now so a later drag uses the same
 			// stateful card handoff and original-home restoration as the first one.
 			wasParked := a.park != nil && a.park.HasParkingRecord(h)
+			var parkingHome winapi.Rect
+			hasParkingHome := false
+			if wasParked {
+				// Snapshot the immutable return geometry before any capture or
+				// switch can unpark/repark this HWND during the handoff.
+				parkingHome, hasParkingHome = a.park.Home(h)
+			}
 			captured := a.rememberDragHint(h)
 			if wasParked {
 				// A parking record alone is not evidence of Snap Assist: normal
 				// card flights, re-parking and escaped-window recovery also emit
 				// LOCATIONCHANGE. Only the event that actually captures a new
 				// snapped cell may add this HWND to the current stage.
-				snapAssistCaptured := a.rememberSnapAssistHint(h)
+				snapAssistCaptured := a.rememberSnapAssistHint(h, parkingHome, hasParkingHome)
 				captured = snapAssistCaptured || captured
 				if snapAssistCaptured {
 					a.joinSnapAssistWindowToStage(h)

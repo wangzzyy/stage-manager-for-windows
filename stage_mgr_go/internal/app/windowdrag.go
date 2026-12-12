@@ -86,6 +86,9 @@ func (a *App) captureWindowHomes() {
 		if h == 0 || a.park != nil && a.park.IsParked(h) {
 			continue
 		}
+		if _, exists := a.windowHomes[h]; exists {
+			continue
+		}
 		snapshot := captureWindowDragSnapshot(h)
 		if snapshot.placementValid && !snapshot.home.Empty() {
 			a.windowHomes[h] = snapshot

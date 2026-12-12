@@ -124,13 +124,19 @@ func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {
 // SetRestoreState attaches the original native window mode to a parked HWND.
 // The state is written to the same journal as its home in one save operation.
 func (s *Service) SetRestoreState(h winapi.HWND, state RestoreState) {
-	p, ok := s.parked[h]
-	if !ok {
+	copy := state
+	if p, ok := s.parked[h]; ok {
+		p.Restore = &copy
+		s.parked[h] = p
+	} else if p, ok := s.escaped[h]; ok {
+		// Snap Assist can change a parked HWND's native placement before
+		// CollectEscaped observes that it has returned to the desktop. Keep
+		// the newly captured native transaction on the escaped record too.
+		p.Restore = &copy
+		s.escaped[h] = p
+	} else {
 		return
 	}
-	copy := state
-	p.Restore = &copy
-	s.parked[h] = p
 	delete(s.restoreOnly, h)
 	s.save()
 }

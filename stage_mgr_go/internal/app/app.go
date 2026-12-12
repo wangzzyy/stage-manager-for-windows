@@ -526,7 +526,11 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	if _, ok := a.dragRestore[h]; ok {
 		return false
 	}
-	parkedHome, parked := a.park.Home(h)
+	var parkedHome winapi.Rect
+	var parked bool
+	if a.park != nil {
+		parkedHome, parked = a.park.Home(h)
+	}
 	if parked {
 		if cached, ok := a.dragHints[h]; ok && cached.stateful() {
 			return false
@@ -569,7 +573,11 @@ func (a *App) refreshDragHints() {
 			a.dragHints[h] = state
 			continue
 		}
-		parkedHome, parked := a.park.Home(h)
+		var parkedHome winapi.Rect
+		var parked bool
+		if a.park != nil {
+			parkedHome, parked = a.park.Home(h)
+		}
 		if parked {
 			// Snap Assist's first location event records the new snapped
 			// frame. Subsequent parking/peek notifications must not replace

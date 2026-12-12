@@ -42,6 +42,19 @@ func preferCachedDragSnapshot(current, cached windowDragSnapshot, hasCached bool
 
 // snapAssistSnapshot takes the new snapped cell from current while keeping
 // the original pre-card restore transaction from previous.
+// snapAssistHandoffSnapshot keeps the parking journal's pre-Snap Assist
+// home authoritative. Only fall back to an earlier drag snapshot when no
+// parking transaction was available at the location-change boundary.
+func snapAssistHandoffSnapshot(current, previous windowDragSnapshot, hasPrevious bool, parkingHome winapi.Rect, hasParkingHome bool) windowDragSnapshot {
+	if hasParkingHome {
+		return current.withHome(parkingHome)
+	}
+	if hasPrevious && previous.stateful() {
+		return snapAssistSnapshot(current, previous, true)
+	}
+	return current
+}
+
 func snapAssistSnapshot(current, previous windowDragSnapshot, hasPrevious bool) windowDragSnapshot {
 	if !hasPrevious || !previous.stateful() {
 		return current

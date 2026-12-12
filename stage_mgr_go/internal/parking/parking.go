@@ -1002,13 +1002,6 @@ func (s *Service) verifyMaximizedPlacement(h winapi.HWND, expected winapi.Window
 	return ok
 }
 
-// snappedNormalPlacement keeps the original restored position available to
-// Windows after the visible snapped frame is applied.
-func snappedNormalPlacement(snapshot winapi.WindowPlacementSnapshot) winapi.WindowPlacementSnapshot {
-	snapshot.ShowCmd = 1 // SW_SHOWNORMAL
-	return snapshot
-}
-
 // snappedOuterForVisibleFrame converts a desired DWM-visible rectangle to
 // the Win32 outer rectangle using insets captured before the window was parked.
 // Insets are signed edge deltas: FrameBounds edge minus WindowRect edge.
@@ -1045,29 +1038,6 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		return false
 	}
 	placement := state.Placement
-	// SetWindowPlacement must update NormalPosition for the next
-	// title-bar maximize/restore cycle, but it also moves the live HWND to
-	// that normal rectangle. Suppress composition with the same temporary
-	// layered-alpha mechanism used during drag handoff, then reveal only after
-	// the exact snapped rectangle has been applied. Unlike DWM cloak this
-	// does not depend on the window's desktop-cloak state.
-	temporaryAlpha := false
-	var suppressedFrom winapi.Rect
-	if state.Mode == RestoreModeSnapped && state.PlacementValid {
-		suppressedFrom = winapi.WindowRect(h)
-		temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
-		s.logRestoreTrace("snap-alpha-requested", h, state, fmt.Sprintf("temporary=%v", temporaryAlpha))
-		if !temporaryAlpha {
-			s.logRestoreTrace("snap-alpha-failed", h, state, "cannot safely suppress layered HWND")
-			return false
-		}
-		if !winapi.SetWindowPlacementSnapshot(h, snappedNormalPlacement(placement)) {
-			s.logRestoreTrace("snap-placement-failed", h, state, "SetWindowPlacement=false")
-			winapi.RestoreTemporaryWindowAlpha(h)
-			return false
-		}
-		s.logRestoreTrace("snap-placement-applied", h, state, "SetWindowPlacement=true")
-	}
 	if state.PlacementValid {
 		if state.Mode == RestoreModeMaximized {
 			// First restore the saved normal placement while the HWND is still
@@ -1086,11 +1056,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			if !s.verifyMaximizedPlacement(h, placement, state.Frame) {
 				return false
 			}
-			} else if state.Mode != RestoreModeSnapped {
-			// A snapped window is already in normal show state. Applying its
-			// WINDOWPLACEMENT first can move/resize it before the final snap
-			// geometry, causing two client-size transitions. Its one SetWindowPos
-			// below owns both the landing and final size.
+		} else if state.Mode != RestoreModeSnapped {
 			placement.ShowCmd = 1 // SW_SHOWNORMAL
 			if !winapi.SetWindowPlacementSnapshot(h, placement) {
 				return false
@@ -1125,31 +1091,18 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			}
 		}
 		outer := snappedOuterForVisibleFrame(state.Rect, insets)
+		// Do not call SetWindowPlacement for a snapped HWND: even with
+		// SW_SHOWNORMAL it visibly moves the window to NormalPosition before
+		// the snap SetWindowPos below. The snapped HWND is already in normal
+		// show state, so one synchronous SetWindowPos is the entire landing.
 		// No style changed while parked, so SWP_FRAMECHANGED would only force
-		// an unnecessary non-client recalculation. Land once at the precomputed
-		// outer rectangle and let Windows issue its normal size/paint messages.
+		// an unnecessary non-client recalculation.
 		flags := uint32(winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpShowWindow)
 		s.logRestoreTrace("snap-before-setpos", h, state, fmt.Sprintf("outer=%+v insets=%+v flags=%#x", outer, insets, flags))
 		ok := winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags)
 		if !ok {
 			s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
-			if temporaryAlpha {
-				// Do not reveal the intermediate NormalPosition if the snap
-				// move fails. Put the HWND back where it was parked first.
-				winapi.SetWindowPos(h, 0, suppressedFrom.Left, suppressedFrom.Top,
-					suppressedFrom.W(), suppressedFrom.H(),
-					winapi.SwpNoZOrder|winapi.SwpNoActivate)
-				winapi.DwmFlush()
-				winapi.RestoreTemporaryWindowAlpha(h)
-			}
 			return false
-		}
-		// Wait until DWM has composed the window at its final snapped
-		// rectangle before restoring its original non-layered rendering mode.
-		if temporaryAlpha {
-			winapi.DwmFlush()
-			winapi.RestoreTemporaryWindowAlpha(h)
-			winapi.DwmFlush()
 		}
 		s.logRestoreTrace("snap-restored", h, state, "success")
 		return true

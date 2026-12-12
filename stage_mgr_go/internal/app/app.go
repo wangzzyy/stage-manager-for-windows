@@ -202,6 +202,9 @@ type App struct {
 	// dragRestore owns the original native mode until a returned card lands.
 	dragRestore map[winapi.HWND]windowDragSnapshot
 	dragHints map[winapi.HWND]windowDragSnapshot
+	// windowHomes keeps the pre-parking WINDOWPLACEMENT even for ordinary
+	// windows; Snap Assist may turn one into a stateful window later.
+	windowHomes map[winapi.HWND]windowDragSnapshot
 	// handoffHidden marks windows DWM-cloaked while a native drag is
 	// being converted into a card; queued WinEvent hide/show is not a close.
 	handoffHidden map[winapi.HWND]time.Time
@@ -266,6 +269,7 @@ func Start(o Options) *App {
 		dropHomes:     map[winapi.HWND]winapi.Rect{},
 		dragRestore:   map[winapi.HWND]windowDragSnapshot{},
 		dragHints:     map[winapi.HWND]windowDragSnapshot{},
+		windowHomes:   map[winapi.HWND]windowDragSnapshot{},
 		handoffHidden: map[winapi.HWND]time.Time{},
 		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
@@ -584,6 +588,9 @@ func (a *App) rememberSnapAssistHint(h winapi.HWND, parkingHome winapi.Rect, has
 	previous, hasPrevious := a.dragRestore[h]
 	if !hasPrevious {
 		previous, hasPrevious = a.dragHints[h]
+	}
+	if !hasPrevious {
+		previous, hasPrevious = a.windowHomes[h]
 	}
 	debugf("snap assist handoff source hwnd=%x parking_home=%+v has_parking_home=%v previous_home=%+v has_previous=%v current_normal=%+v",
 		h, parkingHome, hasParkingHome, previous.home, hasPrevious, current.placement.NormalPosition)
@@ -981,6 +988,10 @@ func (a *App) displaysChanged() {
 // front-most app showing there, and parks the others.
 func (a *App) initStage() {
 	a.windows = a.cat.Windows()
+	// Capture every window's native normal placement before the first
+	// parking pass. A currently ordinary window can become the second
+	// Snap Assist participant later, without ever receiving a move-start event.
+	a.captureWindowHomes()
 	a.refreshDragHints()
 	a.updateParkingLayout()
 	// Preserve the initial live desktop order before initStage parks the

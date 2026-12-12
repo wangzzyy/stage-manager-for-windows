@@ -429,6 +429,17 @@ func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
 // parkWindow uses PR #93's two-pixel edge parking only while continuous
 // correction is enabled. Turning it off restores PR #96's off-screen parking.
 func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	// Refresh the normal baseline immediately before a normal window leaves
+	// the desktop. Never replace it with a maximized/snapped/fullscreen frame.
+	if h != 0 && (a.park == nil || !a.park.HasParkingRecord(h)) {
+		snapshot := captureWindowDragSnapshot(h)
+		if snapshot.mode == windowDragNormal && snapshot.placementValid && !snapshot.home.Empty() {
+			if a.windowHomes == nil {
+				a.windowHomes = make(map[winapi.HWND]windowDragSnapshot)
+			}
+			a.windowHomes[h] = snapshot
+		}
+	}
 	var parked bool
 	if !a.settings.DWMContinuousCorrection {
 		if immediate {
@@ -1079,6 +1090,7 @@ func (a *App) refresh() {
 	}
 	a.reparkEscaped()
 	a.windows = a.cat.Windows()
+	a.captureWindowHomes()
 	a.refreshDragHints()
 	a.updateParkingLayout()
 	if a.followMoved() {

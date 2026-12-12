@@ -8,6 +8,26 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
+func TestSnappedOuterForVisibleFrameUsesCapturedInsets(t *testing.T) {
+	target := winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}
+	// DWM frame is inset 8px from the left, right, and bottom edges.
+	insets := winapi.Rect{Left: 8, Top: 0, Right: -8, Bottom: -8}
+	want := winapi.Rect{Left: 952, Top: 0, Right: 1928, Bottom: 1088}
+	if got := snappedOuterForVisibleFrame(target, insets); got != want {
+		t.Fatalf("snappedOuterForVisibleFrame() = %+v, want %+v", got, want)
+	}
+}
+
+func TestScaleFrameInsetsForDisplay(t *testing.T) {
+	insets := winapi.Rect{Left: 8, Top: 0, Right: -8, Bottom: -8}
+	from := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	to := winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 540}
+	want := winapi.Rect{Left: 4, Top: 0, Right: -4, Bottom: -4}
+	if got := scaleFrameInsets(insets, from, to); got != want {
+		t.Fatalf("scaleFrameInsets() = %+v, want %+v", got, want)
+	}
+}
+
 func TestEdgeSpotLeavesTwoPixelsVisible(t *testing.T) {
 	display := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 	home := winapi.Rect{Left: 300, Top: 120, Right: 1300, Bottom: 820}
@@ -39,5 +59,30 @@ func TestEdgeSpotLeavesTwoPixelsVisible(t *testing.T) {
 				t.Fatalf("visible width = %d, want exactly 2 pixels (parked=%+v)", visible, parked)
 			}
 		})
+	}
+}
+
+func TestEdgeSpotForUsesLiveWidthWithCachedVerticalRank(t *testing.T) {
+	display := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	// The cached slot represents a restored 1286px-wide window.
+	// During a native drag the same HWND becomes 1938px wide.
+	home := winapi.Rect{Left: -8, Top: 292, Right: 1930, Bottom: 1390}
+	h := winapi.HWND(1)
+	s := &Service{
+		edgeLayout: map[winapi.HWND]edgeSlot{
+			h: {
+				home: winapi.Rect{Left: 282, Top: 144, Right: 1568, Bottom: 940},
+				spot: winapi.Point{X: -1284, Y: 5},
+				group: edgeGroupKey{display: display, right: false},
+			},
+		},
+	}
+
+	spot := s.edgeSpotFor(h, home, display, false)
+	if spot.X != -1936 {
+		t.Fatalf("edgeSpotFor X = %d, want -1936 for live width %d", spot.X, home.W())
+	}
+	if spot.Y != 5 {
+		t.Fatalf("edgeSpotFor Y = %d, want cached vertical rank 5", spot.Y)
 	}
 }

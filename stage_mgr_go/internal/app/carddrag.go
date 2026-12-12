@@ -196,9 +196,9 @@ func (a *App) aimCard(d *display, g *set, st *cardState) {
 						sourceIndex := slices.IndexFunc(d.sets, func(card *set) bool { return card.key == drag.key })
 						drag.at = mergeDestinationSlot(sourceIndex, j)
 						drag.aim, drag.to, drag.target = aimMerge, d, target
-						// Re-register the held card's DWM thumbnails so they
-						// stack above the receiving card while the mouse remains down.
-						d.strip.dropCardThumbnails(drag.key)
+						// Keep the source registration intact. The receiving card
+						// hides its DWM stack during the merge preview, allowing
+						// the dragged source to remain visible without a rebuild.
 						d.strip.win.Invalidate()
 						return
 					}
@@ -555,8 +555,9 @@ func (a *App) requestMerge(d *display, source *set, target string) {
 	post(func() { a.mergeSet(d, source, target) })
 }
 
-// mergeSet joins the dragged card into the card it rested on. The target
-// keeps its place and identity; the dragged card disappears from the strip.
+// mergeSet joins the dragged card into the card it rested on. The merged
+// card takes the target's slot, but keeps the dragged card's identity because
+// its apps remain first in the merged set; the target key is absorbed.
 func (a *App) mergeSet(d *display, source *set, target string) {
 	defer a.cardLanded()
 	if !a.ready || a.quitting || d == nil || source == nil || source.key == target {
@@ -591,13 +592,16 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// Keep the absorbed slot and suppress the source card's old drag/position
 	// animations on that surviving state, not on the now-removed target key.
 	mergedState := d.card(source.key)
-	mergedState.mergeLayoutSlots++
+	absorbMergeLayoutSlots(mergedState, d.cards[target])
 	mergedState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
 	mergedState.mergeTargetUntil = mergeStarted.Add(mergeReflow)
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,
 	// keeping the current front-to-back order inside both cards.
 	a.raiseMergedWindows(source, targetSet)
+	// Keep the merged card's source-then-target order even if the next
+	// catalog enumeration reports a different order for parked HWNDs.
+	rememberMergedCardZOrder(d, source, targetSet)
 	// SetWindowPos has changed the desktop's native Z-order. Re-enumerate
 	// before rebuilding the merged card: groupsOf reads a.windows, and
 	// keeping its pre-merge snapshot would briefly draw the old stack order
@@ -609,6 +613,20 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// layout box passed to card(), not the previous frame's cached layout.
 	a.redraw()
 	a.refreshSoon()
+}
+
+// absorbMergeLayoutSlots transfers the absorbed card's accumulated
+// placeholders to the surviving card, then accounts for the newly absorbed
+// card itself. The survivor is the merged set's stable key.
+func absorbMergeLayoutSlots(survivor, absorbed *cardState) {
+	if survivor == nil {
+		return
+	}
+	if absorbed != nil && absorbed != survivor {
+		survivor.mergeLayoutSlots += absorbed.mergeLayoutSlots
+		absorbed.mergeLayoutSlots = 0
+	}
+	survivor.mergeLayoutSlots++
 }
 
 // startMergeReflow captures every unaffected card's last rendered bounds

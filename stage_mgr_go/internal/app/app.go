@@ -126,6 +126,10 @@ type display struct {
 	layout stripLayout // as the view last laid the cards out
 	viewW  float32
 	viewH  float32
+	// zOrder is the last live desktop Z order captured before these
+	// windows were parked. Parked HWND enumeration is not a valid substitute:
+	// parking itself can change their native Z order.
+	zOrder map[winapi.HWND]int
 	// landing lists the apps whose windows are still flying into their
 	// cards.
 	landing map[string]bool
@@ -195,9 +199,19 @@ type App struct {
 	cardDrag *cardDrag
 	// dropHomes is where the windows dragged into a strip go back to.
 	dropHomes map[winapi.HWND]winapi.Rect
-	// handoffHidden marks windows temporarily hidden while a native drag is
-	// being converted into a card; their WinEvent hide/show is not a close.
+	// dragRestore owns the original native mode until a returned card lands.
+	dragRestore map[winapi.HWND]windowDragSnapshot
+	dragHints map[winapi.HWND]windowDragSnapshot
+	// windowHomes keeps the pre-parking WINDOWPLACEMENT even for ordinary
+	// windows; Snap Assist may turn one into a stateful window later.
+	windowHomes map[winapi.HWND]windowDragSnapshot
+	// snapAssistPending prevents intermediate LOCATIONCHANGE rectangles from
+	// triggering a stage switch before the shell finishes the Snap operation.
+	snapAssistPending map[winapi.HWND]bool
+	// handoffHidden marks windows DWM-cloaked while a native drag is
+	// being converted into a card; queued WinEvent hide/show is not a close.
 	handoffHidden map[winapi.HWND]time.Time
+	activeWindowHandoffs map[winapi.HWND]time.Time
 	// peek is the shell's window for a peek at a taskbar thumbnail, while
 	// it shows one, and taskbar where the pointer was last over a taskbar.
 	peek    winapi.HWND
@@ -256,10 +270,19 @@ func Start(o Options) *App {
 		parkingSizes:       map[winapi.HWND]winapi.Rect{},
 		parkingMonitors:    map[winapi.HWND]winapi.HMONITOR{},
 		dropHomes:     map[winapi.HWND]winapi.Rect{},
+		dragRestore:   map[winapi.HWND]windowDragSnapshot{},
+		dragHints:     map[winapi.HWND]windowDragSnapshot{},
+		windowHomes:   map[winapi.HWND]windowDragSnapshot{},
+		snapAssistPending: map[winapi.HWND]bool{},
 		handoffHidden: map[winapi.HWND]time.Time{},
+		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
 		trayIcon:  o.TrayIcon,
 		sysLang:   i18n.FromLANGID(winapi.UILanguage()),
+	}
+	a.media.skipActive = func(h winapi.HWND) bool {
+		_, handoffActive := a.activeWindowHandoffs[h]
+		return (a.drag != nil && a.drag.h == h) || handoffActive
 	}
 	a.settings = a.store.Load()
 	a.media.apply(a.settings)
@@ -277,8 +300,14 @@ func Start(o Options) *App {
 	mygo.Screen.OnDisplaysChanged(func() { after(300*time.Millisecond, a.displaysChanged) })
 	// Quitting closes every window, which the strips only allow once
 	// shutdown has begun; it puts every window back first.
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.shutdown() })
-	mygo.App.OnQuit(a.shutdown)
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		debugf("app lifecycle: OnBeforeQuit")
+		a.shutdown()
+	})
+	mygo.App.OnQuit(func() {
+		debugf("app lifecycle: OnQuit")
+		a.shutdown()
+	})
 	// Let app bars take their room, and Windows re-maximize windows into
 	// what is left, before the first stage is measured.
 	after(400*time.Millisecond, a.initStage)
@@ -404,23 +433,67 @@ func (a *App) parkingDisplayChanged(h winapi.HWND) bool {
 // parkWindow uses PR #93's two-pixel edge parking only while continuous
 // correction is enabled. Turning it off restores PR #96's off-screen parking.
 func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
+	// Snap Assist temporarily exposes a parked HWND while the shell moves it
+	// through intermediate rectangles. Guard the common parking boundary,
+	// not only reparkEscaped/followMoved: delayed parkStrays callbacks and
+	// other callers must not send the candidate off-screen during sampling.
+	if h != 0 && a.snapAssistPending[h] {
+		debugf("park deferred: hwnd=%x pending Snap Assist immediate=%v", h, immediate)
+		return false
+	}
+	// Refresh the normal baseline immediately before a normal window leaves
+	// the desktop. Never replace it with a maximized/snapped/fullscreen frame.
+	if h != 0 && (a.park == nil || !a.park.HasParkingRecord(h)) {
+		snapshot := captureWindowDragSnapshot(h)
+		if snapshot.mode == windowDragNormal && snapshot.placementValid && !snapshot.home.Empty() {
+			if a.windowHomes == nil {
+				a.windowHomes = make(map[winapi.HWND]windowDragSnapshot)
+			}
+			a.windowHomes[h] = snapshot
+		}
+	}
+	var parked bool
 	if !a.settings.DWMContinuousCorrection {
 		if immediate {
-			return a.park.ParkImmediate(h)
+			parked = a.park.ParkImmediate(h)
+		} else {
+			parked = a.park.Park(h)
 		}
-		return a.park.Park(h)
-	}
-	d := a.displayByHandle(winapi.MonitorFromWindow(h))
-	if d == nil || !a.managed(d) {
-		if immediate {
-			return a.park.ParkImmediate(h)
+	} else {
+		d := a.displayByHandle(winapi.MonitorFromWindow(h))
+		if d == nil || !a.managed(d) {
+			if immediate {
+				parked = a.park.ParkImmediate(h)
+			} else {
+				parked = a.park.Park(h)
+			}
+		} else if immediate {
+			parked = a.park.ParkImmediateOnEdge(h, d.mon.Monitor, a.right(d))
+		} else {
+			parked = a.park.ParkOnEdge(h, d.mon.Monitor, a.right(d))
 		}
-		return a.park.Park(h)
 	}
-	if immediate {
-		return a.park.ParkImmediateOnEdge(h, d.mon.Monitor, a.right(d))
+	// A stateful window can return from its card, lose its one-shot
+	// dragRestore ownership, and later leave the stage again. Reattach the
+	// stable native-mode hint to this new parking transaction so subsequent
+	// card returns do not degrade into an ordinary unpark.
+	if parked && a.park != nil {
+		if snapshot, ok := a.dragHints[h]; ok {
+			if state, stateful := dragRestoreStateForParking(snapshot, ok); stateful {
+				a.park.SetRestoreState(h, state)
+			}
+		}
 	}
-	return a.park.ParkOnEdge(h, d.mon.Monitor, a.right(d))
+	return parked
+}
+
+// dragRestoreStateForParking converts a stable stateful-window hint into
+// the parking journal payload. Ordinary windows deliberately carry no mode.
+func dragRestoreStateForParking(snapshot windowDragSnapshot, ok bool) (parking.RestoreState, bool) {
+	if !ok || !snapshot.stateful() {
+		return parking.RestoreState{}, false
+	}
+	return snapshot.parkingState(), true
 }
 
 func (a *App) displayByDevice(dev string) *display {
@@ -456,8 +529,182 @@ func stageHome(frame, window, parkedHome, work winapi.Rect, parked, maximized bo
 	return winapi.Rect{Left: x, Top: y, Right: x + frame.W(), Bottom: y + frame.H()}
 }
 
+
+func dragHintCandidate(frame winapi.Rect, monitor winapi.Monitor, style uint32, maximized bool) bool {
+	const (
+		wsMaximize = 0x01000000
+		wsCaption  = 0x00C00000
+	)
+	return maximized || style&wsMaximize != 0 ||
+		snappedFrame(frame, monitor.Work) ||
+		(frameCovers(frame, monitor.Monitor) && style&wsCaption == 0)
+}
+
+// rememberDragHint snapshots a window after Windows changes its geometry
+// outside a native move loop. Snap Assist's second, clicked window commonly
+// receives only LOCATIONCHANGE notifications, not MOVE-SIZE-START.
+func (a *App) rememberDragHint(h winapi.HWND) bool {
+	if a == nil || a.drag != nil || h == 0 || !a.isListed(h) {
+		return false
+	}
+	// Once a window has entered a card, dragRestore is the authoritative
+	// pre-parking snapshot. Never replace it with geometry observed while
+	// Stage Manager is moving the parked HWND.
+	if _, ok := a.dragRestore[h]; ok {
+		return false
+	}
+	var parkedHome winapi.Rect
+	var parked bool
+	if a.park != nil {
+		parkedHome, parked = a.park.Home(h)
+	}
+	if parked {
+		if cached, ok := a.dragHints[h]; ok && cached.stateful() {
+			return false
+		}
+	}
+	frame := winapi.FrameBounds(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	if !dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
+		return false
+	}
+	snapshot := captureWindowDragSnapshot(h)
+	if !snapshot.stateful() {
+		return false
+	}
+	if parked {
+		snapshot = snapshot.withHome(parkedHome)
+	}
+	if a.dragHints == nil {
+		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+	}
+	a.dragHints[h] = snapshot
+	if a.park != nil {
+		if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
+			// Persist the native restore transaction while the HWND is still
+			// associated with its original parking record. CollectEscaped may
+			// run immediately after this location-change notification.
+			a.park.SetRestoreState(h, state)
+		}
+	}
+	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parked=%v", h, snapshot.mode, snapshot.frame, snapshot.home, parked)
+	return true
+}
+
+// rememberSnapAssistHint refreshes the complementary Snap Assist cell while
+// retaining the original pre-card home and WINDOWPLACEMENT. Snap Assist may
+// send several LOCATIONCHANGE events as it settles; each accepted snapped
+// frame replaces the previous cell geometry, never the original home.
+func (a *App) rememberSnapAssistHint(h winapi.HWND, parkingHome winapi.Rect, hasParkingHome bool) bool {
+	if a == nil || a.drag != nil || h == 0 || !a.isListed(h) {
+		return false
+	}
+	frame := winapi.FrameBounds(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	if !snappedFrame(frame, monitor.Work) {
+		return false
+	}
+	current := captureWindowDragSnapshot(h)
+	if current.mode != windowDragSnapped {
+		return false
+	}
+	previous, hasPrevious := a.dragRestore[h]
+	if !hasPrevious {
+		previous, hasPrevious = a.dragHints[h]
+	}
+	if !hasPrevious {
+		previous, hasPrevious = a.windowHomes[h]
+	}
+	debugf("snap assist handoff source hwnd=%x parking_home=%+v has_parking_home=%v previous_home=%+v has_previous=%v current_normal=%+v",
+		h, parkingHome, hasParkingHome, previous.home, hasPrevious, current.placement.NormalPosition)
+	// Prefer the immutable home captured from the parking journal before
+	// this location-change handler can trigger any stage transition.
+	current = snapAssistHandoffSnapshot(current, previous, hasPrevious, parkingHome, hasParkingHome)
+	debugf("snap assist handoff committed hwnd=%x frame=%+v home=%+v normal=%+v mode=%d",
+		h, current.frame, current.home, current.placement.NormalPosition, current.mode)
+	if a.dragHints == nil {
+		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+	}
+	a.dragHints[h] = current
+	if _, ownsRestore := a.dragRestore[h]; ownsRestore {
+		a.dragRestore[h] = current
+	}
+	if a.park != nil {
+		if state, stateful := dragRestoreStateForParking(current, true); stateful {
+			a.park.SetRestoreState(h, state)
+		}
+	}
+	debugf("snap assist hint updated hwnd=%x frame=%+v home=%+v restore_owner=%v", h, current.frame, current.home, hasPrevious)
+	return true
+}
+
+func (a *App) refreshDragHints() {
+	if a == nil || a.drag != nil {
+		return
+	}
+	if a.dragHints == nil {
+		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+	}
+	alive := make(map[winapi.HWND]bool, len(a.windows))
+	for _, w := range a.windows {
+		h := w.HWND
+		alive[h] = true
+		// A committed card snapshot outlives all transient positions observed
+		// while its HWND is parked, lifted, or temporarily restored.
+		if state, ok := a.dragRestore[h]; ok {
+			a.dragHints[h] = state
+			continue
+		}
+		var parkedHome winapi.Rect
+		var parked bool
+		if a.park != nil {
+			parkedHome, parked = a.park.Home(h)
+		}
+		if parked {
+			// Snap Assist's first location event records the new snapped
+			// frame. Subsequent parking/peek notifications must not replace
+			// that stable snapshot with the off-screen parking rectangle.
+			if cached, ok := a.dragHints[h]; ok && cached.stateful() {
+				continue
+			}
+		}
+		frame := winapi.FrameBounds(h)
+		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+		if dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
+			if snapshot := captureWindowDragSnapshot(h); snapshot.stateful() {
+				if parked {
+					snapshot = snapshot.withHome(parkedHome)
+				}
+				a.dragHints[h] = snapshot
+				if a.park != nil {
+					if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
+						a.park.SetRestoreState(h, state)
+					}
+				}
+			}
+		} else if !parked {
+			delete(a.dragHints, h)
+		}
+	}
+	for h := range a.dragHints {
+		if !alive[h] {
+			delete(a.dragHints, h)
+		}
+	}
+	for h := range a.windowHomes {
+		if !alive[h] {
+			delete(a.windowHomes, h)
+		}
+	}
+}
+
 // home returns where a window shows when it is on the stage.
 func (a *App) home(w catalog.Window) winapi.Rect {
+	if a != nil {
+		if state, ok := a.dragRestore[w.HWND]; ok && !state.frame.Empty() {
+			return state.frame
+		}
+	}
 	var parkedHome winapi.Rect
 	var parked bool
 	// Headless UI tests build an App without starting the parking service.
@@ -560,7 +807,33 @@ func (a *App) groupsOf(d *display) []*group {
 		}
 		g.windows = append(g.windows, w)
 	}
+	// Catalog enumeration follows the current native Z order. Parked windows
+	// can be enumerated in a different order after every restore, so card
+	// membership must be sorted by the last live order captured before parking.
+	for _, g := range out {
+		sortWindowsByCapturedZOrder(g.windows, d.zOrder)
+	}
 	return out
+}
+
+// sortWindowsByCapturedZOrder keeps a card's HWND order independent of
+// EnumWindows changes caused by parking. Missing entries retain the catalog
+// order as a fallback, while captured entries always precede uncaptured ones.
+func sortWindowsByCapturedZOrder(windows []catalog.Window, saved map[winapi.HWND]int) {
+	slices.SortStableFunc(windows, func(x, y catalog.Window) int {
+		rx, okx := saved[x.HWND]
+		ry, oky := saved[y.HWND]
+		switch {
+		case okx && oky:
+			return rx - ry
+		case okx:
+			return -1
+		case oky:
+			return 1
+		default:
+			return frontFirst(x, y)
+		}
+	})
 }
 
 func showing(a *App, g *group) bool {
@@ -668,7 +941,11 @@ func (a *App) release(d *display) {
 func (a *App) rescueOffscreen() int {
 	n := 0
 	for _, h := range a.cat.Movable() {
-		if a.park.IsParked(h) || a.park.IsParked(catalog.RootOwner(h)) || winapi.IsZoomed(h) {
+		root := catalog.RootOwner(h)
+		// An escaped HWND still belongs to an outstanding parking transaction.
+		// It may be temporarily visible while Snap Assist or the shell changes
+		// its native placement; rescue must not steal that transaction.
+		if a.park.HasParkingRecord(h) || a.park.HasParkingRecord(root) || winapi.IsZoomed(h) {
 			continue
 		}
 		frame := winapi.FrameBounds(h)
@@ -699,7 +976,12 @@ func (a *App) rescueLost(now time.Time) {
 	lost := map[winapi.HWND]time.Time{}
 	for _, w := range a.windows {
 		h := w.HWND
-		if a.park.IsParked(h) || a.park.IsParked(catalog.RootOwner(h)) || winapi.IsZoomed(h) || winapi.OnAnyMonitor(w.Frame) {
+		root := catalog.RootOwner(h)
+		// CollectEscaped moves a temporarily exposed parked HWND out of the
+		// parked set but deliberately keeps its home/mode in the escaped set.
+		// Treat that as an owned parking transaction, not as a lost window:
+		// rescuing it would move a snapped card member and corrupt its home.
+		if a.park.HasParkingRecord(h) || a.park.HasParkingRecord(root) || winapi.IsZoomed(h) || winapi.OnAnyMonitor(w.Frame) {
 			continue
 		}
 		since, ok := a.lost[h]
@@ -743,7 +1025,19 @@ func (a *App) displaysChanged() {
 // front-most app showing there, and parks the others.
 func (a *App) initStage() {
 	a.windows = a.cat.Windows()
+	// Capture every window's native normal placement before the first
+	// parking pass. A currently ordinary window can become the second
+	// Snap Assist participant later, without ever receiving a move-start event.
+	a.captureWindowHomes()
+	a.refreshDragHints()
 	a.updateParkingLayout()
+	// Preserve the initial live desktop order before initStage parks the
+	// inactive windows. Their later EnumWindows positions are parking order.
+	for _, d := range a.displays {
+		if a.managed(d) {
+			a.captureStageZOrder(d)
+		}
+	}
 	now := time.Now()
 	fg := catalog.RootOwner(winapi.Foreground())
 	var leaving []winapi.HWND
@@ -822,6 +1116,8 @@ func (a *App) refresh() {
 	}
 	a.reparkEscaped()
 	a.windows = a.cat.Windows()
+	a.captureWindowHomes()
+	a.refreshDragHints()
 	a.updateParkingLayout()
 	if a.followMoved() {
 		return
@@ -996,6 +1292,14 @@ func (a *App) reparkEscaped() {
 	a.park.BeginEdgeZOrderBatch()
 	defer a.park.EndEdgeZOrderBatch()
 	for _, h := range escaped {
+		// A foreground/geometry handoff may have intentionally allowed this
+		// parked HWND onto the desktop for Snap Assist. CollectEscaped moves
+		// its journal entry to the escaped set; do not immediately park it
+		// again while the three-sample Snap transaction is pending.
+		if a.snapAssistPending[h] {
+			debugf("repark escaped: hwnd=%x retained for pending Snap Assist", h)
+			continue
+		}
 		i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 		if i < 0 || h == fg || !a.settings.HideInactive {
 			continue
@@ -1087,12 +1391,14 @@ func (a *App) applySettings(s settings.Settings) {
 		log.Println("stagebar: saving settings:", err)
 	}
 	if old.HideInactive && !s.HideInactive {
+		debugf("parking restore-all reason=settings HideInactive true->false")
 		a.park.RestoreAll()
 	}
 	// Changing SeparateWindows changes the model's group identities and still
 	// requires a stage rebuild. Changing the parking mode alone does not:
 	// migrate parked windows directly between their two off-screen/edge spots.
 	if old.SeparateWindows != s.SeparateWindows {
+		debugf("parking restore-all reason=settings SeparateWindows %v->%v", old.SeparateWindows, s.SeparateWindows)
 		a.park.RestoreAll()
 		a.ready = false
 		after(300*time.Millisecond, a.initStage)
@@ -1188,6 +1494,7 @@ func (a *App) applySettings(s settings.Settings) {
 // as the app quits and as the session ends, and only once; MyGo closes
 // the strips' windows itself.
 func (a *App) shutdown() {
+	debugf("app shutdown requested quitting=%v", a.quitting)
 	if a.quitting {
 		return
 	}
@@ -1199,6 +1506,7 @@ func (a *App) shutdown() {
 		close(a.stopPoll)
 	}
 	a.syncWinTab()
+	debugf("parking restore-all reason=app shutdown")
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(600 * time.Millisecond)

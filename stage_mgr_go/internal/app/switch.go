@@ -36,6 +36,9 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw := newStopwatch()
 	a.windows = a.cat.Windows()
+	// Snapshot the actual desktop order before any departing HWND is parked.
+	// The native Z order of parked windows is allowed to change afterwards.
+	a.captureStageZOrder(d)
 	a.updateParkingLayout()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
@@ -43,11 +46,23 @@ func (a *App) start(r *switchRequest) {
 	// the flight layer on their way.
 	air := a.flights.airborne(d)
 	var leaving []string
-	var departing, arriving []catalog.Window
+	var departing, arriving, restoreOnPick []catalog.Window
+	if r.restoreHandles != nil {
+		// A card pick carries the exact HWND membership rendered by that card.
+		// Do not infer restore ownership from app/group names: after a merge,
+		// multiple real windows may share an app identity while only one owns
+		// the saved pre-drag snap placement.
+		restoreOnPick = restoreWindowsForHandles(r.restoreHandles, a.windows, a.dragRestore)
+	}
 	for _, g := range groups {
 		in := slices.Contains(next, g.app)
 		stays := in || !a.settings.HideInactive
 		for _, w := range g.windows {
+			if in && r.restoreHandles == nil {
+				if _, pendingRestore := a.dragRestore[w.HWND]; pendingRestore {
+					restoreOnPick = append(restoreOnPick, w)
+				}
+			}
 			_, aloft := air[w.HWND]
 			switch {
 			case a.hidden(w) && (in || aloft && stays):
@@ -72,21 +87,40 @@ func (a *App) start(r *switchRequest) {
 	// The windows fly and land overlapping as they did on the desktop, and
 	// the one activated comes in front of the others, as it does on landing.
 	slices.SortStableFunc(departing, frontFirst)
-	slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
-		switch {
-		case x.HWND == y.HWND:
-			return 0
-		case activate && x.HWND == focus:
-			return -1
-		case activate && y.HWND == focus:
-			return 1
-		}
-		return frontFirst(x, y)
-	})
+	if r.restoreHandles != nil {
+		orderArrivingForCard(arriving, r.restoreHandles, focus, activate)
+	} else {
+		slices.SortStableFunc(arriving, frontFirst)
+	}
 	if len(departing)+len(arriving) == 0 {
 		// A switch with no flights supersedes any interrupted landing state.
+		// Stateful cards can remain visible when HideInactive is disabled (or
+		// parking failed); restore their native mode even without a flight.
 		clear(d.landing)
 		r.commit(time.Now())
+		var restoreParked []winapi.HWND
+		for _, w := range restoreOnPick {
+			winapi.SetTransitionsDisabled(w.HWND, true)
+			if a.park.IsParked(w.HWND) {
+				restoreParked = append(restoreParked, w.HWND)
+			}
+		}
+		restored := a.park.UnparkUnder(focus, restoreParked...)
+		for _, w := range restoreOnPick {
+			if state, ok := a.dragRestore[w.HWND]; ok {
+				a.restoreCardWindowMode(w.HWND, state, restored[w.HWND], 0)
+			}
+		}
+		if len(restoreOnPick) > 0 {
+			returning := append([]catalog.Window(nil), restoreOnPick...)
+			after(700*time.Millisecond, func() {
+				for _, w := range returning {
+					if winapi.IsWindow(w.HWND) {
+						winapi.SetTransitionsDisabled(w.HWND, false)
+					}
+				}
+			})
+		}
 		if activate && focus != 0 {
 			winapi.Activate(focus)
 		}
@@ -201,7 +235,7 @@ func (a *App) start(r *switchRequest) {
 		if hole != 0 {
 			front = hole
 		}
-		h := handover{a: a, d: d, departing: departing, arriving: arriving, focus: focus, activate: activate, front: front}
+		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, focus: focus, activate: activate, front: front}
 		// Raise the strip only when the flight layer is about to start.
 		// Doing this before window enumeration and still capture needlessly
 		// adds a synchronous z-order change to the click-to-animation path.
@@ -226,6 +260,7 @@ type handover struct {
 	a                   *App
 	d                   *display
 	departing, arriving []catalog.Window
+	restoreOnPick       []catalog.Window
 	focus               winapi.HWND
 	activate            bool
 	early               bool
@@ -264,34 +299,108 @@ func (h *handover) land() {
 	clear(h.d.landing)
 	h.a.redraw()
 	var parked []winapi.HWND
+	returning := append([]catalog.Window(nil), h.arriving...)
+	for _, w := range h.restoreOnPick {
+		winapi.SetTransitionsDisabled(w.HWND, true)
+		if !slices.ContainsFunc(returning, func(x catalog.Window) bool { return x.HWND == w.HWND }) {
+			returning = append(returning, w)
+		}
+		if h.a.park.IsParked(w.HWND) && !slices.Contains(parked, w.HWND) {
+			parked = append(parked, w.HWND)
+		}
+	}
 	for _, w := range h.arriving {
 		// Coming back from outside the desktop, a window is faded in by
 		// DWM; the flight already showed it arrive.
 		winapi.SetTransitionsDisabled(w.HWND, true)
 		switch {
 		case h.a.park.IsParked(w.HWND):
-			parked = append(parked, w.HWND)
+			if !slices.Contains(parked, w.HWND) {
+				parked = append(parked, w.HWND)
+			}
 		case winapi.IsIconic(w.HWND) && !(h.activate && !h.early && w.HWND == h.focus):
 			winapi.ShowNoActivate(w.HWND)
 		}
 	}
-	// Together, so that they come home in the order they flew in, under
-	// the window they stay under: they come home on top, and it goes back
-	// above them in the same raise, not in one of its own that would race
-	// with theirs.
-	h.a.park.UnparkUnder(h.front, parked...)
+	// Return all HWNDs to their saved homes in one z-order operation. The
+	// parking service is the sole native-mode restore executor; it also
+	// keeps a durable retry record if a native call fails.
+	restoredByParking := h.a.park.UnparkUnder(h.front, parked...)
+	for _, w := range h.restoreOnPick {
+		if state, ok := h.a.dragRestore[w.HWND]; ok {
+			h.a.restoreCardWindowMode(w.HWND, state, restoredByParking[w.HWND], 0)
+		}
+	}
 	if h.activate && !h.early && h.focus != 0 {
 		ok := winapi.Activate(h.focus)
 		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
 	}
-	arrived := h.arriving
 	after(700*time.Millisecond, func() {
-		for _, w := range arrived {
+		for _, w := range returning {
 			if winapi.IsWindow(w.HWND) {
 				winapi.SetTransitionsDisabled(w.HWND, false)
 			}
 		}
 	})
+}
+
+// restoreCardWindowMode completes the single native-mode restore transaction
+// for a window returning from a card. Parking owns the Win32 calls and durable
+// journal; the app owns the immutable snapshot and retries until that restore
+// succeeds or the HWND is destroyed.
+func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alreadyRestored bool, attempt int) {
+	if !winapi.IsWindow(h) {
+		delete(a.dragRestore, h)
+		delete(a.dragHints, h)
+		if a.park != nil {
+			a.park.ClearRestoreState(h)
+		}
+		return
+	}
+	if a.drag != nil && a.drag.h == h {
+		return
+	}
+	debugf("card restore: attempt hwnd=%x mode=%d attempt=%d already_restored=%v", h, state.mode, attempt+1, alreadyRestored)
+	// If the original display disappeared while the card was parked, adapt
+	// the saved normal placement and visible mode to the nearest live monitor.
+	target := winapi.MonitorInfo(winapi.MonitorFromRect(state.home))
+	state = state.onDisplay(target)
+	a.dragRestore[h] = state
+
+	restored := alreadyRestored
+	if !restored && a.park != nil {
+		restored = a.park.RestoreRemembered(h)
+	}
+	if restored {
+		if a.park != nil {
+			a.park.ClearRestoreState(h)
+		}
+		delete(a.dragRestore, h)
+		if a.dragHints == nil {
+			a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
+		}
+		a.dragHints[h] = state
+		debugf("card restore: native mode %d restored for %x", state.mode, h)
+		return
+	}
+
+	// Recreate the journal if it was missing, then retry after Windows has
+	// processed the first return-to-desktop position change.
+	if attempt == 0 && a.park != nil {
+		a.park.RememberRestoreState(h, state.home, state.parkingState())
+	}
+	if attempt < 3 {
+		debugf("card restore: retry scheduled hwnd=%x mode=%d next_attempt=%d delay=90ms", h, state.mode, attempt+2)
+		after(90*time.Millisecond, func() {
+			current, ok := a.dragRestore[h]
+			if !ok || current.mode != state.mode || current.home != state.home {
+				return
+			}
+			a.restoreCardWindowMode(h, current, false, attempt+1)
+		})
+		return
+	}
+	debugf("card restore: native mode %d remains pending for %x after retries", state.mode, h)
 }
 
 // stop hands the switch over to the one asked for meanwhile, mid-flight:
@@ -342,6 +451,9 @@ type switchRequest struct {
 	focus    winapi.HWND
 	activate bool
 	followed bool
+	// restoreHandles is non-nil for a card pick and records that card's
+	// exact HWND membership. It survives queued switches and card merges.
+	restoreHandles []winapi.HWND
 	// split is the app whose set breaks into sets of one app each as the
 	// stage changes (App.split), or "".
 	split string
@@ -452,9 +564,150 @@ func (a *App) request(act action, d *display, s *set) {
 	})
 }
 
+// captureStageZOrder remembers the live desktop stacking order for every
+// window currently shown on d. It must run before parking: EnumWindows order
+// after parking describes the parking operations, not the user's stage.
+func (a *App) captureStageZOrder(d *display) {
+	if d == nil {
+		return
+	}
+	if d.zOrder == nil {
+		d.zOrder = make(map[winapi.HWND]int)
+	}
+	var captured []catalog.Window
+	for _, w := range a.windows {
+		if a.hidden(w) || a.displayOf(w) != d {
+			continue
+		}
+		d.zOrder[w.HWND] = w.Z
+		captured = append(captured, w)
+	}
+	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
+}
+
+// rememberMergedCardZOrder records the explicit source-then-target order
+// chosen by the merge transaction. The ranks are local to this card; every
+// member is updated together so later card sorting never compares mixed epochs.
+func rememberMergedCardZOrder(d *display, source, target *set) {
+	if d == nil || source == nil || target == nil {
+		return
+	}
+	if d.zOrder == nil {
+		d.zOrder = make(map[winapi.HWND]int)
+	}
+	rank := 0
+	seen := make(map[winapi.HWND]bool, len(source.windows)+len(target.windows))
+	for _, card := range []*set{source, target} {
+		// A set's windows slice is a membership/layout representation, not
+		// necessarily its established native stacking order. This matters
+		// when the target is itself the result of an earlier merge: newSet
+		// groups windows by app, which can differ from the saved cross-app
+		// Z order. Preserve each card's existing order before concatenating
+		// the source block and target block into the new merged card.
+		for _, h := range cardWindowOrder(card, d.zOrder) {
+			if h == 0 || seen[h] {
+				continue
+			}
+			seen[h] = true
+			d.zOrder[h] = rank
+			rank++
+		}
+	}
+}
+
+// cardWindowOrder returns a card's HWNDs in the last captured live desktop
+// order. The card list supplies membership only; it is not a stacking-order
+// authority because it may have been rebuilt while its windows were parked.
+func cardWindowOrder(s *set, saved map[winapi.HWND]int) []winapi.HWND {
+	if s == nil {
+		return nil
+	}
+	windows := slices.Clone(s.windows)
+	sortWindowsByCapturedZOrder(windows, saved)
+	out := make([]winapi.HWND, 0, len(windows))
+	seen := make(map[winapi.HWND]bool, len(windows))
+	for _, w := range windows {
+		if w.HWND != 0 && !seen[w.HWND] {
+			seen[w.HWND] = true
+			out = append(out, w.HWND)
+		}
+	}
+	return out
+}
+
+// orderArrivingForCard uses the order captured before the card's windows
+// were parked. Focus is promoted only when activation is requested.
+func orderArrivingForCard(arriving []catalog.Window, order []winapi.HWND, focus winapi.HWND, activate bool) {
+	rank := make(map[winapi.HWND]int, len(order))
+	for i, h := range order {
+		rank[h] = i
+	}
+	slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
+		if x.HWND == y.HWND {
+			return 0
+		}
+		if activate && x.HWND == focus {
+			return -1
+		}
+		if activate && y.HWND == focus {
+			return 1
+		}
+		rx, okx := rank[x.HWND]
+		ry, oky := rank[y.HWND]
+		switch {
+		case okx && oky:
+			return rx - ry
+		case okx:
+			return -1
+		case oky:
+			return 1
+		default:
+			return frontFirst(x, y)
+		}
+	})
+}
+
 // pick puts the apps of a card on the stage, in place of those there.
 func (a *App) pick(d *display, s *set) {
-	a.switchStage(d, s.names(), s.front().HWND, true, false)
+	if s == nil || len(s.windows) == 0 {
+		return
+	}
+	handles := cardWindowOrder(s, d.zOrder)
+	if len(handles) == 0 {
+		return
+	}
+	a.start(&switchRequest{
+		d: d, next: s.names(), focus: handles[0], activate: true,
+		restoreHandles: handles,
+	})
+}
+
+// restoreWindowsForHandles resolves native restore ownership from a card's
+// exact HWND membership, never from an app key that may have absorbed other
+// windows during a merge. The returned order follows the card's window list.
+func restoreWindowsForHandles(handles []winapi.HWND, windows []catalog.Window, snapshots map[winapi.HWND]windowDragSnapshot) []catalog.Window {
+	if len(handles) == 0 || len(snapshots) == 0 {
+		return nil
+	}
+	byHandle := make(map[winapi.HWND]catalog.Window, len(windows))
+	for _, w := range windows {
+		byHandle[w.HWND] = w
+	}
+	out := make([]catalog.Window, 0, len(handles))
+	seen := make(map[winapi.HWND]bool, len(handles))
+	for _, h := range handles {
+		if h == 0 || seen[h] {
+			continue
+		}
+		seen[h] = true
+		if _, ownsRestore := snapshots[h]; !ownsRestore {
+			continue
+		}
+		if w, exists := byHandle[h]; exists {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // requestOverview opens the overview of a display once the frame is
@@ -540,6 +793,9 @@ func (a *App) arrange(d *display, groups []*group, now time.Time) {
 			apps[i] = by[app]
 		}
 		s := newSet(apps)
+		// newSet's fallback sort uses catalog Z values. Replace that order
+		// with the stable live snapshot while these HWNDs are parked.
+		sortWindowsByCapturedZOrder(s.windows, d.zOrder)
 		// A strip that lists every stage has the stage's own set in it.
 		s.staged = d.model.OnStage(names[0])
 		d.sets = append(d.sets, s)

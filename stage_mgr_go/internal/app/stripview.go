@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"time"
@@ -78,6 +79,12 @@ type cardIconOverlay struct {
 	icon *ui.Bitmap
 	shadow *ui.Bitmap
 	opacity float32
+}
+
+// cardIconOverlayKey identifies an icon by its owning card, app and concrete
+// window. A merged card may contain multiple groups backed by the same EXE.
+func cardIconOverlayKey(cardKey, app string, hwnd winapi.HWND) string {
+	return fmt.Sprintf("%s:%s:%x", cardKey, app, hwnd)
 }
 
 // thumbView draws only app icons in a transparent sibling window. DWM keeps
@@ -239,6 +246,29 @@ func stageBadge(c *ui.Context, r ui.Rect, pop, turn float32) {
 	})
 }
 
+// mergeLayoutSlotCount counts absorbed card slots for every live logical
+// card, including the card currently represented by the stage. A merged set
+// keeps the same layout footprint as it switches on and off the stage.
+// Stale cardState entries for apps no longer in either place do not count.
+func mergeLayoutSlotCount(sets []*set, stage []string, cards map[string]*cardState) int {
+	active := make(map[string]struct{}, len(sets)+len(stage))
+	for _, card := range sets {
+		if card != nil {
+			active[card.key] = struct{}{}
+		}
+	}
+	for _, app := range stage {
+		active[app] = struct{}{}
+	}
+	total := 0
+	for key, state := range cards {
+		if _, ok := active[key]; ok && state != nil {
+			total += state.mergeLayoutSlots
+		}
+	}
+	return total
+}
+
 // view draws a strip: the cards of the apps off the stage, over nothing.
 func (s *strip) view(c *ui.Context) {
 	a, d := s.a, s.d
@@ -257,15 +287,11 @@ func (s *strip) view(c *ui.Context) {
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
 	line := layoutLineup(len(staged), w, h, right)
-	// A merge removes a card from the model, but the strip keeps its old
-	// slot count as trailing empty space. That way the remaining cards keep
-	// the same scale and origin while every card after the source moves up.
-	mergeSlots := 0
-	for _, card := range d.sets {
-		if st := d.cards[card.key]; st != nil {
-			mergeSlots += st.mergeLayoutSlots
-		}
-	}
+	// A merged card keeps its absorbed layout slots while it moves between
+	// the strip and the stage. Counting only d.sets makes those slots vanish
+	// while the merged card is on the stage, then reappear when another card
+	// replaces it; that changes the scale and vertical origin of every card.
+	mergeSlots := mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
 	layoutCount := len(d.sets) + mergeSlots
 	l := layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
 	if len(l.cards) > len(d.sets) {
@@ -650,6 +676,48 @@ func (s *strip) cardDrawOrder(order []int) []int {
 	return s.drawOrder
 }
 
+// mergeReflowBounds returns the card's current interpolated bounds. If
+// the strip layout changes during a merge (for example, because the merged
+// card is picked for the stage), it rebases the animation from the current
+// visual bounds to the new layout target. This prevents an old merge target
+// from being animated to first and corrected only when the animation ends.
+func mergeReflowBounds(st *cardState, target ui.Rect, now time.Time) (ui.Rect, bool) {
+	if st == nil || !st.mergeAnimating {
+		return target, false
+	}
+	interpolate := func(from, to ui.Rect, progress float32) ui.Rect {
+		return ui.Rect{
+			X: from.X + (to.X-from.X)*progress,
+			Y: from.Y + (to.Y-from.Y)*progress,
+			W: from.W + (to.W-from.W)*progress,
+			H: from.H + (to.H-from.H)*progress,
+		}
+	}
+	progressAt := func(start time.Time) float32 {
+		elapsed := now.Sub(start)
+		p := float32(max(elapsed, time.Duration(0))) / float32(mergeReflow)
+		p = min(max(p, 0), 1)
+		// Ease out: cards move decisively at first and settle gently.
+		return 1 - (1-p)*(1-p)*(1-p)
+	}
+
+	if st.mergeTo.W <= 0 || st.mergeTo.H <= 0 {
+		st.mergeTo = target
+	} else if st.mergeTo != target {
+		// Preserve the exact currently rendered position before changing
+		// destinations; do not restart from the original mergeFrom.
+		current := interpolate(st.mergeFrom, st.mergeTo, progressAt(st.mergeStarted))
+		st.mergeFrom = current
+		st.mergeTo = target
+		st.mergeStarted = now
+	}
+
+	if now.Sub(st.mergeStarted) >= mergeReflow {
+		return target, false
+	}
+	return interpolate(st.mergeFrom, st.mergeTo, progressAt(st.mergeStarted)), true
+}
+
 // card draws the card of a set of apps and handles its input. It returns
 // where the card showed, in DIPs of the window, for hit testing.
 func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
@@ -662,27 +730,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// the card underneath the manually interpolated layout bounds.
 	mergePositionLocked := mergeFrame || c.Now().Before(st.mergeTargetUntil)
 	if mergeFrame {
-		if st.mergeTo.W <= 0 || st.mergeTo.H <= 0 {
-			st.mergeTo = layoutBox
-		}
-		elapsed := c.Now().Sub(st.mergeStarted)
-		if elapsed >= mergeReflow {
-			box = layoutBox
+		var animating bool
+		box, animating = mergeReflowBounds(st, layoutBox, c.Now())
+		if animating {
+			c.AnimationFrame()
+		} else {
 			st.mergeAnimating = false
 			st.mergeFrom, st.mergeTo = ui.Rect{}, ui.Rect{}
 			st.mergeStarted = time.Time{}
-		} else {
-			progress := float32(max(elapsed, time.Duration(0))) / float32(mergeReflow)
-			progress = min(max(progress, 0), 1)
-			// Ease out: the cards move decisively at first and settle gently.
-			progress = 1 - (1-progress)*(1-progress)*(1-progress)
-			box = ui.Rect{
-				X: st.mergeFrom.X + (st.mergeTo.X-st.mergeFrom.X)*progress,
-				Y: st.mergeFrom.Y + (st.mergeTo.Y-st.mergeFrom.Y)*progress,
-				W: st.mergeFrom.W + (st.mergeTo.W-st.mergeFrom.W)*progress,
-				H: st.mergeFrom.H + (st.mergeTo.H-st.mergeFrom.H)*progress,
-			}
-			c.AnimationFrame()
 		}
 	}
 	st.box = box
@@ -1088,6 +1143,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	mergeTargetCard := cardThumbnailMergeTargetAllowed(a.cardDrag, d, g.key)
 	idleCard := !st.dragging && a.cardDrag == nil
 	thumbOpacity := op * shown * fade * thumbBlend
+	// During a held merge, keep the source card's live DWM stack and hide
+	// the receiving card's stack. This exposes the dragged source above the
+	// target without unregistering/re-registering it just to change DWM order.
+	// The target's still image remains underneath as the merge destination.
+	if (mergeTargetCard) {
+		s.hideCardThumbnails(g.key)
+	}
+
 	// The icon copy lives in a sibling HWND, so its first paint trails this
 	// strip frame. Arm a one-time handoff barrier before exposing DWM.
 	iconOverlayEligible := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 &&
@@ -1122,7 +1185,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// Disabled means no live DWM registrations, not merely hidden images.
 		s.dropCardThumbnails(g.key)
 	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && !landing &&
-		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame &&
+		(idleCard || draggingCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 && !s.iconOverlayPending[g.key] {
 		// Bounds is the previous frame's transformed card rectangle. The
 		// element tree applies cardMotion to the still image, but DWM does not
@@ -1205,7 +1268,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
 				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
-					key: g.key + ":" + app, cardKey: g.key,
+					key: cardIconOverlayKey(g.key, app, g.apps[i].front().HWND), cardKey: g.key,
 					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
 					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
 				})

@@ -306,8 +306,10 @@ type cardLanding struct {
 	still   *ui.Bitmap
 	from    pose
 	started       time.Time
-	handoff       func()
+	handoff       func(done func(bool))
+	rollback      func()
 	handoffPosted bool
+	handoffDone   bool
 }
 
 type layer struct {
@@ -492,7 +494,14 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 		want[w.HWND] = true
 	}
 	right := s.right()
-	l := layoutStrip(len(d.sets), d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
+	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	// Match strip.view: the layout includes absorbed logical slots, but
+	// only live sets have cards to address. Without this, flight endpoints
+	// use a denser layout than the visible cards and visibly jump at landing.
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	rest, _ := cardTilts(f.a.settings.Tilt)
 	for i, set := range d.sets {
 		st := d.cards[set.key]
@@ -542,7 +551,14 @@ func (f *flights) landingIcons(d *display) []badge {
 		return nil
 	}
 	right := s.right()
-	l := layoutStrip(len(d.sets), d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
+	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	// Match strip.view: the layout includes absorbed logical slots, but
+	// only live sets have cards to address. Without this, flight endpoints
+	// use a denser layout than the visible cards and visibly jump at landing.
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	var out []badge
 	for i, set := range d.sets {
 		if !d.landingOf(set) {
@@ -905,7 +921,7 @@ func (f *flights) standByAll() {
 // flights, with its requested fixed duration.
 const dragIntoCardDuration = 420 * time.Millisecond
 
-func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func()) bool {
+func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func(done func(bool)), rollback func()) bool {
 	if d == nil || d.strip == nil || from.w <= 0 || from.h <= 0 {
 		return false
 	}
@@ -926,7 +942,7 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	cs.externalAnimating = false
 	cs.externalFrom = pose{}
 	cs.externalStarted = time.Time{}
-	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff}
+	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff, rollback: rollback}
 	l.win.Invalidate()
 	l.pace.frame(l.win)
 	return true
@@ -1030,6 +1046,7 @@ func (l *layer) view(c *ui.Context) {
 		d, st := landing.d, landing.d.card(landing.key)
 		if d.strip != nil && d.strip.scale > 0 && st.box.W > 0 && st.box.H > 0 {
 			if landing.started.IsZero() {
+				logWindowDragState("flight/first-overlay-frame", landing.hwnd, c.Now(), nil)
 				// The native move loop keeps moving the real HWND while the
 				// window-specific screenshot is captured. Sample its frame
 				// only when the first overlay frame is actually built; using
@@ -1040,7 +1057,15 @@ func (l *layer) view(c *ui.Context) {
 				}
 				landing.started = c.Now()
 			}
-			p := min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+			// Do not spend the shrink animation while the native HWND is
+			// still being cancelled, parked and synchronized with DWM. Those
+			// operations can take several compositor frames; advancing the
+			// wall-clock animation underneath them makes the first presented
+			// moving frame jump straight toward the card.
+			p := 0.0
+			if landing.handoffDone {
+				p = min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+			}
 			e := flightEase(p)
 			// Use the same projected slot geometry as the strip card itself.
 			// This includes its lift, tilt, perspective and exact window slot;
@@ -1083,16 +1108,49 @@ func (l *layer) view(c *ui.Context) {
 			// merely requested.
 			if landing.handoff != nil && !landing.handoffPosted {
 				landing.handoffPosted = true
-				post(landing.handoff)
+				handoff := landing.handoff
+				post(func() {
+					handoff(func(ok bool) {
+						post(func() {
+							if l.landing != landing {
+								return
+							}
+							if !ok {
+								if landing.rollback != nil {
+									landing.rollback()
+								}
+								st.externalLayer = false
+								st.externalPresented = false
+								if d.strip != nil {
+									d.strip.win.Invalidate()
+								}
+								l.landing = nil
+								l.win.Invalidate()
+								if l.owner != nil {
+									l.owner.hideLater(l)
+								}
+								return
+							}
+							logWindowDragState("flight/handoff-committed", landing.hwnd, time.Now(), nil)
+							// Start the 420 ms shrink only after the real HWND is
+							// safely parked and the handoff callback has completed.
+							landing.started = time.Now()
+							landing.handoffDone = true
+							l.win.Invalidate()
+							l.pace.frame(l.win)
+						})
+					})
+				})
 			}
 			// Keep the overlay's exact final frame until the strip confirms
 			// that its real card has rendered the matching resting pose. The
 			// two UI windows do not necessarily present on the same frame.
-			if p < 1 {
+			if p < 1 || !landing.handoffDone {
 				l.pace.frame(l.win)
 			} else if st.externalLayer {
 				// Reveal the real card and request its next frame. It will
 				// acknowledge from post() after building that visible frame.
+				logWindowDragState("flight/reveal-real-card", landing.hwnd, time.Now(), nil)
 				st.externalLayer = false
 				st.externalPresented = false
 				d.strip.win.Invalidate()

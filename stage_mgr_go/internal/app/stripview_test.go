@@ -38,6 +38,92 @@ func testStrip(t *testing.T) (*strip, *[]request, *ui.Tester) {
 
 func center(r ui.Rect) (float32, float32) { return r.X + r.W/2, r.Y + r.H/2 }
 
+func TestMergeReflowRetargetsFromCurrentVisualBounds(t *testing.T) {
+	start := time.Unix(100, 0)
+	st := &cardState{
+		mergeFrom: ui.Rect{X: 0, Y: 10, W: 100, H: 80},
+		mergeTo: ui.Rect{X: 100, Y: 110, W: 100, H: 80},
+		mergeStarted: start,
+		mergeAnimating: true,
+	}
+	at := start.Add(170 * time.Millisecond)
+	before, stillAnimating := mergeReflowBounds(st, st.mergeTo, at)
+	if !stillAnimating {
+		t.Fatal("merge animation ended before its duration")
+	}
+
+	newTarget := ui.Rect{X: 220, Y: 240, W: 120, H: 90}
+	first, stillAnimating := mergeReflowBounds(st, newTarget, at)
+	if !stillAnimating {
+		t.Fatal("retargeted merge animation ended immediately")
+	}
+	if first != before {
+		t.Fatalf("retarget introduced a visual jump: before=%+v after=%+v", before, first)
+	}
+
+	last, stillAnimating := mergeReflowBounds(st, newTarget, at.Add(mergeReflow))
+	if stillAnimating {
+		t.Fatal("retargeted merge animation did not finish")
+	}
+	if last != newTarget {
+		t.Fatalf("final bounds = %+v, want new target %+v", last, newTarget)
+	}
+}
+
+func TestAbsorbMergeLayoutSlotsKeepsAllHistoryOnSurvivingCard(t *testing.T) {
+	survivor := &cardState{mergeLayoutSlots: 2}
+	absorbed := &cardState{mergeLayoutSlots: 3}
+
+	absorbMergeLayoutSlots(survivor, absorbed)
+
+	if survivor.mergeLayoutSlots != 6 {
+		t.Fatalf("surviving card slots = %d, want 6", survivor.mergeLayoutSlots)
+	}
+	if absorbed.mergeLayoutSlots != 0 {
+		t.Fatalf("absorbed card retained %d layout slots", absorbed.mergeLayoutSlots)
+	}
+}
+
+func TestMergeLayoutSlotsStayStableWhenMergedCardMovesBetweenStripAndStage(t *testing.T) {
+	cards := map[string]*cardState{
+		"special": {mergeLayoutSlots: 1},
+		"stale":   {mergeLayoutSlots: 4},
+	}
+
+	// The merged card is off-stage and appears as a normal strip card.
+	offStage := []*set{{key: "special"}, {key: "other"}}
+	offStageSlots := mergeLayoutSlotCount(offStage, []string{"active"}, cards)
+	if offStageSlots != 1 {
+		t.Fatalf("off-stage merge slots = %d, want 1", offStageSlots)
+	}
+
+	// Picking it replaces its strip slot with the previous stage card.
+	// The merged set is now the stage, but its absorbed slot must still be
+	// counted so the total layout footprint does not change.
+	onStage := []*set{{key: "active"}, {key: "other"}}
+	onStageSlots := mergeLayoutSlotCount(onStage, []string{"special", "target"}, cards)
+	if onStageSlots != 1 {
+		t.Fatalf("on-stage merge slots = %d, want 1", onStageSlots)
+	}
+
+	// Switching back replaces the selected card with the same merged set.
+	returned := []*set{{key: "active"}, {key: "special"}}
+	returnedSlots := mergeLayoutSlotCount(returned, []string{"other"}, cards)
+	if returnedSlots != 1 {
+		t.Fatalf("returned merge slots = %d, want 1", returnedSlots)
+	}
+	if len(offStage)+offStageSlots != len(onStage)+onStageSlots ||
+		len(onStage)+onStageSlots != len(returned)+returnedSlots {
+		t.Fatalf("logical layout count changed across stage switches: off=%d on=%d returned=%d",
+			len(offStage)+offStageSlots, len(onStage)+onStageSlots, len(returned)+returnedSlots)
+	}
+
+	// A removed app's stale card state must not leave phantom slots behind.
+	if got := mergeLayoutSlotCount([]*set{{key: "other"}}, []string{"active"}, cards); got != 0 {
+		t.Fatalf("stale merge slots = %d, want 0", got)
+	}
+}
+
 func TestClickPicksCard(t *testing.T) {
 	s, got, tt := testStrip(t)
 	x, y := center(s.d.layout.cards[1])
@@ -493,5 +579,14 @@ func TestCardDrawOrderKeepsHeldAndHoveredCardsOnTop(t *testing.T) {
 	got = s.cardDrawOrder([]int{0, 1})
 	if got[len(got)-1] != 1 {
 		t.Fatalf("hovered card is not last: %v", got)
+	}
+}
+
+
+func TestCardIconOverlayKeysAreUniquePerWindow(t *testing.T) {
+	first := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0x230af4)
+	second := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0xe0578)
+	if first == second {
+		t.Fatalf("two windows in one merged card share overlay key %q", first)
 	}
 }

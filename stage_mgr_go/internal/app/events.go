@@ -29,6 +29,45 @@ func (a *App) hookEvents() {
 	)
 }
 
+// snapAssistStageApps adds a newly selected Snap Assist app to the current
+// stage. Returning nil means there is no stage to join or the app is already
+// part of it.
+func snapAssistStageApps(current []string, app string) []string {
+	if len(current) == 0 || app == "" || slices.Contains(current, app) {
+		return nil
+	}
+	return append(slices.Clone(current), app)
+}
+
+// joinSnapAssistWindowToStage adopts the second snapped window into the
+// existing stage. It is deliberately limited to windows with a captured
+// snapped hint: ordinary location changes must not silently change stages.
+func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) {
+	if a == nil || a.quitting || a.drag != nil {
+		return
+	}
+	snapshot, ok := a.dragHints[h]
+	if !ok || snapshot.mode != windowDragSnapped {
+		debugf("snap assist: skip stage join hwnd=%x fresh_hint=%v mode=%d", h, ok, snapshot.mode)
+		return
+	}
+	wi := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+	if wi < 0 {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(snapshot.frame))
+	if d == nil || !a.managed(d) {
+		return
+	}
+	app := a.groupKey(a.windows[wi])
+	next := snapAssistStageApps(d.model.Stage(), app)
+	if len(next) == 0 {
+		return
+	}
+	debugf("snap assist: join hwnd=%x app=%q to stage=%v on %s", h, app, next, d.mon.Device)
+	a.switchStage(d, next, h, false, false)
+}
+
 // syncWinTab takes Win+Tab from Task View for the overview while the
 // settings ask for it and a display has a strip to open it on, and gives
 // it back otherwise, and as Stage Manager quits. Task View spreads out
@@ -92,14 +131,21 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			return
 		}
 		delete(a.handoffHidden, h)
+		delete(a.dragRestore, h)
+		delete(a.dragHints, h)
+		delete(a.windowHomes, h)
+		delete(a.snapAssistPending, h)
+		delete(a.activeWindowHandoffs, h)
+		if a.park != nil {
+			a.park.ClearRestoreState(h)
+		}
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
 		if until, ok := a.handoffHidden[h]; ok {
 			if time.Now().Before(until) {
-				// WinEvent notifications can be queued and delivered after the
-				// matching SHOW. Keep suppressing both sides of this handoff
-				// pair for the whole grace period; consuming HIDE or SHOW once
-				// makes a late HIDE look like a genuine close.
+				// Keep suppressing any already-queued visibility notifications
+				// throughout the handoff grace period; a late HIDE must not
+				// make a cloaked window look like a genuine close.
 				return
 			}
 			delete(a.handoffHidden, h)
@@ -117,6 +163,29 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	case winapi.EventObjectLocationChange:
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
+		} else if winapi.Root(h) == h {
+			// Snap Assist applies the complementary layout to the clicked
+			// window without starting a native move loop for that HWND.
+			// Capture its snapped geometry now so a later drag uses the same
+			// stateful card handoff and original-home restoration as the first one.
+			wasParked := a.park != nil && a.park.HasParkingRecord(h)
+			var parkingHome winapi.Rect
+			hasParkingHome := false
+			if wasParked {
+				// Snapshot the immutable return geometry before any capture or
+				// switch can unpark/repark this HWND during the handoff.
+				parkingHome, hasParkingHome = a.park.Home(h)
+			}
+			if wasParked {
+				// Parking itself generates LOCATIONCHANGE events. Ignore those
+				// while the HWND remains wholly in its off-screen parking slot;
+				// only a real on-monitor Snap Assist candidate starts a settle.
+				if a.snapAssistCandidate(h) {
+					a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, 0)
+				}
+			} else if a.rememberDragHint(h) {
+				a.refreshSoon()
+			}
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.settings.DWMContinuousCorrection {
@@ -169,6 +238,20 @@ func (a *App) updateCovered() {
 }
 
 // onForeground follows the user to another window: its app takes the stage.
+func (a *App) snapAssistCandidate(h winapi.HWND) bool {
+	if a == nil || a.park == nil || !a.park.HasParkingRecord(h) || !winapi.IsWindow(h) {
+		return false
+	}
+	frame := winapi.FrameBounds(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	work := monitor.Work
+	if frame.Empty() || work.Empty() || frame.Right <= work.Left || frame.Left >= work.Right ||
+		frame.Bottom <= work.Top || frame.Top >= work.Bottom {
+		return false
+	}
+	return snappedFrame(frame, work)
+}
+
 func (a *App) onForeground(h winapi.HWND) {
 	if !a.ready {
 		return
@@ -189,6 +272,40 @@ func (a *App) onForeground(h winapi.HWND) {
 		a.fg.h, a.fg.tries = 0, 0
 		a.fg.prev = catalog.RootOwner(h)
 		debugf("foreground %x ignored: excluded; pending switch cancelled", h)
+		return
+	}
+	// Snap Assist activates the parked companion before its geometry and
+	// stage membership have settled. Following that foreground immediately
+	// would replace the current stage with the companion; the settled
+	// handoff below instead appends it to the existing stage.
+	root := catalog.RootOwner(h)
+	if a.park != nil && a.park.HasParkingRecord(root) {
+		if a.snapAssistCandidate(root) {
+			var home winapi.Rect
+			hasHome := false
+			home, hasHome = a.park.Home(root)
+			if a.fg.timer != nil {
+				a.fg.timer.Stop()
+				a.fg.timer = nil
+			}
+			a.fg.h, a.fg.tries = 0, 0
+			a.scheduleSnapAssistHandoff(root, home, hasHome, 0)
+			debugf("foreground %x deferred: parked Snap Assist candidate hwnd=%x", h, root)
+			return
+		}
+		// The shell can foreground the parked HWND hundreds of milliseconds
+		// before it moves it into the Snap cell. Do not follow it as an ordinary
+		// foreground switch yet. settleForeground rechecks the parking record
+		// and Snap geometry after this grace period.
+		if a.fg.h == h && a.fg.timer != nil {
+			return
+		}
+		if a.fg.timer != nil {
+			a.fg.timer.Stop()
+		}
+		a.fg.h, a.fg.tries = h, 0
+		a.fg.timer = after(500*time.Millisecond, a.settleForeground)
+		debugf("foreground %x deferred: parked HWND %x awaiting shell placement", h, root)
 		return
 	}
 	// The window the user left gets a fresh still, for when its app goes.
@@ -300,6 +417,17 @@ func (a *App) settleForeground() {
 	if a.excludedHandle(h) {
 		debugf("foreground %x (root %x) ignored at settle: excluded", h, root)
 		a.fg.h, a.fg.tries = 0, 0
+		return
+	}
+	if a.snapAssistCandidate(root) {
+		var home winapi.Rect
+		hasHome := false
+		if a.park != nil {
+			home, hasHome = a.park.Home(root)
+		}
+		a.fg.h, a.fg.tries = 0, 0
+		a.scheduleSnapAssistHandoff(root, home, hasHome, 0)
+		debugf("foreground %x became Snap Assist candidate during settle; stage switch deferred", root)
 		return
 	}
 	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == root })
@@ -455,4 +583,65 @@ func (ps *pollRate) add(d time.Duration) {
 		debugf("poll: %.1f/s, wait avg %v, peak %v", float64(ps.n)/el.Seconds(), ps.sum/time.Duration(ps.n), ps.peak)
 		*ps = pollRate{since: time.Now()}
 	}
+}
+
+
+// scheduleSnapAssistHandoff waits until Snap Assist has finished applying
+// its geometry. LOCATIONCHANGE is not a transaction boundary: Windows may
+// report a snapped-looking intermediate rectangle before the final frame.
+// Three matching samples are required before Stage Manager adopts the window.
+func (a *App) scheduleSnapAssistHandoff(h winapi.HWND, parkingHome winapi.Rect, hasParkingHome bool, attempt int) {
+	if a == nil || a.quitting || a.drag != nil || h == 0 || !winapi.IsWindow(h) {
+		if a != nil { delete(a.snapAssistPending, h) }
+		return
+	}
+	if a.snapAssistPending == nil { a.snapAssistPending = make(map[winapi.HWND]bool) }
+	if a.snapAssistPending[h] && attempt == 0 { return }
+	a.snapAssistPending[h] = true
+	// Snap Assist can report an apparently valid half-screen rectangle while
+	// the shell is still finishing the operation. A short two-sample check
+	// accepted that transient in practice; require three matching samples
+	// spanning 130ms before treating LOCATIONCHANGE as a commit signal.
+	after(45*time.Millisecond, func() {
+		if a.quitting || !winapi.IsWindow(h) || !a.isListed(h) {
+			delete(a.snapAssistPending, h)
+			return
+		}
+		first := winapi.FrameBounds(h)
+		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(first))
+		if !snappedFrame(first, monitor.Work) {
+			debugf("snap assist candidate hwnd=%x sample=1 frame=%+v not-snapped", h, first)
+			if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
+			return
+		}
+		after(65*time.Millisecond, func() {
+			second := winapi.FrameBounds(h)
+			if !sameSnapFrame(first, second) {
+				debugf("snap assist candidate hwnd=%x sample=2 changed first=%+v second=%+v", h, first, second)
+				if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
+				return
+			}
+			after(65*time.Millisecond, func() {
+				third := winapi.FrameBounds(h)
+				if !sameSnapFrame(second, third) {
+					debugf("snap assist candidate hwnd=%x sample=3 changed second=%+v third=%+v", h, second, third)
+					if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
+					return
+				}
+				delete(a.snapAssistPending, h)
+				if a.rememberSnapAssistHint(h, parkingHome, hasParkingHome) {
+					debugf("snap assist settled hwnd=%x frame=%+v samples=3 span=130ms retries=%d", h, third, attempt)
+					a.joinSnapAssistWindowToStage(h)
+					a.refreshSoon()
+				}
+			})
+		})
+	})
+}
+
+func sameSnapFrame(a, b winapi.Rect) bool {
+	const tolerance int32 = 1
+	near := func(x, y int32) bool { d := x-y; if d < 0 { d = -d }; return d <= tolerance }
+	return !a.Empty() && !b.Empty() && near(a.Left,b.Left) && near(a.Top,b.Top) &&
+		near(a.Right,b.Right) && near(a.Bottom,b.Bottom)
 }

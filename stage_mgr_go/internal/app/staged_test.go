@@ -35,6 +35,22 @@ func keys(d *display) (out []string, staged []bool) {
 
 // With every stage listed, the stage's own card is among the cards, marked,
 // and picking another app moves no card.
+func TestSnapAssistStageAppsJoinsOnlyNewApps(t *testing.T) {
+	current := []string{"editor"}
+	if got := snapAssistStageApps(current, "browser"); !slices.Equal(got, []string{"editor", "browser"}) {
+		t.Fatalf("Snap Assist stage = %v, want [editor browser]", got)
+	}
+	if !slices.Equal(current, []string{"editor"}) {
+		t.Fatalf("Snap Assist mutated current stage: %v", current)
+	}
+	if got := snapAssistStageApps(current, "editor"); got != nil {
+		t.Fatalf("already-staged app should not create a join: %v", got)
+	}
+	if got := snapAssistStageApps(nil, "browser"); got != nil {
+		t.Fatalf("empty stage should not be joined: %v", got)
+	}
+}
+
 func TestAllStagesListsTheStage(t *testing.T) {
 	a := &App{settings: settings.Default(), media: newMedia()}
 	a.settings.AllStages = true

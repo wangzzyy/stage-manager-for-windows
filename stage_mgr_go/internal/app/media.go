@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"sync"
@@ -73,6 +74,8 @@ type media struct {
 	stills   map[winapi.HWND]*still
 	pending  map[winapi.HWND]bool
 	captureSeq map[winapi.HWND]uint64 // newer captures supersede older in-flight ones
+	readyWaiters map[winapi.HWND][]func()
+	skipActive func(winapi.HWND) bool
 	tried    map[winapi.HWND]time.Time
 	icons       map[string]*ui.Bitmap // by app
 	iconShadows map[string]*ui.Bitmap // alpha-shaped shadows, by app
@@ -92,6 +95,7 @@ func newMedia() *media {
 		stills:  map[winapi.HWND]*still{},
 		pending:    map[winapi.HWND]bool{},
 		captureSeq: map[winapi.HWND]uint64{},
+		readyWaiters: map[winapi.HWND][]func(){},
 		tried:      map[winapi.HWND]time.Time{},
 		icons:       map[string]*ui.Bitmap{},
 		iconShadows: map[string]*ui.Bitmap{},
@@ -151,17 +155,47 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
+	m.captureInternal(hs, full, preserveCard, timeout, done, false, 0)
+}
+
+// captureActive is reserved for an explicit drag/card handoff. Background
+// previews use capture(), which excludes HWNDs in an active native move loop.
+func (m *media) captureActive(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
+	m.captureInternal(hs, full, preserveCard, timeout, done, true, 0)
+}
+
+// captureAtHeight captures the full pre-drag frame at the snapshot's height,
+// even if Windows has already normalized the live HWND for its native drag.
+func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration) {
+	logWindowDragState(fmt.Sprintf("capture/pre-drag-request height=%d timeout=%s", height, timeout), h, time.Now(), nil)
+	m.captureInternal([]winapi.HWND{h}, true, false, timeout, nil, true, height)
+}
+
+func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int) {
 	if len(hs) == 0 {
 		if done != nil {
 			done()
 		}
 		return
 	}
+	if !allowActive && m.skipActive != nil {
+		filtered := make([]winapi.HWND, 0, len(hs))
+		for _, h := range hs {
+			if !m.skipActive(h) {
+				filtered = append(filtered, h)
+			}
+		}
+		hs = filtered
+		if len(hs) == 0 {
+			if done != nil {
+				done()
+			}
+			return
+		}
+	}
 	// Read here: the goroutines must not touch the media.
 	full = full || m.full
 	light := m.light
-	// Some apps flash when asked to draw themselves: a capture nobody
-	// expected is worth seeing in the log.
 	debugf("capture %x full=%v", hs, full)
 	var mu sync.Mutex
 	var got []shot
@@ -171,14 +205,18 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 		seq := m.captureSeq[h]
 		m.pending[h] = true
 		m.tried[h] = time.Now()
+		if heightOverride > 0 { logWindowDragState(fmt.Sprintf("capture/native-start seq=%d height=%d", seq, heightOverride), h, time.Now(), nil) }
+		height := cardStillHeight
+		if full {
+			height = stillHeight(h, light)
+			if heightOverride > 0 {
+				height = heightOverride
+			}
+		}
 		wg.Add(1)
-		go func() {
+		go func(h winapi.HWND, seq uint64, height int) {
 			defer wg.Done()
 			m.sem <- struct{}{}
-			height := cardStillHeight
-			if full {
-				height = stillHeight(h, light)
-			}
 			img := winapi.Capture(h, height)
 			<-m.sem
 			card := img
@@ -188,7 +226,7 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 			mu.Lock()
 			got = append(got, shot{h: h, seq: seq, img: img, card: card})
 			mu.Unlock()
-		}()
+		}(h, seq, height)
 	}
 	drain := func() []shot {
 		mu.Lock()
@@ -228,6 +266,8 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		}
 		delete(m.pending, s.h)
 		if s.img == nil {
+			logWindowDragState("capture/result=nil", s.h, time.Now(), nil)
+			m.notifyReady(s.h)
 			continue
 		}
 		st := m.stills[s.h]
@@ -257,9 +297,33 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		}
 		m.flyBytes += st.flyBytes
 		st.at = time.Now()
+		if w, h := s.img.Bounds().Dx(), s.img.Bounds().Dy(); w > 0 && h > 0 { logWindowDragState(fmt.Sprintf("capture/result size=%dx%d seq=%d", w, h, s.seq), s.h, time.Now(), nil) }
 		// Right away, so that a batch of captures never holds more than
 		// the budget at once.
 		m.trim()
+		m.notifyReady(s.h)
+	}
+}
+
+func (m *media) whenReady(h winapi.HWND, done func()) {
+	if st := m.stills[h]; st != nil && st.fly != nil && !m.pending[h] {
+		done()
+		return
+	}
+	if m.pending[h] {
+		m.readyWaiters[h] = append(m.readyWaiters[h], done)
+		return
+	}
+	done()
+}
+
+func (m *media) notifyReady(h winapi.HWND) {
+	waiters := m.readyWaiters[h]
+	delete(m.readyWaiters, h)
+	for _, done := range waiters {
+		if done != nil {
+			done()
+		}
 	}
 }
 
@@ -310,6 +374,7 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 			delete(m.stills, h)
 			delete(m.captureSeq, h)
 			delete(m.pending, h)
+			m.notifyReady(h)
 		}
 	}
 	for h := range m.tried {

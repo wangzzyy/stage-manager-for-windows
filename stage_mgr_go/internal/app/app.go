@@ -520,6 +520,18 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	if a == nil || a.drag != nil || h == 0 || !a.isListed(h) {
 		return false
 	}
+	// Once a window has entered a card, dragRestore is the authoritative
+	// pre-parking snapshot. Never replace it with geometry observed while
+	// Stage Manager is moving the parked HWND.
+	if _, ok := a.dragRestore[h]; ok {
+		return false
+	}
+	parkedHome, parked := a.park.Home(h)
+	if parked {
+		if cached, ok := a.dragHints[h]; ok && cached.stateful() {
+			return false
+		}
+	}
 	frame := winapi.FrameBounds(h)
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
 	if !dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
@@ -529,11 +541,14 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	if !snapshot.stateful() {
 		return false
 	}
+	if parked {
+		snapshot = snapshot.withHome(parkedHome)
+	}
 	if a.dragHints == nil {
 		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 	}
 	a.dragHints[h] = snapshot
-	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v", h, snapshot.mode, snapshot.frame, snapshot.home)
+	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parked=%v", h, snapshot.mode, snapshot.frame, snapshot.home, parked)
 	return true
 }
 
@@ -546,15 +561,34 @@ func (a *App) refreshDragHints() {
 	}
 	alive := make(map[winapi.HWND]bool, len(a.windows))
 	for _, w := range a.windows {
-		alive[w.HWND] = true
-		frame := winapi.FrameBounds(w.HWND)
-		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
-		if dragHintCandidate(frame, monitor, winapi.Style(w.HWND), winapi.IsZoomed(w.HWND)) {
-			if snapshot := captureWindowDragSnapshot(w.HWND); snapshot.stateful() {
-				a.dragHints[w.HWND] = snapshot
+		h := w.HWND
+		alive[h] = true
+		// A committed card snapshot outlives all transient positions observed
+		// while its HWND is parked, lifted, or temporarily restored.
+		if state, ok := a.dragRestore[h]; ok {
+			a.dragHints[h] = state
+			continue
+		}
+		parkedHome, parked := a.park.Home(h)
+		if parked {
+			// Snap Assist's first location event records the new snapped
+			// frame. Subsequent parking/peek notifications must not replace
+			// that stable snapshot with the off-screen parking rectangle.
+			if cached, ok := a.dragHints[h]; ok && cached.stateful() {
+				continue
 			}
-		} else {
-			delete(a.dragHints, w.HWND)
+		}
+		frame := winapi.FrameBounds(h)
+		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+		if dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
+			if snapshot := captureWindowDragSnapshot(h); snapshot.stateful() {
+				if parked {
+					snapshot = snapshot.withHome(parkedHome)
+				}
+				a.dragHints[h] = snapshot
+			}
+		} else if !parked {
+			delete(a.dragHints, h)
 		}
 	}
 	for h := range a.dragHints {

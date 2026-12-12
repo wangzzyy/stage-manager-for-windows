@@ -1275,6 +1275,14 @@ func (a *App) reparkEscaped() {
 	a.park.BeginEdgeZOrderBatch()
 	defer a.park.EndEdgeZOrderBatch()
 	for _, h := range escaped {
+		// A foreground/geometry handoff may have intentionally allowed this
+		// parked HWND onto the desktop for Snap Assist. CollectEscaped moves
+		// its journal entry to the escaped set; do not immediately park it
+		// again while the three-sample Snap transaction is pending.
+		if a.snapAssistPending[h] {
+			debugf("repark escaped: hwnd=%x retained for pending Snap Assist", h)
+			continue
+		}
 		i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 		if i < 0 || h == fg || !a.settings.HideInactive {
 			continue

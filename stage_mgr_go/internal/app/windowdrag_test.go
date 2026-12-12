@@ -334,3 +334,45 @@ func TestSnapAssistHandoffPrefersOriginalDragRestoreOverTransientParkingHome(t *
 		t.Fatalf("NormalPosition = %+v, want original size and position %+v", got.placement.NormalPosition, wantPlacement)
 	}
 }
+
+
+func TestSnapAssistHandoffUsesPreParkingOrdinaryWindowPlacement(t *testing.T) {
+	monitor := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work:    winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+	}
+	originalHome := winapi.Rect{Left: 240, Top: 130, Right: 1240, Bottom: 830}
+	previous := windowDragSnapshot{
+		mode: windowDragNormal,
+		home: originalHome,
+		placementValid: true,
+		placement: winapi.WindowPlacementSnapshot{
+			Flags: 3, ShowCmd: 1,
+			NormalPosition: placementWorkspaceRect(originalHome, monitor, false),
+		},
+		monitor: monitor,
+	}
+	current := windowDragSnapshot{
+		mode: windowDragSnapped,
+		frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		snap: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		placementValid: true,
+		placement: winapi.WindowPlacementSnapshot{
+			ShowCmd: 1,
+			NormalPosition: winapi.Rect{Left: -974, Top: 15, Right: 2, Bottom: 815},
+		},
+		monitor: monitor,
+	}
+	parkingHome := winapi.Rect{Left: -974, Top: 15, Right: 2, Bottom: 815}
+	got := snapAssistHandoffSnapshot(current, previous, true, parkingHome, true)
+	if got.mode != windowDragSnapped || got.frame != current.frame || got.snap != current.snap {
+		t.Fatalf("Snap Assist geometry changed: got %+v", got)
+	}
+	if got.home != originalHome {
+		t.Fatalf("home = %+v, want pre-parking ordinary home %+v", got.home, originalHome)
+	}
+	wantPlacement := placementWorkspaceRect(originalHome, monitor, false)
+	if !got.placementValid || got.placement.NormalPosition != wantPlacement || got.placement.Flags != previous.placement.Flags {
+		t.Fatalf("placement = %+v, want original ordinary placement %+v", got.placement, previous.placement)
+	}
+}

@@ -564,7 +564,7 @@ func (ps *pollRate) add(d time.Duration) {
 // scheduleSnapAssistHandoff waits until Snap Assist has finished applying
 // its geometry. LOCATIONCHANGE is not a transaction boundary: Windows may
 // report a snapped-looking intermediate rectangle before the final frame.
-// Two matching samples are required before Stage Manager adopts the window.
+// Three matching samples are required before Stage Manager adopts the window.
 func (a *App) scheduleSnapAssistHandoff(h winapi.HWND, parkingHome winapi.Rect, hasParkingHome bool, attempt int) {
 	if a == nil || a.quitting || a.drag != nil || h == 0 || !winapi.IsWindow(h) {
 		if a != nil { delete(a.snapAssistPending, h) }

@@ -941,7 +941,11 @@ func (a *App) release(d *display) {
 func (a *App) rescueOffscreen() int {
 	n := 0
 	for _, h := range a.cat.Movable() {
-		if a.park.IsParked(h) || a.park.IsParked(catalog.RootOwner(h)) || winapi.IsZoomed(h) {
+		root := catalog.RootOwner(h)
+		// An escaped HWND still belongs to an outstanding parking transaction.
+		// It may be temporarily visible while Snap Assist or the shell changes
+		// its native placement; rescue must not steal that transaction.
+		if a.park.HasParkingRecord(h) || a.park.HasParkingRecord(root) || winapi.IsZoomed(h) {
 			continue
 		}
 		frame := winapi.FrameBounds(h)
@@ -972,7 +976,12 @@ func (a *App) rescueLost(now time.Time) {
 	lost := map[winapi.HWND]time.Time{}
 	for _, w := range a.windows {
 		h := w.HWND
-		if a.park.IsParked(h) || a.park.IsParked(catalog.RootOwner(h)) || winapi.IsZoomed(h) || winapi.OnAnyMonitor(w.Frame) {
+		root := catalog.RootOwner(h)
+		// CollectEscaped moves a temporarily exposed parked HWND out of the
+		// parked set but deliberately keeps its home/mode in the escaped set.
+		// Treat that as an owned parking transaction, not as a lost window:
+		// rescuing it would move a snapped card member and corrupt its home.
+		if a.park.HasParkingRecord(h) || a.park.HasParkingRecord(root) || winapi.IsZoomed(h) || winapi.OnAnyMonitor(w.Frame) {
 			continue
 		}
 		since, ok := a.lost[h]

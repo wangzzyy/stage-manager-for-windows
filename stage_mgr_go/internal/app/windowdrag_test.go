@@ -295,3 +295,42 @@ func TestSnapAssistSnapshotUpdatesCellButPreservesOriginalRestoreHome(t *testing
 		t.Fatalf("restore placement = %+v, want original placement with home %+v", got.placement, wantPlacement)
 	}
 }
+
+func TestSnapAssistHandoffPrefersParkingHomeOverStaleDragRestore(t *testing.T) {
+	monitor := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+	}
+	parkingHome := winapi.Rect{Left: 151, Top: 82, Right: 1390, Bottom: 740}
+	previous := windowDragSnapshot{
+		mode: windowDragSnapped,
+		home: winapi.Rect{Left: 151, Top: 82, Right: 1127, Bottom: 1170},
+		placementValid: true,
+		placement: winapi.WindowPlacementSnapshot{
+			Flags: 2, ShowCmd: 1,
+			NormalPosition: winapi.Rect{Left: 151, Top: 42, Right: 1127, Bottom: 1130},
+		},
+	}
+	current := windowDragSnapshot{
+		mode: windowDragSnapped,
+		frame: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		snap: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		monitor: monitor,
+		placementValid: true,
+		placement: winapi.WindowPlacementSnapshot{
+			ShowCmd: 1,
+			NormalPosition: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		},
+	}
+	got := snapAssistHandoffSnapshot(current, previous, true, parkingHome, true)
+	if got.frame != current.frame || got.snap != current.snap {
+		t.Fatalf("Snap Assist cell changed: got frame=%+v snap=%+v", got.frame, got.snap)
+	}
+	if got.home != parkingHome {
+		t.Fatalf("home = %+v, want original parking home %+v", got.home, parkingHome)
+	}
+	wantPlacement := placementWorkspaceRect(parkingHome, monitor, false)
+	if got.placement.NormalPosition != wantPlacement {
+		t.Fatalf("NormalPosition = %+v, want original size and position %+v", got.placement.NormalPosition, wantPlacement)
+	}
+}

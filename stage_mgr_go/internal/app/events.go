@@ -134,6 +134,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		delete(a.dragRestore, h)
 		delete(a.dragHints, h)
 		delete(a.windowHomes, h)
+		delete(a.snapAssistPending, h)
 		delete(a.activeWindowHandoffs, h)
 		if a.park != nil {
 			a.park.ClearRestoreState(h)
@@ -175,26 +176,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				// switch can unpark/repark this HWND during the handoff.
 				parkingHome, hasParkingHome = a.park.Home(h)
 			}
-			captured := false
 			if wasParked {
-				// Try the Snap Assist handoff before the generic stateful hint
-				// capture. The latter can observe an intermediate restored frame;
-				// Snap Assist must commit its cell while the original parking
-				// transaction is still authoritative.
-				snapAssistCaptured := a.rememberSnapAssistHint(h, parkingHome, hasParkingHome)
-				if snapAssistCaptured {
-					captured = true
-					a.joinSnapAssistWindowToStage(h)
-				} else {
-					captured = a.rememberDragHint(h)
-				}
-			} else {
-				captured = a.rememberDragHint(h)
-			}
-			if captured {
-				// The catalog may have enumerated the window just before Snap
-				// Assist committed its final bounds. Re-enumerate so the hint
-				// survives refreshDragHints' live-window reconciliation.
+				// A snapped-looking intermediate rectangle is not the final
+				// Snap Assist result. Wait for two matching samples before
+				// switching the stage and restoring this HWND.
+				a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, 0)
+			} else if a.rememberDragHint(h) {
 				a.refreshSoon()
 			}
 		}
@@ -535,4 +522,51 @@ func (ps *pollRate) add(d time.Duration) {
 		debugf("poll: %.1f/s, wait avg %v, peak %v", float64(ps.n)/el.Seconds(), ps.sum/time.Duration(ps.n), ps.peak)
 		*ps = pollRate{since: time.Now()}
 	}
+}
+
+
+// scheduleSnapAssistHandoff waits until Snap Assist has finished applying
+// its geometry. LOCATIONCHANGE is not a transaction boundary: Windows may
+// report a snapped-looking intermediate rectangle before the final frame.
+// Two matching samples are required before Stage Manager adopts the window.
+func (a *App) scheduleSnapAssistHandoff(h winapi.HWND, parkingHome winapi.Rect, hasParkingHome bool, attempt int) {
+	if a == nil || a.quitting || a.drag != nil || h == 0 || !winapi.IsWindow(h) {
+		if a != nil { delete(a.snapAssistPending, h) }
+		return
+	}
+	if a.snapAssistPending == nil { a.snapAssistPending = make(map[winapi.HWND]bool) }
+	if a.snapAssistPending[h] && attempt == 0 { return }
+	a.snapAssistPending[h] = true
+	after(45*time.Millisecond, func() {
+		if a.quitting || !winapi.IsWindow(h) || !a.isListed(h) {
+			delete(a.snapAssistPending, h)
+			return
+		}
+		first := winapi.FrameBounds(h)
+		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(first))
+		if !snappedFrame(first, monitor.Work) {
+			if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
+			return
+		}
+		after(35*time.Millisecond, func() {
+			second := winapi.FrameBounds(h)
+			if !sameSnapFrame(first, second) {
+				if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
+				return
+			}
+			delete(a.snapAssistPending, h)
+			if a.rememberSnapAssistHint(h, parkingHome, hasParkingHome) {
+				debugf("snap assist settled hwnd=%x frame=%+v after=%d checks", h, second, attempt+1)
+				a.joinSnapAssistWindowToStage(h)
+				a.refreshSoon()
+			}
+		})
+	})
+}
+
+func sameSnapFrame(a, b winapi.Rect) bool {
+	const tolerance int32 = 1
+	near := func(x, y int32) bool { d := x-y; if d < 0 { d = -d }; return d <= tolerance }
+	return !a.Empty() && !b.Empty() && near(a.Left,b.Left) && near(a.Top,b.Top) &&
+		near(a.Right,b.Right) && near(a.Bottom,b.Bottom)
 }

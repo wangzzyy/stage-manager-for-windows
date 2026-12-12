@@ -172,14 +172,15 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			wasParked := a.park != nil && a.park.HasParkingRecord(h)
 			captured := a.rememberDragHint(h)
 			if wasParked {
-				// Snap Assist can update an HWND that already owns a committed
-				// dragRestore snapshot. Refresh only its snapped cell geometry,
-				// preserving the original home/placement transaction.
-				captured = a.rememberSnapAssistHint(h) || captured
-				// Stage switching already knows how to queue requests while a
-				// flight is busy. Do not make Snap Assist membership depend on
-				// whether a new drag hint happened to be captured this event.
-				a.joinSnapAssistWindowToStage(h)
+				// A parking record alone is not evidence of Snap Assist: normal
+				// card flights, re-parking and escaped-window recovery also emit
+				// LOCATIONCHANGE. Only the event that actually captures a new
+				// snapped cell may add this HWND to the current stage.
+				snapAssistCaptured := a.rememberSnapAssistHint(h)
+				captured = snapAssistCaptured || captured
+				if snapAssistCaptured {
+					a.joinSnapAssistWindowToStage(h)
+				}
 			}
 			if captured {
 				// The catalog may have enumerated the window just before Snap

@@ -81,6 +81,7 @@ type parked struct {
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
 	parked      map[winapi.HWND]parked
+	escaped     map[winapi.HWND]parked // retains the original home/mode while an app temporarily moves a parked HWND
 	restoreOnly map[winapi.HWND]entry
 	edgeLayout  map[winapi.HWND]edgeSlot
 	edgeZTokens map[winapi.HWND]*atomic.Uint64
@@ -108,7 +109,7 @@ type homing struct {
 
 // New keeps the journal in dir.
 func New(dir string) *Service {
-	return &Service{parked: map[winapi.HWND]parked{}, restoreOnly: map[winapi.HWND]entry{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
+	return &Service{parked: map[winapi.HWND]parked{}, escaped: map[winapi.HWND]parked{}, restoreOnly: map[winapi.HWND]entry{}, edgeLayout: map[winapi.HWND]edgeSlot{}, edgeZTokens: map[winapi.HWND]*atomic.Uint64{}, lifted: map[winapi.HWND]bool{}, homing: map[winapi.HWND]homing{}, journal: filepath.Join(dir, "parked-windows.json")}
 }
 
 // IsParked reports whether a window is parked.
@@ -779,6 +780,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 	for h, p := range s.parked {
 		if !winapi.IsWindow(h) {
 			s.invalidateEdgeZ(h)
+			delete(s.escaped, h)
 			delete(s.parked, h)
 			changed = true
 			continue
@@ -800,8 +802,9 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			changed = true
 			continue
 		}
-		s.logf("parked %x %q escaped to %v", h, winapi.Title(h), r)
+		s.logf("parked %x %q escaped to %v; retaining home=%v restore=%s", h, winapi.Title(h), r, p.Home, restoreModeName(func() RestoreMode { if p.Restore != nil { return p.Restore.Mode }; return 0 }()))
 		s.invalidateEdgeZ(h)
+		s.escaped[h] = p
 		delete(s.parked, h)
 		changed = true
 		if p.Owner == 0 && winapi.OnAnyMonitor(r) {
@@ -1176,11 +1179,27 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 		return false
 	}
 	home, spot := place(r)
+	previous, escaped := s.escaped[h]
+	if escaped && !previous.Home.Empty() {
+		// Windows may temporarily restore/maximize a parked HWND (for example
+		// after a title-bar double-click). Its live rectangle is then a transient
+		// frame, not a new user home. Repark at a spot derived from the live size,
+		// but retain the pre-escape home and native restore transaction.
+		home = previous.Home
+	}
 	if !mover(h, spot) {
 		return false
 	}
-	s.parked[h] = parked{Home: home, Spot: spot, Owner: owner, At: time.Now()}
-	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), r, home, spot, owner)
+	p := parked{Home: home, Spot: spot, Owner: owner, At: time.Now()}
+	if escaped && previous.Restore != nil {
+		state := *previous.Restore
+		p.Restore = &state
+	}
+	s.parked[h] = p
+	if escaped {
+		delete(s.escaped, h)
+	}
+	s.logf("park %x %q from %v home %v spot %v owner %x preserved_escape=%v restore=%s", h, winapi.Title(h), r, home, spot, owner, escaped, restoreModeName(func() RestoreMode { if p.Restore != nil { return p.Restore.Mode }; return 0 }()))
 	return true
 }
 

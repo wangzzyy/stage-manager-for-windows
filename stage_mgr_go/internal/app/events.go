@@ -47,11 +47,8 @@ func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) {
 		return
 	}
 	snapshot, ok := a.dragHints[h]
-	if !ok {
-		snapshot, ok = a.dragRestore[h]
-	}
 	if !ok || snapshot.mode != windowDragSnapped {
-		debugf("snap assist: skip stage join hwnd=%x hint=%v mode=%d", h, ok, snapshot.mode)
+		debugf("snap assist: skip stage join hwnd=%x fresh_hint=%v mode=%d", h, ok, snapshot.mode)
 		return
 	}
 	wi := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })

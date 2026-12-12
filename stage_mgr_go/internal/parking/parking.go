@@ -1190,17 +1190,27 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 	if !mover(h, spot) {
 		return false
 	}
-	p := parked{Home: home, Spot: spot, Owner: owner, At: time.Now()}
-	if escaped && previous.Restore != nil {
-		state := *previous.Restore
-		p.Restore = &state
-	}
+	p := preserveEscapedParking(parked{Home: home, Spot: spot, Owner: owner, At: time.Now()}, previous, escaped)
 	s.parked[h] = p
 	if escaped {
 		delete(s.escaped, h)
 	}
 	s.logf("park %x %q from %v home %v spot %v owner %x preserved_escape=%v restore=%s", h, winapi.Title(h), r, home, spot, owner, escaped, restoreModeName(func() RestoreMode { if p.Restore != nil { return p.Restore.Mode }; return 0 }()))
 	return true
+}
+
+// preserveEscapedParking keeps the pre-escape return transaction while using
+// the newly calculated parking spot for the live window dimensions.
+func preserveEscapedParking(current, previous parked, escaped bool) parked {
+	if !escaped || previous.Home.Empty() {
+		return current
+	}
+	current.Home = previous.Home
+	if previous.Restore != nil {
+		state := *previous.Restore
+		current.Restore = &state
+	}
+	return current
 }
 
 // alone places a window parked on its own. One the displays hardly show,

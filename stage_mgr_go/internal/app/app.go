@@ -568,7 +568,7 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 // retaining the original pre-card home and WINDOWPLACEMENT. Snap Assist may
 // send several LOCATIONCHANGE events as it settles; each accepted snapped
 // frame replaces the previous cell geometry, never the original home.
-func (a *App) rememberSnapAssistHint(h winapi.HWND) bool {
+func (a *App) rememberSnapAssistHint(h winapi.HWND, parkingHome winapi.Rect, hasParkingHome bool) bool {
 	if a == nil || a.drag != nil || h == 0 || !a.isListed(h) {
 		return false
 	}
@@ -585,8 +585,12 @@ func (a *App) rememberSnapAssistHint(h winapi.HWND) bool {
 	if !hasPrevious {
 		previous, hasPrevious = a.dragHints[h]
 	}
-	if home, parked := a.park.Home(h); parked {
-		current = current.withHome(home)
+	if hasParkingHome {
+		// The parking journal predates Snap Assist and is the authority for
+		// the user's original window size and position. Do not let a stale
+		// dragRestore placement (or Snap Assist's rewritten NormalPosition)
+		// replace it.
+		current = current.withHome(parkingHome)
 	} else if hasPrevious && previous.stateful() {
 		current = snapAssistSnapshot(current, previous, true)
 	}

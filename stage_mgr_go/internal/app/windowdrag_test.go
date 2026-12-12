@@ -255,3 +255,43 @@ func TestDragRestoreStateForParkingSkipsOrdinaryOrMissingHints(t *testing.T) {
 		t.Fatal("missing snapshot unexpectedly acquired a native restore mode")
 	}
 }
+
+func TestSnapAssistSnapshotUpdatesCellButPreservesOriginalRestoreHome(t *testing.T) {
+	previous := windowDragSnapshot{
+		mode: windowDragSnapped,
+		home: winapi.Rect{Left: 120, Top: 80, Right: 920, Bottom: 680},
+		frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		snap: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		placementValid: true,
+		placement: winapi.WindowPlacementSnapshot{
+			Flags: 2, ShowCmd: 1,
+			NormalPosition: winapi.Rect{Left: 120, Top: 40, Right: 920, Bottom: 640},
+		},
+		monitor: winapi.Monitor{
+			Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+			Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+		},
+	}
+	current := windowDragSnapshot{
+		mode: windowDragSnapped,
+		frame: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		snap: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		placementValid: true,
+		placement: winapi.WindowPlacementSnapshot{
+			Flags: 0, ShowCmd: 1,
+			NormalPosition: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		},
+		monitor: previous.monitor,
+	}
+	got := snapAssistSnapshot(current, previous, true)
+	if got.frame != current.frame || got.snap != current.snap {
+		t.Fatalf("Snap Assist cell = frame %+v snap %+v, want current %+v", got.frame, got.snap, current.frame)
+	}
+	if got.home != previous.home {
+		t.Fatalf("original home = %+v, want %+v", got.home, previous.home)
+	}
+	wantPlacement := placementWorkspaceRect(previous.home, current.monitor, previous.toolWindow)
+	if !got.placementValid || got.placement.NormalPosition != wantPlacement || got.placement.Flags != previous.placement.Flags {
+		t.Fatalf("restore placement = %+v, want original placement with home %+v", got.placement, wantPlacement)
+	}
+}

@@ -46,6 +46,15 @@ const (
 	chaseTries = 3
 )
 
+// snappedNormalPlacement returns the saved native placement in normal
+// show state without changing its original NormalPosition. Keep this helper
+// for the restore-journal compatibility contract and its regression test;
+// snapped restore itself now lands with one direct SetWindowPos.
+func snappedNormalPlacement(snapshot winapi.WindowPlacementSnapshot) winapi.WindowPlacementSnapshot {
+	snapshot.ShowCmd = 1 // SW_SHOWNORMAL
+	return snapshot
+}
+
 type RestoreMode uint8
 
 const (

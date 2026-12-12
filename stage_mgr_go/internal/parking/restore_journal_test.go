@@ -183,3 +183,38 @@ func TestEscapedParkingTransactionRemainsInRecoveryJournal(t *testing.T) {
 		t.Fatalf("escaped transaction missing from journal: %#v", entries)
 	}
 }
+
+
+func TestSetRestoreStateUpdatesEscapedParkingTransaction(t *testing.T) {
+	service := New(t.TempDir())
+	h := winapi.HWND(790)
+	home := winapi.Rect{Left: 296, Top: 124, Right: 1783, Bottom: 1048}
+	service.escaped[h] = parked{
+		Home: home,
+		Spot: winapi.Point{X: -1485, Y: 61},
+	}
+	state := RestoreState{
+		Mode: RestoreModeSnapped,
+		PlacementValid: true,
+		Placement: winapi.WindowPlacementSnapshot{
+			ShowCmd: 1,
+			NormalPosition: winapi.Rect{Left: 296, Top: 124, Right: 1783, Bottom: 1048},
+		},
+		Rect: winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1042},
+	}
+	service.SetRestoreState(h, state)
+	got := service.escaped[h]
+	if got.Restore == nil || got.Restore.Mode != RestoreModeSnapped ||
+		got.Restore.Placement.NormalPosition != state.Placement.NormalPosition ||
+		got.Home != home {
+		t.Fatalf("escaped parking transaction was not updated: %#v", got)
+	}
+	data, err := os.ReadFile(service.journal)
+	if err != nil { t.Fatal(err) }
+	var entries []entry
+	if err := json.Unmarshal(data, &entries); err != nil { t.Fatal(err) }
+	if len(entries) != 1 || entries[0].Restore == nil ||
+		entries[0].Restore.Placement.NormalPosition != state.Placement.NormalPosition {
+		t.Fatalf("updated escaped native state missing from journal: %#v", entries)
+	}
+}

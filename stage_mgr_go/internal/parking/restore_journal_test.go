@@ -157,3 +157,29 @@ func TestReparkWithoutEscapeDoesNotReuseStaleHome(t *testing.T) {
 		t.Fatalf("ordinary parking reused stale home: got %#v want %#v", got.Home, currentHome)
 	}
 }
+
+func TestEscapedParkingTransactionRemainsInRecoveryJournal(t *testing.T) {
+	service := New(t.TempDir())
+	h := winapi.HWND(789)
+	home := winapi.Rect{Left: 273, Top: 59, Right: 1760, Bottom: 983}
+	state := &RestoreState{Mode: RestoreModeSnapped, Rect: winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1042}}
+	service.escaped[h] = parked{
+		Home: home,
+		Spot: winapi.Point{X: -1485, Y: 51},
+		Restore: state,
+	}
+	service.save()
+	data, err := os.ReadFile(service.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []entry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Handle != uint64(h) ||
+		entries[0].HomeX != home.Left || entries[0].HomeY != home.Top ||
+		entries[0].Restore == nil || entries[0].Restore.Mode != RestoreModeSnapped {
+		t.Fatalf("escaped transaction missing from journal: %#v", entries)
+	}
+}

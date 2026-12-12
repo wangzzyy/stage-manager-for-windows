@@ -537,6 +537,10 @@ func (a *App) scheduleSnapAssistHandoff(h winapi.HWND, parkingHome winapi.Rect, 
 	if a.snapAssistPending == nil { a.snapAssistPending = make(map[winapi.HWND]bool) }
 	if a.snapAssistPending[h] && attempt == 0 { return }
 	a.snapAssistPending[h] = true
+	// Snap Assist can report an apparently valid half-screen rectangle while
+	// the shell is still finishing the operation. A short two-sample check
+	// accepted that transient in practice; require three matching samples
+	// spanning 130ms before treating LOCATIONCHANGE as a commit signal.
 	after(45*time.Millisecond, func() {
 		if a.quitting || !winapi.IsWindow(h) || !a.isListed(h) {
 			delete(a.snapAssistPending, h)
@@ -545,21 +549,31 @@ func (a *App) scheduleSnapAssistHandoff(h winapi.HWND, parkingHome winapi.Rect, 
 		first := winapi.FrameBounds(h)
 		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(first))
 		if !snappedFrame(first, monitor.Work) {
+			debugf("snap assist candidate hwnd=%x sample=1 frame=%+v not-snapped", h, first)
 			if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
 			return
 		}
-		after(35*time.Millisecond, func() {
+		after(65*time.Millisecond, func() {
 			second := winapi.FrameBounds(h)
 			if !sameSnapFrame(first, second) {
+				debugf("snap assist candidate hwnd=%x sample=2 changed first=%+v second=%+v", h, first, second)
 				if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
 				return
 			}
-			delete(a.snapAssistPending, h)
-			if a.rememberSnapAssistHint(h, parkingHome, hasParkingHome) {
-				debugf("snap assist settled hwnd=%x frame=%+v after=%d checks", h, second, attempt+1)
-				a.joinSnapAssistWindowToStage(h)
-				a.refreshSoon()
-			}
+			after(65*time.Millisecond, func() {
+				third := winapi.FrameBounds(h)
+				if !sameSnapFrame(second, third) {
+					debugf("snap assist candidate hwnd=%x sample=3 changed second=%+v third=%+v", h, second, third)
+					if attempt < 8 { a.scheduleSnapAssistHandoff(h, parkingHome, hasParkingHome, attempt+1) } else { delete(a.snapAssistPending, h) }
+					return
+				}
+				delete(a.snapAssistPending, h)
+				if a.rememberSnapAssistHint(h, parkingHome, hasParkingHome) {
+					debugf("snap assist settled hwnd=%x frame=%+v samples=3 span=130ms retries=%d", h, third, attempt)
+					a.joinSnapAssistWindowToStage(h)
+					a.refreshSoon()
+				}
+			})
 		})
 	})
 }

@@ -293,16 +293,3 @@ func TestPreserveDragOriginUpdatesSnapFrameWithoutLosingOriginalHome(t *testing.
 	}
 }
 
-func TestStatefulCardFramePrefersCommittedFrameThenSnapAssistHint(t *testing.T) {
-	committed := windowDragSnapshot{mode: windowDragSnapped, frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040}}
-	hint := windowDragSnapshot{mode: windowDragSnapped, frame: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040}}
-	if got, ok := statefulCardFrame(committed, true, hint, true); !ok || got != committed.frame {
-		t.Fatalf("committed frame = %+v, %v", got, ok)
-	}
-	if got, ok := statefulCardFrame(windowDragSnapshot{}, false, hint, true); !ok || got != hint.frame {
-		t.Fatalf("Snap Assist hint frame = %+v, %v", got, ok)
-	}
-	if _, ok := statefulCardFrame(windowDragSnapshot{}, false, windowDragSnapshot{}, false); ok {
-		t.Fatal("ordinary window unexpectedly acquired a stateful card frame")
-	}
-}

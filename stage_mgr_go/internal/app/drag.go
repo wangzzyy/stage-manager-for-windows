@@ -85,7 +85,7 @@ func (a *App) startDrag(h winapi.HWND) {
 			// capture after Windows has already restored the live drag HWND.
 			if !a.media.pending[h] {
 				st := a.media.still(h)
-				if st == nil || st.fly == nil || time.Since(st.at) >= 1500*time.Millisecond {
+				if !maximizedStillMatches(st, snapshot.frame) || time.Since(st.at) >= 1500*time.Millisecond {
 					a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond, nil)
 				}
 			}
@@ -717,7 +717,8 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		if cancelled || flightStarted {
 			return
 		}
-		if st := a.media.still(w.HWND); st != nil && st.fly != nil && !a.media.pending[w.HWND] {
+		if st := a.media.still(w.HWND); st != nil && st.fly != nil && !a.media.pending[w.HWND] &&
+			(state == nil || state.mode != windowDragMaximized || maximizedStillMatches(st, state.frame)) {
 			flightStarted = true
 			if !startFlight() {
 				rollback()
@@ -742,7 +743,8 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				return
 			}
 			st := a.media.still(w.HWND)
-			if st == nil || st.fly == nil {
+			if st == nil || st.fly == nil ||
+				(state != nil && state.mode == windowDragMaximized && !maximizedStillMatches(st, state.frame)) {
 				cancelled = true
 				rollback()
 				debugf("drag into card: no validated drawable still; rolled back the handoff")

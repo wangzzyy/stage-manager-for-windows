@@ -412,7 +412,7 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		// A snapped restore computes the Win32 outer rectangle directly from
 		// its saved visible frame and insets, so it can land from the parking
 		// position without an intermediate home move.
-		if state.Mode != RestoreModeMaximized && state.Mode != RestoreModeSnapped {
+		if restoreNeedsHomeMove(state.Mode) {
 			s.sendHome(w, homePoint)
 		}
 		ok := s.restoreWindowState(w, state)
@@ -456,7 +456,11 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 	state := *e.Restore
 	// Snapped state has an exact visible target; restore it directly rather
 	// than first moving to the ordinary home and then snapping a second time.
-	if state.Mode != RestoreModeSnapped && (r.Left != home.Left || r.Top != home.Top) {
+	// A maximized HWND must never be repositioned with SetWindowPos
+	// before its native placement is retried. SetWindowPos treats its
+	// maximized frame like a normal rectangle and can preserve an off-screen
+	// offset; SetWindowPlacement is the sole owner of its final geometry.
+	if restoreNeedsHomeMove(state.Mode) && (r.Left != home.Left || r.Top != home.Top) {
 		if !winapi.SetWindowPos(h, 0, home.Left, home.Top, 0, 0,
 			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate) {
 			return false
@@ -471,6 +475,14 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 	delete(s.restoreOnly, h)
 	s.save()
 	return true
+}
+
+// restoreNeedsHomeMove reports whether a native mode needs an explicit
+// normal-position landing before its mode-specific restore. Maximized windows
+// are deliberately excluded: SetWindowPlacement must choose their monitor and
+// compute the maximized frame without a preceding SetWindowPos.
+func restoreNeedsHomeMove(mode RestoreMode) bool {
+	return mode != RestoreModeMaximized && mode != RestoreModeSnapped
 }
 
 func restoreModeName(mode RestoreMode) string {

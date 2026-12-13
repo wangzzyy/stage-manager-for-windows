@@ -235,3 +235,20 @@ func TestHomeAndParkingRecordRemainAvailableAfterEscape(t *testing.T) {
 		t.Fatalf("escaped home = %#v, %v; want %#v, true", got, ok, home)
 	}
 }
+
+func TestRestoreNeedsHomeMove(t *testing.T) {
+	cases := []struct {
+		mode RestoreMode
+		want bool
+	}{
+		{mode: RestoreModeMaximized, want: false},
+		{mode: RestoreModeSnapped, want: false},
+		{mode: RestoreModeFullscreen, want: true},
+	}
+	for _, tc := range cases {
+		if got := restoreNeedsHomeMove(tc.mode); got != tc.want {
+			t.Errorf("restoreNeedsHomeMove(%v) = %v, want %v", tc.mode, got, tc.want)
+		}
+	}
+}
+

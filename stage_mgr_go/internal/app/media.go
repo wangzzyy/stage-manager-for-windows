@@ -296,13 +296,13 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 // repainting the maximized surface. It samples pixels instead of requiring
 // byte-for-byte equality, so small caret/blink changes do not invalidate it.
 func captureStableMaximizedFrame(h winapi.HWND, expected winapi.Rect, maxHeight int) *image.RGBA {
-	const attempts = 3
+	const attempts = 4
 	const tolerance int32 = 3
 	matchesSize := func(img *image.RGBA) bool {
 		if img == nil { return false }
 		b := img.Bounds()
-		return abs32(int32(b.Dx())-expected.W()) <= tolerance &&
-			abs32(int32(b.Dy())-min(expected.H(), int32(maxHeight))) <= tolerance
+		return maximizedCaptureAbs32(int32(b.Dx())-expected.W()) <= tolerance &&
+			maximizedCaptureAbs32(int32(b.Dy())-min(expected.H(), int32(maxHeight))) <= tolerance
 	}
 	stable := func(a, b *image.RGBA) bool {
 		if !matchesSize(a) || !matchesSize(b) || len(a.Pix) != len(b.Pix) { return false }
@@ -310,34 +310,43 @@ func captureStableMaximizedFrame(h winapi.HWND, expected winapi.Rect, maxHeight 
 		step := max(4, len(a.Pix)/4096)
 		for i := 0; i+2 < len(a.Pix); i += step {
 			samples++
-			if absInt(int(a.Pix[i])-int(b.Pix[i])) > 12 ||
-				absInt(int(a.Pix[i+1])-int(b.Pix[i+1])) > 12 ||
-				absInt(int(a.Pix[i+2])-int(b.Pix[i+2])) > 12 {
+			if maximizedCaptureAbsInt(int(a.Pix[i])-int(b.Pix[i])) > 12 ||
+				maximizedCaptureAbsInt(int(a.Pix[i+1])-int(b.Pix[i+1])) > 12 ||
+				maximizedCaptureAbsInt(int(a.Pix[i+2])-int(b.Pix[i+2])) > 12 {
 				changed++
 			}
 		}
 		return samples > 0 && float64(changed)/float64(samples) <= 0.025
 	}
 	var previous *image.RGBA
+	stablePairs := 0
 	for i := 0; i < attempts; i++ {
 		winapi.DwmFlush()
 		current := winapi.Capture(h, maxHeight)
 		if !matchesSize(current) {
 			previous = nil
+			stablePairs = 0
 			continue
 		}
 		if previous != nil && stable(previous, current) {
-			return current
+			stablePairs++
+			if stablePairs >= 2 {
+				return current
+			}
+		} else {
+			stablePairs = 0
 		}
 		previous = current
-		time.Sleep(45 * time.Millisecond)
+		if i+1 < attempts {
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	logWindowDragState("capture/maximized-rejected-unstable", h, time.Now(), nil)
 	return nil
 }
 
-func abs32(v int32) int32 { if v < 0 { return -v }; return v }
-func absInt(v int) int { if v < 0 { return -v }; return v }
+func maximizedCaptureAbs32(v int32) int32 { if v < 0 { return -v }; return v }
+func maximizedCaptureAbsInt(v int) int { if v < 0 { return -v }; return v }
 
 // take keeps captured pictures as bitmaps. Main thread.
 func (m *media) take(shots []shot, preserveCard bool) {

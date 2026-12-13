@@ -187,3 +187,20 @@ func TestMergedCardWindowOrderMatchesSavedSourceThenTargetOrder(t *testing.T) {
 		}
 	}
 }
+
+
+func TestSnapAssistPendingWindowDoesNotExpandExplicitCardPick(t *testing.T) {
+	current := []string{"window:4075e"}
+	got := snapAssistFollowedStageApps(current, "window:1b07e6", false)
+	if len(got) != 0 {
+		t.Fatalf("explicit card pick expanded to %v, want no expansion", got)
+	}
+}
+
+func TestSnapAssistPendingWindowExpandsFollowedStage(t *testing.T) {
+	current := []string{"window:4075e"}
+	got := snapAssistFollowedStageApps(current, "window:1b07e6", true)
+	if len(got) != 2 || got[0] != current[0] || got[1] != "window:1b07e6" {
+		t.Fatalf("followed stage expansion = %v, want %v", got, []string{"window:4075e", "window:1b07e6"})
+	}
+}

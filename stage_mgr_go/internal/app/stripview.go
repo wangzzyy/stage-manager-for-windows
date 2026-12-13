@@ -718,6 +718,28 @@ func mergeReflowBounds(st *cardState, target ui.Rect, now time.Time) (ui.Rect, b
 	return interpolate(st.mergeFrom, st.mergeTo, progressAt(st.mergeStarted)), true
 }
 
+
+func mergeAge(started, now time.Time) time.Duration {
+	if started.IsZero() {
+		return 0
+	}
+	return now.Sub(started).Round(time.Millisecond)
+}
+
+func mergeRemaining(started, now time.Time) time.Duration {
+	if started.IsZero() {
+		return 0
+	}
+	return max(time.Duration(0), mergeReflow-now.Sub(started)).Round(time.Millisecond)
+}
+
+func remainingUntil(until, now time.Time) time.Duration {
+	if until.IsZero() || !until.After(now) {
+		return 0
+	}
+	return until.Sub(now).Round(time.Millisecond)
+}
+
 // card draws the card of a set of apps and handles its input. It returns
 // where the card showed, in DIPs of the window, for hit testing.
 func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
@@ -800,7 +822,25 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		s.letGo(g, st, box)
 	}
 	if el.Clicked() && !st.moved {
-		debugf("card %q clicked", g.title())
+		// Record the exact card identity and the geometry/animation state used
+		// by this frame's hit test. During merge reflow, layoutBox, box and
+		// visualBox can differ; that distinction is essential when diagnosing
+		// a rapid click that appears to select the neighbouring card.
+		queued := a.queued[d]
+		var queuedNext []string
+		if queued != nil {
+			queuedNext = slices.Clone(queued.next)
+		}
+		var runningNext []string
+		if a.running != nil && a.running.d == d {
+			runningNext = slices.Clone(a.running.next)
+		}
+		debugf("card click hit display=%s key=%q title=%q apps=%v hwnds=%v staged=%v modifiers=%v moved=%v held=%v hovered=%v merge_frame=%v merge_animating=%v merge_age=%v merge_remaining=%v merge_from=%v merge_to=%v merge_target_remaining=%v layout_box=%v hit_box=%v visual_box_prev=%v stage=%v heading=%v busy=%v running_next=%v queued_next=%v",
+			d.mon.Device, g.key, g.title(), g.names(), hwnds(g.windows), g.staged,
+			el.ClickModifiers(), st.moved, held, el.Hovered(), mergeFrame,
+			st.mergeAnimating, mergeAge(st.mergeStarted, c.Now()), mergeRemaining(st.mergeStarted, c.Now()),
+			st.mergeFrom, st.mergeTo, remainingUntil(st.mergeTargetUntil, c.Now()),
+			layoutBox, box, st.visualBox, d.model.Stage(), a.heading(d), a.busy, runningNext, queuedNext)
 		switch {
 		case g.staged:
 			// Nothing to switch to, and a click that does nothing looks like

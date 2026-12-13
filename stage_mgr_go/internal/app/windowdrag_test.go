@@ -255,3 +255,54 @@ func TestDragRestoreStateForParkingSkipsOrdinaryOrMissingHints(t *testing.T) {
 		t.Fatal("missing snapshot unexpectedly acquired a native restore mode")
 	}
 }
+
+func TestPreserveDragOriginUpdatesSnapFrameWithoutLosingOriginalHome(t *testing.T) {
+	home := winapi.Rect{Left: 240, Top: 120, Right: 1040, Bottom: 720}
+	normal := winapi.WindowPlacementSnapshot{
+		ShowCmd: 1,
+		NormalPosition: winapi.Rect{Left: 240, Top: 160, Right: 1040, Bottom: 760},
+	}
+	previous := windowDragSnapshot{
+		mode: windowDragSnapped, home: home,
+		frame: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		snap: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		placement: normal, placementValid: true,
+		monitor: winapi.Monitor{
+			Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+			Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+		},
+	}
+	current := windowDragSnapshot{
+		mode: windowDragSnapped,
+		frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		snap: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		placement: winapi.WindowPlacementSnapshot{
+			ShowCmd: 1,
+			NormalPosition: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
+		},
+		placementValid: true,
+		monitor: previous.monitor,
+	}
+	got := preserveDragOrigin(current, previous, true, winapi.Rect{}, false)
+	if got.frame != current.frame || got.snap != current.snap {
+		t.Fatalf("new Snap Assist frame was not retained: %+v", got)
+	}
+	if got.home != home || got.placement.NormalPosition.W() != normal.NormalPosition.W() ||
+		got.placement.NormalPosition.H() != normal.NormalPosition.H() {
+		t.Fatalf("original restore geometry changed: home=%+v placement=%+v", got.home, got.placement)
+	}
+}
+
+func TestStatefulCardFramePrefersCommittedFrameThenSnapAssistHint(t *testing.T) {
+	committed := windowDragSnapshot{mode: windowDragSnapped, frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040}}
+	hint := windowDragSnapshot{mode: windowDragSnapped, frame: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040}}
+	if got, ok := statefulCardFrame(committed, true, hint, true); !ok || got != committed.frame {
+		t.Fatalf("committed frame = %+v, %v", got, ok)
+	}
+	if got, ok := statefulCardFrame(windowDragSnapshot{}, false, hint, true); !ok || got != hint.frame {
+		t.Fatalf("Snap Assist hint frame = %+v, %v", got, ok)
+	}
+	if _, ok := statefulCardFrame(windowDragSnapshot{}, false, windowDragSnapshot{}, false); ok {
+		t.Fatal("ordinary window unexpectedly acquired a stateful card frame")
+	}
+}

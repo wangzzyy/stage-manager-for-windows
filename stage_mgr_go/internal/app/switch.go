@@ -727,7 +727,7 @@ func orderArrivingForCard(arriving []catalog.Window, order []winapi.HWND, focus 
 // cardHasDragRestore reports whether a card owns a native restore
 // transaction created by an actual window-to-card drag. Stationary mode
 // hints alone must never opt an ordinary card pick into the drag restore path.
-func cardHasDragRestore(s *set, committed, hints map[winapi.HWND]windowDragSnapshot) bool {
+func cardHasDragRestore(s *set, committed, _hints map[winapi.HWND]windowDragSnapshot) bool {
 	if s == nil || len(committed) == 0 {
 		return false
 	}

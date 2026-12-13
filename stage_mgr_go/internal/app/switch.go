@@ -727,14 +727,20 @@ func orderArrivingForCard(arriving []catalog.Window, order []winapi.HWND, focus 
 // cardHasDragRestore reports whether a card owns a native restore
 // transaction created by an actual window-to-card drag. Stationary mode
 // hints alone must never opt an ordinary card pick into the drag restore path.
-func cardHasDragRestore(s *set, snapshots map[winapi.HWND]windowDragSnapshot) bool {
-	if s == nil || len(snapshots) == 0 {
+func cardHasDragRestore(s *set, committed, hints map[winapi.HWND]windowDragSnapshot) bool {
+	if s == nil || len(committed) == 0 {
 		return false
 	}
 	for _, w := range s.windows {
-		if _, ok := snapshots[w.HWND]; ok {
-			return true
+		// A cached mode hint is only evidence for still capture. It must
+		// never opt a stationary card into the native drag restore path.
+		if _, ownsRestore := committed[w.HWND]; !ownsRestore {
+			continue
 		}
+		if _, isOnlyHint := hints[w.HWND]; isOnlyHint {
+			continue
+		}
+		return true
 	}
 	return false
 }
@@ -746,7 +752,7 @@ func (a *App) pick(d *display, s *set) {
 	}
 	// Cards without an HWND captured by an actual drag keep the original
 	// card-pick path, including its established front-window selection.
-	if !cardHasDragRestore(s, a.dragRestore) {
+	if !cardHasDragRestore(s, a.dragRestore, a.dragHints) {
 		a.switchStage(d, s.names(), s.front().HWND, true, false)
 		return
 	}

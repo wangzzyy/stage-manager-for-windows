@@ -118,6 +118,17 @@ func (m *media) apply(s settings.Settings) {
 	m.trim()
 }
 
+// invalidate marks an existing still stale without discarding the card's
+// last drawable image. The next card pick will request a fresh capture.
+func (m *media) invalidate(h winapi.HWND) {
+	if m == nil {
+		return
+	}
+	if st := m.stills[h]; st != nil {
+		st.at = time.Time{}
+	}
+}
+
 func (m *media) still(h winapi.HWND) *still { return m.stills[h] }
 
 // preview takes the stills of the windows of a card the pointer rests on,

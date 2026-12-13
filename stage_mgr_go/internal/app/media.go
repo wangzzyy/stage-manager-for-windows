@@ -237,8 +237,10 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 		go func(h winapi.HWND, seq uint64, height int) {
 			defer wg.Done()
 			m.sem <- struct{}{}
-			img := winapi.Capture(h, height)
-			if !expectedFrame.Empty() {
+			var img *image.RGBA
+			if expectedFrame.Empty() {
+				img = winapi.Capture(h, height)
+			} else {
 				img = captureStableMaximizedFrame(h, expectedFrame, height)
 			}
 			<-m.sem

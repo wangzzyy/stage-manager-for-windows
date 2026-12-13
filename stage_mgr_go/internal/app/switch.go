@@ -115,19 +115,7 @@ func (a *App) start(r *switchRequest) {
 	if r.restoreHandles != nil {
 		orderArrivingForCard(arriving, r.restoreHandles, focus, activate)
 	} else {
-		// Preserve the pre-rewrite activation-first order for every ordinary
-		// stage/card switch.
-		slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
-			switch {
-			case x.HWND == y.HWND:
-				return 0
-			case activate && x.HWND == focus:
-				return -1
-			case activate && y.HWND == focus:
-				return 1
-			}
-			return frontFirst(x, y)
-		})
+		sortArrivingForOrdinarySwitch(arriving, focus, activate)
 	}
 	if len(departing)+len(arriving) == 0 {
 		// A switch with no flights supersedes any interrupted landing state.
@@ -686,6 +674,22 @@ func cardWindowOrder(s *set, saved map[winapi.HWND]int) []winapi.HWND {
 		}
 	}
 	return out
+}
+
+// sortArrivingForOrdinarySwitch preserves the pre-rewrite ordering:
+// activation target first, otherwise the catalog's live front-to-back order.
+func sortArrivingForOrdinarySwitch(arriving []catalog.Window, focus winapi.HWND, activate bool) {
+	slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
+		switch {
+		case x.HWND == y.HWND:
+			return 0
+		case activate && x.HWND == focus:
+			return -1
+		case activate && y.HWND == focus:
+			return 1
+		}
+		return frontFirst(x, y)
+	})
 }
 
 // orderArrivingForCard uses the order captured before the card's windows

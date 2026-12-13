@@ -367,6 +367,23 @@ func (s *strip) setPointerOnStrip(v bool) {
 	s.syncZOrder()
 }
 
+// keepVisibleForCardRestore preserves a hovered strip when a dragged
+// maximized window is restored after its card flight has finished. The
+// maximized HWND can cover the whole card band as soon as it is unparked;
+// latch the same reveal lifetime used by an explicit edge reveal so the
+// pointer, rather than that transient coverage change, owns dismissal.
+func (s *strip) keepVisibleForCardRestore() {
+	cur := winapi.Cursor()
+	if !s.visible || !s.shown || s.d.inOverview || !s.rect.Contains(cur) {
+		return
+	}
+	s.lastInside = time.Now()
+	s.edgeReveal = true
+	s.edgeRevealZOrder = true
+	s.zOrderKnown = false
+	s.syncZOrder()
+}
+
 // setPointerOnExposedStrip changes z-order when the pointer enters or leaves
 // an uncovered part of the visible strip.
 func (s *strip) setPointerOnExposedStrip(v bool) {

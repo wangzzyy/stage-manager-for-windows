@@ -123,20 +123,20 @@ func (a *App) start(r *switchRequest) {
 		// parking failed); restore their native mode even without a flight.
 		clear(d.landing)
 		r.commit(time.Now())
-		var restoreParked []winapi.HWND
-		for _, w := range restoreOnPick {
-			winapi.SetTransitionsDisabled(w.HWND, true)
-			if a.park.IsParked(w.HWND) {
-				restoreParked = append(restoreParked, w.HWND)
-			}
-		}
-		restored := a.park.UnparkUnder(focus, restoreParked...)
-		for _, w := range restoreOnPick {
-			if state, ok := a.dragRestore[w.HWND]; ok {
-				a.restoreCardWindowMode(w.HWND, state, restored[w.HWND], 0)
-			}
-		}
 		if len(restoreOnPick) > 0 {
+			var restoreParked []winapi.HWND
+			for _, w := range restoreOnPick {
+				winapi.SetTransitionsDisabled(w.HWND, true)
+				if a.park.IsParked(w.HWND) {
+					restoreParked = append(restoreParked, w.HWND)
+				}
+			}
+			restored := a.park.UnparkUnder(focus, restoreParked...)
+			for _, w := range restoreOnPick {
+				if state, ok := a.dragRestore[w.HWND]; ok {
+					a.restoreCardWindowMode(w.HWND, state, restored[w.HWND], 0)
+				}
+			}
 			returning := append([]catalog.Window(nil), restoreOnPick...)
 			after(700*time.Millisecond, func() {
 				for _, w := range returning {

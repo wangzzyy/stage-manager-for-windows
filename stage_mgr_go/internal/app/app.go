@@ -946,13 +946,6 @@ func (a *App) initStage() {
 	a.windows = a.cat.Windows()
 	a.refreshDragHints()
 	a.updateParkingLayout()
-	// Preserve the initial live desktop order before initStage parks the
-	// inactive windows. Their later EnumWindows positions are parking order.
-	for _, d := range a.displays {
-		if a.managed(d) {
-			a.captureStageZOrder(d)
-		}
-	}
 	now := time.Now()
 	fg := catalog.RootOwner(winapi.Foreground())
 	var leaving []winapi.HWND

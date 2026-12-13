@@ -42,26 +42,50 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 	if timer := a.snapAssistTimers[h]; timer != nil {
 		timer.Stop()
 	}
-	a.snapAssistTimers[h] = after(140*time.Millisecond, func() {
-		delete(a.snapAssistTimers, h)
+	var timer *time.Timer
+	timer = after(140*time.Millisecond, func() {
+		// A later LOCATIONCHANGE may have restarted the debounce while this
+		// callback was already queued. Only the newest sample may commit.
+		if a.snapAssistTimers[h] != timer {
+			return
+		}
 		if a.quitting || !winapi.IsWindow(h) {
+			delete(a.snapAssistTimers, h)
 			return
 		}
 		a.windows = a.cat.Windows()
 		if !a.rememberDragHint(h) {
+			delete(a.snapAssistTimers, h)
 			return
 		}
 		if a.settings.DWMContinuousCorrection {
 			a.parkingLayoutDirty = true
 		}
 		// A still captured before Snap Assist belongs to the old content or
-		// old client size. Force the next card pick to use the settled HWND.
-		if a.media != nil {
-			a.media.invalidate(h)
-			a.media.capture([]winapi.HWND{h}, false, false, 700*time.Millisecond, a.redraw)
+		// old client size. Keep the switch deferred until the replacement
+		// capture has actually completed, not merely until it was requested.
+		if a.media == nil {
+			delete(a.snapAssistTimers, h)
+			a.refreshSoon()
+			return
 		}
-		a.refreshSoon()
+		a.media.invalidate(h)
+		finish := func() {
+			if a.snapAssistTimers[h] == timer {
+				delete(a.snapAssistTimers, h)
+				a.redraw()
+				a.refreshSoon()
+			}
+		}
+		a.media.capture([]winapi.HWND{h}, false, false, 700*time.Millisecond, func() {
+			if a.media.pending[h] {
+				a.media.whenReady(h, finish)
+				return
+			}
+			finish()
+		})
 	})
+	a.snapAssistTimers[h] = timer
 }
 
 // syncWinTab takes Win+Tab from Task View for the overview while the

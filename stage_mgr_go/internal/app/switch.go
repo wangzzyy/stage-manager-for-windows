@@ -36,6 +36,21 @@ func (a *App) start(r *switchRequest) {
 	}
 	sw := newStopwatch()
 	a.windows = a.cat.Windows()
+	// Do not build a card flight from a Snap Assist HWND while the Shell is
+	// still changing its snap cell. The debounced handler will refresh its
+	// frame and still, then this request can calculate its poses from final
+	// geometry instead of animating from a transient rectangle or old image.
+	for _, w := range a.windows {
+		if slices.Contains(next, a.groupKey(w)) && a.snapAssistTimers[w.HWND] != nil {
+			debugf("switch waits for Snap Assist HWND=%x app=%q", w.HWND, a.groupKey(w))
+			after(170*time.Millisecond, func() {
+				if !a.quitting {
+					a.start(r)
+				}
+			})
+			return
+		}
+	}
 	// Snapshot the actual desktop order before any departing HWND is parked.
 	// The native Z order of parked windows is allowed to change afterwards.
 	a.captureStageZOrder(d)

@@ -166,23 +166,32 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
-	m.captureInternal(hs, full, preserveCard, timeout, done, false, 0)
+	m.captureInternal(hs, full, preserveCard, timeout, done, false, 0, winapi.Rect{})
 }
 
 // captureActive is reserved for an explicit drag/card handoff. Background
 // previews use capture(), which excludes HWNDs in an active native move loop.
 func (m *media) captureActive(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
-	m.captureInternal(hs, full, preserveCard, timeout, done, true, 0)
+	m.captureInternal(hs, full, preserveCard, timeout, done, true, 0, winapi.Rect{})
 }
 
 // captureAtHeight captures the full pre-drag frame at the snapshot's height,
 // even if Windows has already normalized the live HWND for its native drag.
 func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration) {
 	logWindowDragState(fmt.Sprintf("capture/pre-drag-request height=%d timeout=%s", height, timeout), h, time.Now(), nil)
-	m.captureInternal([]winapi.HWND{h}, true, false, timeout, nil, true, height)
+	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, height, winapi.Rect{})
 }
 
-func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int) {
+// captureMaximizedFrame accepts only a full-size maximized frame. Two
+// consecutive PrintWindow results must have the expected dimensions and
+// near-identical sampled pixels; transitional drag-restored frames and
+// actively repainting content are rejected rather than replacing a good still.
+func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout time.Duration) {
+	logWindowDragState(fmt.Sprintf("capture/maximized-request frame=%+v timeout=%s", frame, timeout), h, time.Now(), nil)
+	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, int(frame.H()), frame)
+}
+
+func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect) {
 	if len(hs) == 0 {
 		if done != nil {
 			done()
@@ -229,6 +238,9 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 			defer wg.Done()
 			m.sem <- struct{}{}
 			img := winapi.Capture(h, height)
+			if !expectedFrame.Empty() {
+				img = captureStableMaximizedFrame(h, expectedFrame, height)
+			}
 			<-m.sem
 			card := img
 			if img != nil && img.Rect.Dy() > cardStillHeight {
@@ -266,6 +278,54 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 		}
 	}()
 }
+
+// captureStableMaximizedFrame rejects screenshots taken while Windows is
+// still exposing the drag-restored normal rectangle or while the app is
+// repainting the maximized surface. It samples pixels instead of requiring
+// byte-for-byte equality, so small caret/blink changes do not invalidate it.
+func captureStableMaximizedFrame(h winapi.HWND, expected winapi.Rect, maxHeight int) *image.RGBA {
+	const attempts = 3
+	const tolerance int32 = 3
+	matchesSize := func(img *image.RGBA) bool {
+		if img == nil { return false }
+		b := img.Bounds()
+		return abs32(int32(b.Dx())-expected.W()) <= tolerance &&
+			abs32(int32(b.Dy())-min(expected.H(), int32(maxHeight))) <= tolerance
+	}
+	stable := func(a, b *image.RGBA) bool {
+		if !matchesSize(a) || !matchesSize(b) || len(a.Pix) != len(b.Pix) { return false }
+		changed, samples := 0, 0
+		step := max(4, len(a.Pix)/4096)
+		for i := 0; i+2 < len(a.Pix); i += step {
+			samples++
+			if absInt(int(a.Pix[i])-int(b.Pix[i])) > 12 ||
+				absInt(int(a.Pix[i+1])-int(b.Pix[i+1])) > 12 ||
+				absInt(int(a.Pix[i+2])-int(b.Pix[i+2])) > 12 {
+				changed++
+			}
+		}
+		return samples > 0 && float64(changed)/float64(samples) <= 0.025
+	}
+	var previous *image.RGBA
+	for i := 0; i < attempts; i++ {
+		winapi.DwmFlush()
+		current := winapi.Capture(h, maxHeight)
+		if !matchesSize(current) {
+			previous = nil
+			continue
+		}
+		if previous != nil && stable(previous, current) {
+			return current
+		}
+		previous = current
+		time.Sleep(45 * time.Millisecond)
+	}
+	logWindowDragState("capture/maximized-rejected-unstable", h, time.Now(), nil)
+	return nil
+}
+
+func abs32(v int32) int32 { if v < 0 { return -v }; return v }
+func absInt(v int) int { if v < 0 { return -v }; return v }
 
 // take keeps captured pictures as bitmaps. Main thread.
 func (m *media) take(shots []shot, preserveCard bool) {

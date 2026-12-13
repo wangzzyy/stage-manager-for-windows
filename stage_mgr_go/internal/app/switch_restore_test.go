@@ -123,17 +123,17 @@ func TestCardHasDragRestoreOnlyForOwnedWindowTransactions(t *testing.T) {
 		dragged  winapi.HWND = 20
 	)
 	card := &set{windows: []catalog.Window{{HWND: ordinary}, {HWND: dragged}}}
-	if cardHasDragRestore(card, nil) {
+	if cardHasDragRestore(card, nil, nil) {
 		t.Fatal("ordinary card unexpectedly selected drag restore path")
 	}
-	if cardHasDragRestore(card, map[winapi.HWND]windowDragSnapshot{
+	if cardHasDragRestore(card, nil, map[winapi.HWND]windowDragSnapshot{
 		ordinary: {mode: windowDragFullscreen},
 	}) {
 		t.Fatal("stationary fullscreen hint unexpectedly selected drag restore path")
 	}
 	if !cardHasDragRestore(card, map[winapi.HWND]windowDragSnapshot{
 		dragged: {mode: windowDragMaximized},
-	}) {
+	}, nil) {
 		t.Fatal("card with a committed drag restore transaction was not recognized")
 	}
 }

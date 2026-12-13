@@ -461,9 +461,11 @@ func usesStatefulCardHandoff(state *windowDragSnapshot, continuousCorrection boo
 }
 
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, state *windowDragSnapshot, session *drag) {
-	// Capture the live desktop order before this direct drag handoff parks
-	// its source HWND outside the normal switchStage transaction.
-	a.captureStageZOrder(d)
+	// Capture the source HWND's live order only for a stateful drag-to-card
+	// transaction. Ordinary handoffs keep the pre-rewrite switch ordering.
+	if state != nil && state.stateful() {
+		a.captureStageZOrder(d, []winapi.HWND{w.HWND})
+	}
 	// Snapped/maximized/fullscreen windows always become stateful cards,
 	// independently of the live-thumbnail setting. Their HWND-owned restore
 	// snapshot is committed with the card and replayed when that card is picked.

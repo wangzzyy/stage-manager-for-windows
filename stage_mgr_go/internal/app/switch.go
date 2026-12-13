@@ -349,6 +349,18 @@ func (h *handover) land() {
 			winapi.ShowNoActivate(w.HWND)
 		}
 	}
+	// A dragged maximized window applies its native maximized state only
+	// after this card expansion has completed. If the pointer is still over
+	// the strip, preserve that hover reveal before the restored frame can
+	// cover the card band and trigger the covered-sidebar auto-hide path.
+	if strip := h.d.strip; strip != nil {
+		for _, w := range h.restoreOnPick {
+			if state, ok := h.a.dragRestore[w.HWND]; ok && state.mode == windowDragMaximized {
+				strip.keepVisibleForCardRestore()
+				break
+			}
+		}
+	}
 	// Return all HWNDs to their saved homes in one z-order operation. The
 	// parking service is the sole native-mode restore executor; it also
 	// keeps a durable retry record if a native call fails.

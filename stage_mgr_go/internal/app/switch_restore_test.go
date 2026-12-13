@@ -161,3 +161,29 @@ func TestOrdinarySwitchKeepsActivationFirstOrdering(t *testing.T) {
 		t.Fatalf("non-activating order = %v, want [%x %x]", hwnds(arriving), front, focus)
 	}
 }
+
+func TestMergedCardWindowOrderMatchesSavedSourceThenTargetOrder(t *testing.T) {
+	const (
+		sourceFront winapi.HWND = 101
+		sourceBack  winapi.HWND = 102
+		targetFront winapi.HWND = 201
+		targetBack  winapi.HWND = 202
+	)
+	d := &display{zOrder: map[winapi.HWND]int{
+		sourceFront: 4, sourceBack: 9,
+		targetFront: 2, targetBack: 7,
+	}}
+	// Both cards' membership slices disagree with their captured order.
+	source := &set{windows: []catalog.Window{{HWND: sourceBack}, {HWND: sourceFront}}}
+	target := &set{windows: []catalog.Window{{HWND: targetBack}, {HWND: targetFront}}}
+	got := mergedCardWindowOrder(d, source, target)
+	want := []winapi.HWND{sourceFront, sourceBack, targetFront, targetBack}
+	if len(got) != len(want) {
+		t.Fatalf("merged order = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("merged order = %v, want %v", got, want)
+		}
+	}
+}

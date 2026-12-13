@@ -1041,9 +1041,11 @@ func snappedOuterForVisibleFrame(target, insets winapi.Rect) winapi.Rect {
 func (s *Service) logRestoreTrace(phase string, h winapi.HWND, state RestoreState, result string) {
 	r := winapi.WindowRect(h)
 	frame := winapi.FrameBounds(h)
-	s.logf("restore-trace phase=%s hwnd=%x mode=%s result=%s valid=%v visible=%v cloaked=%v zoomed=%v window=%+v frame=%+v target=%+v normal=%+v show_cmd=%d",
+	exStyle := winapi.ExStyle(h)
+	s.logf("restore-trace phase=%s hwnd=%x mode=%s result=%s valid=%v visible=%v cloaked=%v zoomed=%v exstyle=%08x layered=%v window=%+v frame=%+v target=%+v normal=%+v show_cmd=%d",
 		phase, h, restoreModeName(state.Mode), result, winapi.IsWindow(h),
 		winapi.IsWindowVisible(h), winapi.IsCloaked(h), winapi.IsZoomed(h),
+		exStyle, exStyle&winapi.WsExLayered != 0,
 		r, frame, state.Rect, state.Placement.NormalPosition, state.Placement.ShowCmd)
 }
 
@@ -1104,6 +1106,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			s.logRestoreTrace("maximized-normal-placement-failed", h, state, "SetWindowPlacement=false")
 			return false
 		}
+		s.logRestoreTrace("maximized-normal-placement-applied", h, state, "before-maximize-request")
 		// Do not flush DWM between the normal and maximized placements.
 		// A flush here explicitly presents the transient restored-size frame
 		// when neither cloak nor layered alpha actually suppresses composition.
@@ -1113,15 +1116,25 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			s.logRestoreTrace("maximized-placement-failed", h, state, "SetWindowPlacement=false")
 			return false
 		}
+		s.logRestoreTrace("maximized-request-applied", h, state, "waiting-for-native-frame")
 		// SetWindowPlacement can return before the target thread has completed
 		// the maximize position change. Wait for the real frame, not merely
 		// IsZoomed/ShowCmd, while the HWND remains cloaked.
 		deadline := time.Now().Add(180 * time.Millisecond)
 		verified := false
+		sample := 0
 		for {
 			winapi.DwmFlush()
-			if s.verifyMaximizedPlacement(h, placement, state.Frame) {
-				verified = true
+			sample++
+			verified = s.verifyMaximizedPlacement(h, placement, state.Frame)
+			// Sample every native verification pass. The earlier boundary-only
+			// trace could prove the final geometry but could not show whether
+			// the HWND briefly occupied an intermediate rectangle.
+			if sample == 1 || verified || !time.Now().Before(deadline) {
+				s.logRestoreTrace("maximized-frame-sample", h, state,
+					fmt.Sprintf("sample=%d verified=%v alpha=%v cloak=%v", sample, verified, temporaryAlpha, winapi.IsCloaked(h)))
+			}
+			if verified {
 				break
 			}
 			if !time.Now().Before(deadline) {
@@ -1134,9 +1147,11 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			return false
 		}
 		if temporaryAlpha {
+			s.logRestoreTrace("maximized-before-alpha-restore", h, state, "final-frame-verified")
 			winapi.RestoreTemporaryWindowAlpha(h)
 			winapi.DwmFlush()
 			temporaryAlpha = false
+			s.logRestoreTrace("maximized-after-alpha-restore", h, state, "revealed")
 		}
 		if cloakedByUs {
 			if !winapi.SetCloaked(h, false) {

@@ -598,7 +598,7 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// The model order alone cannot change the desktop's native HWND
 	// Z-order. Raise the dragged card's windows as one contiguous block,
 	// keeping the current front-to-back order inside both cards.
-	a.raiseMergedWindows(source, targetSet)
+	a.raiseMergedWindows(d, source, targetSet)
 	// Keep the merged card's source-then-target order even if the next
 	// catalog enumeration reports a different order for parked HWNDs.
 	rememberMergedCardZOrder(d, source, targetSet)
@@ -713,25 +713,25 @@ func (a *App) finishMergeReflow(d *display) {
 // desktop Z-order. SetWindowPos(HWND_TOP) alone is not enough to establish
 // a stable sequence when several windows are moved: explicitly chain each
 // window immediately above the one below it.
-func (a *App) raiseMergedWindows(source, target *set) {
+func (a *App) raiseMergedWindows(d *display, source, target *set) {
 	if source == nil || target == nil {
 		return
 	}
 
-	// A card's windows are already ordered front-to-back by newSet.
-	// The merged order must follow the drag operation, not the desktop's
-	// current EnumWindows order: source first, then target.
-	ordered := make([]winapi.HWND, 0, len(source.windows)+len(target.windows))
-	seen := make(map[winapi.HWND]bool, cap(ordered))
-	for _, card := range []*set{source, target} {
-		for _, w := range card.windows {
-			if w.HWND == 0 || seen[w.HWND] || !winapi.IsWindow(w.HWND) {
-				continue
-			}
-			seen[w.HWND] = true
-			ordered = append(ordered, w.HWND)
+	// Use the same captured front-to-back order that the merge records
+	// below. A set's windows slice is a membership/layout representation;
+	// newSet may have rebuilt it from parked EnumWindows results.
+	ordered := mergedCardWindowOrder(d, source, target)
+	seen := make(map[winapi.HWND]bool, len(ordered))
+	live := ordered[:0]
+	for _, h := range ordered {
+		if h == 0 || seen[h] || !winapi.IsWindow(h) {
+			continue
 		}
+		seen[h] = true
+		live = append(live, h)
 	}
+	ordered = live
 	if len(ordered) < 2 {
 		debugf("merge z-order: not enough live windows (source=%d target=%d live=%d)",
 			len(source.windows), len(target.windows), len(ordered))

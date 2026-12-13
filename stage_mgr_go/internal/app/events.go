@@ -40,6 +40,16 @@ func snapAssistStageApps(current []string, app string) []string {
 	return append(next, app)
 }
 
+// snapAssistFollowedStageApps expands only a system-followed switch. An
+// explicit card pick must remain a replacement even if its HWND is still
+// waiting for Snap Assist geometry to settle.
+func snapAssistFollowedStageApps(current []string, app string, followed bool) []string {
+	if !followed {
+		return nil
+	}
+	return snapAssistStageApps(current, app)
+}
+
 // joinSnapAssistWindowToStage makes the second snapped window a member of
 // the first window's stage. The HWND keeps its own dragRestore snapshot, so
 // the merged card still restores every window's native placement separately.

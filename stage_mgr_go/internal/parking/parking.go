@@ -1104,7 +1104,10 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			s.logRestoreTrace("maximized-normal-placement-failed", h, state, "SetWindowPlacement=false")
 			return false
 		}
-		winapi.DwmFlush()
+		// Do not flush DWM between the normal and maximized placements.
+		// A flush here explicitly presents the transient restored-size frame
+		// when neither cloak nor layered alpha actually suppresses composition.
+		// Queue the maximize request immediately, then wait for the final frame.
 		placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
 		if !winapi.SetWindowPlacementSnapshot(h, placement) {
 			s.logRestoreTrace("maximized-placement-failed", h, state, "SetWindowPlacement=false")

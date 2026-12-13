@@ -918,8 +918,9 @@ func (f *flights) standByAll() {
 // card's current layout pose. The target is measured from the strip layout,
 // never from a fixed screen coordinate.
 // Keep the drag-to-card landing on the same spring curve as click-driven
-// flights, with its requested fixed duration.
-const dragIntoCardDuration = 420 * time.Millisecond
+// flights, but use a slightly shorter duration for direct-manipulation drops.
+// The handoff barrier still completes before this animation clock starts.
+const dragIntoCardDuration = 360 * time.Millisecond
 
 func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func(done func(bool)), rollback func()) bool {
 	if d == nil || d.strip == nil || from.w <= 0 || from.h <= 0 {

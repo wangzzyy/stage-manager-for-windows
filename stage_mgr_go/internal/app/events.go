@@ -51,6 +51,9 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 		if !a.rememberDragHint(h) {
 			return
 		}
+		if a.settings.DWMContinuousCorrection {
+			a.parkingLayoutDirty = true
+		}
 		// A still captured before Snap Assist belongs to the old content or
 		// old client size. Force the next card pick to use the settled HWND.
 		if a.media != nil {
@@ -170,9 +173,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.settings.DWMContinuousCorrection {
+			_, snapAssistPending := a.snapAssistTimers[h]
 			sizeChanged := a.parkingSizeChanged(h)
 			displayChanged := (a.drag == nil || a.drag.h != h) && a.parkingDisplayChanged(h)
-			if sizeChanged || displayChanged {
+			if !snapAssistPending && (sizeChanged || displayChanged) {
 				a.parkingLayoutDirty = true
 				a.refreshSoon()
 			}

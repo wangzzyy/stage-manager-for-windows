@@ -1151,6 +1151,12 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			winapi.RestoreTemporaryWindowAlpha(h)
 			winapi.DwmFlush()
 		}
+		// The snapped restore path lands through its own SetWindowPlacement
+		// and SetWindowPos sequence instead of the ordinary place() helper.
+		// Parking suppresses redraws, so explicitly invalidate the restored
+		// HWND after its final geometry is in place; otherwise apps can retain
+		// blank/partial regions until pointer movement happens to repaint them.
+		winapi.Redraw(h)
 		s.logRestoreTrace("snap-restored", h, state, "success")
 		return true
 	case RestoreModeFullscreen:

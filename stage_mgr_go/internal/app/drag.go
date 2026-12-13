@@ -83,7 +83,7 @@ func (a *App) startDrag(h winapi.HWND) {
 			// A maximized HWND can be transiently restored to its normal
 			// rectangle as the native caption loop starts. Require the saved
 			// work-area dimensions and a stable pair of PrintWindow frames.
-			a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond)
+			a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond, nil)
 		} else {
 			a.media.captureAtHeight(h, int(snapshot.frame.H()), 700*time.Millisecond)
 		}
@@ -727,7 +727,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			return
 		}
 		fallbackStarted = true
-		a.media.captureActive([]winapi.HWND{w.HWND}, true, false, 500*time.Millisecond, func() {
+		captureDone := func() {
 			if cancelled || flightStarted {
 				return
 			}
@@ -740,7 +740,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			if st == nil || st.fly == nil {
 				cancelled = true
 				rollback()
-				debugf("drag into card: PrintWindow produced no drawable still; rolled back the handoff")
+				debugf("drag into card: no validated drawable still; rolled back the handoff")
 				return
 			}
 			flightStarted = true
@@ -749,7 +749,15 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				debugf("drag into card: capture produced no drawable animation; rolled back the card handoff")
 			}
 			a.redraw()
-		})
+		}
+		if state != nil && state.mode == windowDragMaximized {
+			// Never fall back to an unvalidated normal-sized PrintWindow for
+			// a maximized drag. A rejected frame must leave the prior still
+			// intact or roll the handoff back.
+			a.media.captureMaximizedFrame(w.HWND, state.frame, 500*time.Millisecond, captureDone)
+		} else {
+			a.media.captureActive([]winapi.HWND{w.HWND}, true, false, 500*time.Millisecond, captureDone)
+		}
 	}
 	if state != nil && state.stateful() && a.media.pending[w.HWND] {
 		a.media.whenReady(w.HWND, launchFromCapture)

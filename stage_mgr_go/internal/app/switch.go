@@ -737,9 +737,6 @@ func cardHasDragRestore(s *set, committed, hints map[winapi.HWND]windowDragSnaps
 		if _, ownsRestore := committed[w.HWND]; !ownsRestore {
 			continue
 		}
-		if _, isOnlyHint := hints[w.HWND]; isOnlyHint {
-			continue
-		}
 		return true
 	}
 	return false

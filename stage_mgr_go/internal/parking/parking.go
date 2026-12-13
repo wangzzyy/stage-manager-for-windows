@@ -1041,8 +1041,19 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		s.logRestoreTrace("restore-exit", h, state, "invalid-hwnd-or-mode")
 		return false
 	}
-	if state.Mode == RestoreModeSnapped && state.Rect.Empty() {
+	if restoreMode == RestoreModeSnapped && state.Rect.Empty() {
 		return false
+	}
+	// TEST EXPERIMENT: route maximized HWNDs through the exact same
+	// normal-placement + alpha-suppressed SetWindowPos landing used by
+	// snapped HWNDs. The target is the saved maximized work-area frame.
+	// This intentionally tests the landing/render path independently of
+	// Windows' maximize transition; the resulting HWND is visually maximized
+	// but remains in normal show state until this experiment is reverted.
+	restoreMode := state.Mode
+	if restoreMode == RestoreModeMaximized {
+		restoreMode = RestoreModeSnapped
+		state.Rect = state.Frame
 	}
 	placement := state.Placement
 	// SetWindowPlacement must update NormalPosition for the next
@@ -1053,7 +1064,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	// does not depend on the window's desktop-cloak state.
 	temporaryAlpha := false
 	var suppressedFrom winapi.Rect
-	if state.Mode == RestoreModeSnapped && state.PlacementValid {
+	if restoreMode == RestoreModeSnapped && state.PlacementValid {
 		suppressedFrom = winapi.WindowRect(h)
 		temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
 		s.logRestoreTrace("snap-alpha-requested", h, state, fmt.Sprintf("temporary=%v", temporaryAlpha))
@@ -1069,7 +1080,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		s.logRestoreTrace("snap-placement-applied", h, state, "SetWindowPlacement=true")
 	}
 	if state.PlacementValid {
-		if state.Mode == RestoreModeMaximized {
+		if restoreMode == RestoreModeMaximized {
 			// First restore the saved normal placement while the HWND is still
 			// parked. This moves it off the parking monitor without applying a
 			// maximized frame to the parking coordinates. Then maximize from
@@ -1086,7 +1097,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			if !s.verifyMaximizedPlacement(h, placement, state.Frame) {
 				return false
 			}
-			} else if state.Mode != RestoreModeSnapped {
+			} else if restoreMode != RestoreModeSnapped {
 			// A snapped window is already in normal show state. Applying its
 			// WINDOWPLACEMENT first can move/resize it before the final snap
 			// geometry, causing two client-size transitions. Its one SetWindowPos
@@ -1097,19 +1108,8 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			}
 		}
 	}
-	switch state.Mode {
-	case RestoreModeMaximized:
-		// SetWindowPlacement already requested SW_SHOWMAXIMIZED when the
-		// original placement was available. Only use ShowWindowAsync as a
-		// fallback when no placement snapshot could be captured.
-		if !state.PlacementValid {
-			winapi.MaximizeNoActivate(h)
-			if !winapi.IsZoomed(h) {
-				return false
-			}
-		}
-		return true
-	case RestoreModeSnapped:
+	switch restoreMode {
+	case RestoreModeMaximized, RestoreModeSnapped:
 		insets := state.FrameInsets
 		if insets == (winapi.Rect{}) {
 			// Backward compatibility for journals written before FrameInsets

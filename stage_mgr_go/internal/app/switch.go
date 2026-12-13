@@ -21,7 +21,7 @@ func (a *App) switchStage(d *display, next []string, focus winapi.HWND, activate
 		debugf("switchStage call display=%s requested_next=%v focus=%x activate=%v followed=%v current_stage=%v heading=%v busy=%v",
 			d.mon.Device, slices.Clone(next), focus, activate, followed, d.model.Stage(), a.heading(d), a.busy)
 	}
-	a.start(&switchRequest{d: d, next: slices.Clone(next), focus: focus, activate: activate, followed: followed})
+	a.start(&switchRequest{d: d, next: next, focus: focus, activate: activate, followed: followed})
 }
 
 // start carries out a switch request, or, while another switch runs, has it

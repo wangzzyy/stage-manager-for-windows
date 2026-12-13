@@ -186,9 +186,9 @@ func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration
 // consecutive PrintWindow results must have the expected dimensions and
 // near-identical sampled pixels; transitional drag-restored frames and
 // actively repainting content are rejected rather than replacing a good still.
-func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout time.Duration) {
+func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout time.Duration, done func()) {
 	logWindowDragState(fmt.Sprintf("capture/maximized-request frame=%+v timeout=%s", frame, timeout), h, time.Now(), nil)
-	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, int(frame.H()), frame)
+	m.captureInternal([]winapi.HWND{h}, true, true, timeout, done, true, int(frame.H()), frame)
 }
 
 func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect) {

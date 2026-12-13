@@ -90,7 +90,7 @@ func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 // preserveDragOrigin keeps the pre-parking normal home/placement while
 // accepting the newly settled visible frame and snap cell from Snap Assist.
 func preserveDragOrigin(current, previous windowDragSnapshot, hasPrevious bool, parkingHome winapi.Rect, hasParkingHome bool) windowDragSnapshot {
-	if hasPrevious {
+	if hasPrevious && !previous.home.Empty() {
 		current.home = previous.home
 		current.placement = previous.placement
 		current.placementValid = previous.placementValid

@@ -115,7 +115,19 @@ func (a *App) start(r *switchRequest) {
 	if r.restoreHandles != nil {
 		orderArrivingForCard(arriving, r.restoreHandles, focus, activate)
 	} else {
-		slices.SortStableFunc(arriving, frontFirst)
+		// Preserve the pre-rewrite activation-first order for every ordinary
+		// stage/card switch.
+		slices.SortStableFunc(arriving, func(x, y catalog.Window) int {
+			switch {
+			case x.HWND == y.HWND:
+				return 0
+			case activate && x.HWND == focus:
+				return -1
+			case activate && y.HWND == focus:
+				return 1
+			}
+			return frontFirst(x, y)
+		})
 	}
 	if len(departing)+len(arriving) == 0 {
 		// A switch with no flights supersedes any interrupted landing state.

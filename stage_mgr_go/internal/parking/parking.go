@@ -1061,22 +1061,66 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			s.logRestoreTrace("maximized-restore-failed", h, state, "missing-original-window-placement")
 			return false
 		}
-		// Restore a maximized HWND as a maximized HWND. Do not first turn it
-		// into a normal window and manually place its frame: SetWindowPlacement
-		// owns both the saved NormalPosition and Windows' native maximize
-		// geometry/style calculation. A second SetWindowPos here can race the
-		// pending maximize transition and leave the final frame in normal mode.
+		// A caption-dragged maximized HWND can remain IsZoomed while its
+		// physical frame is parked off-screen. Re-applying SW_SHOWMAXIMIZED
+		// alone is then a no-op for geometry on some windows: Windows keeps the
+		// old maximized frame. First ask Windows to apply the saved normal
+		// placement, then maximize from that on-screen normal position. Keep
+		// the two native transitions cloaked so the intermediate normal frame
+		// is never presented to the user.
+		wasCloaked := winapi.IsCloaked(h)
+		if !wasCloaked && !winapi.SetCloaked(h, true) {
+			s.logRestoreTrace("maximized-cloak-failed", h, state, "cannot-hide-placement-transition")
+			return false
+		}
+		revealed := false
+		defer func() {
+			if !wasCloaked && !revealed {
+				winapi.SetCloaked(h, false)
+				winapi.DwmFlush()
+			}
+		}()
+		normalPlacement := placement
+		normalPlacement.ShowCmd = 1 // SW_SHOWNORMAL
+		s.logRestoreTrace("maximized-before-placement", h, state, "apply-normal-placement-under-cloak")
+		if !winapi.SetWindowPlacementSnapshot(h, normalPlacement) {
+			s.logRestoreTrace("maximized-normal-placement-failed", h, state, "SetWindowPlacement=false")
+			return false
+		}
+		winapi.DwmFlush()
 		placement.ShowCmd = 3 // SW_SHOWMAXIMIZED
-		s.logRestoreTrace("maximized-before-placement", h, state, "apply-original-placement")
 		if !winapi.SetWindowPlacementSnapshot(h, placement) {
 			s.logRestoreTrace("maximized-placement-failed", h, state, "SetWindowPlacement=false")
 			return false
 		}
-		winapi.DwmFlush()
-		if !s.verifyMaximizedPlacement(h, placement, state.Frame) {
-			s.logRestoreTrace("maximized-placement-unverified", h, state, "native-maximize-state-not-settled")
+		// SetWindowPlacement can return before the target thread has completed
+		// the maximize position change. Wait for the real frame, not merely
+		// IsZoomed/ShowCmd, while the HWND remains cloaked.
+		deadline := time.Now().Add(180 * time.Millisecond)
+		verified := false
+		for {
+			winapi.DwmFlush()
+			if s.verifyMaximizedPlacement(h, placement, state.Frame) {
+				verified = true
+				break
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !verified {
+			s.logRestoreTrace("maximized-placement-unverified", h, state, "native-maximize-frame-did-not-reach-target")
 			return false
 		}
+		if !wasCloaked {
+			if !winapi.SetCloaked(h, false) {
+				s.logRestoreTrace("maximized-uncloak-failed", h, state, "cannot-reveal-restored-window")
+				return false
+			}
+			winapi.DwmFlush()
+		}
+		revealed = true
 		winapi.Redraw(h)
 		s.logRestoreTrace("maximized-restored", h, state, "success")
 		return true

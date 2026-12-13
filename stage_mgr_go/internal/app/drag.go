@@ -79,7 +79,14 @@ func (a *App) startDrag(h winapi.HWND) {
 	// Capture the original visible mode through the same asynchronous
 	// PrintWindow pipeline before the native move loop can normalize it.
 	if snapshot.stateful() && a.media != nil && snapshot.frame.H() > 0 {
-		a.media.captureAtHeight(h, int(snapshot.frame.H()), 700*time.Millisecond)
+		if snapshot.mode == windowDragMaximized {
+			// A maximized HWND can be transiently restored to its normal
+			// rectangle as the native caption loop starts. Require the saved
+			// work-area dimensions and a stable pair of PrintWindow frames.
+			a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond)
+		} else {
+			a.media.captureAtHeight(h, int(snapshot.frame.H()), 700*time.Millisecond)
+		}
 	}
 	home := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
 	from := winapi.WindowRect(h)

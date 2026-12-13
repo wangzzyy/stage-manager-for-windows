@@ -1070,18 +1070,28 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		// is never presented to the user.
 		wasCloaked := winapi.IsCloaked(h)
 		cloakedByUs := false
+		temporaryAlpha := false
 		if !wasCloaked {
-			// DWM can reject DWMWA_CLOAK for an HWND that is in a native
-			// maximize/drag transition. Cloaking is only a visual safeguard;
-			// it must never prevent the actual restore, otherwise a failed
-			// cosmetic operation leaves the window parked off-screen forever.
+			// DWM can reject DWMWA_CLOAK for an HWND in a native
+			// maximize/drag transition. Fall back to a temporary uniform
+			// alpha on ordinary (non-layered) windows so the normal-to-maximized
+			// placement transition is not exposed. Both suppressors are
+			// best-effort and must never block restoring the real geometry.
 			cloakedByUs = winapi.SetCloaked(h, true)
 			if !cloakedByUs {
-				s.logRestoreTrace("maximized-cloak-unavailable", h, state, "continue-without-cloak")
+				s.logRestoreTrace("maximized-cloak-unavailable", h, state, "try-temporary-alpha")
+				temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
+				if !temporaryAlpha {
+					s.logRestoreTrace("maximized-visual-suppression-unavailable", h, state, "continue-without-suppression")
+				}
 			}
 		}
 		revealed := false
 		defer func() {
+			if temporaryAlpha {
+				winapi.RestoreTemporaryWindowAlpha(h)
+				winapi.DwmFlush()
+			}
 			if cloakedByUs && !revealed {
 				winapi.SetCloaked(h, false)
 				winapi.DwmFlush()
@@ -1089,7 +1099,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		}()
 		normalPlacement := placement
 		normalPlacement.ShowCmd = 1 // SW_SHOWNORMAL
-		s.logRestoreTrace("maximized-before-placement", h, state, "apply-normal-placement-under-cloak")
+		s.logRestoreTrace("maximized-before-placement", h, state, fmt.Sprintf("apply-normal-placement cloak=%v alpha=%v", cloakedByUs || wasCloaked, temporaryAlpha))
 		if !winapi.SetWindowPlacementSnapshot(h, normalPlacement) {
 			s.logRestoreTrace("maximized-normal-placement-failed", h, state, "SetWindowPlacement=false")
 			return false
@@ -1119,6 +1129,11 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		if !verified {
 			s.logRestoreTrace("maximized-placement-unverified", h, state, "native-maximize-frame-did-not-reach-target")
 			return false
+		}
+		if temporaryAlpha {
+			winapi.RestoreTemporaryWindowAlpha(h)
+			winapi.DwmFlush()
+			temporaryAlpha = false
 		}
 		if cloakedByUs {
 			if !winapi.SetCloaked(h, false) {

@@ -624,7 +624,9 @@ func (a *App) refreshDragHints() {
 // home returns where a window shows when it is on the stage.
 func (a *App) home(w catalog.Window) winapi.Rect {
 	if a != nil {
-		if frame, ok := statefulCardFrame(a.dragRestore[w.HWND], hasSnapshot(a.dragRestore, w.HWND), a.dragHints[w.HWND], hasSnapshot(a.dragHints, w.HWND)); ok {
+		restore, hasRestore := a.dragRestore[w.HWND]
+		hint, hasHint := a.dragHints[w.HWND]
+		if frame, ok := statefulCardFrame(restore, hasRestore, hint, hasHint); ok {
 			return frame
 		}
 	}

@@ -453,8 +453,8 @@ func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
 	return parked
 }
 
-// dragRestoreStateForParking converts a stable stateful-window hint into
-// the parking journal payload. Ordinary windows deliberately carry no mode.
+// dragRestoreStateForParking converts a snapshot owned by a committed
+// stateful card transaction into the parking journal payload.
 func dragRestoreStateForParking(snapshot windowDragSnapshot, ok bool) (parking.RestoreState, bool) {
 	if !ok || !snapshot.stateful() {
 		return parking.RestoreState{}, false

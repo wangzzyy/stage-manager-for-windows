@@ -102,7 +102,13 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 		// per-HWND restore transaction used by dragged snapped cards.
 		snapshot := a.dragHints[h]
 		if snapshot.mode == windowDragSnapped {
+			// Snap Assist is a separate, explicit Shell transition: unlike
+			// stationary drag hints, its settled snap cell must update the
+			// existing parked-card restore record.
 			a.dragRestore[h] = snapshot
+			if a.park != nil {
+				a.park.SetRestoreState(h, snapshot.parkingState())
+			}
 		}
 		if a.settings.DWMContinuousCorrection {
 			a.parkingLayoutDirty = true

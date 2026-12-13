@@ -326,6 +326,9 @@ func captureStableMaximizedFrame(h winapi.HWND, expected winapi.Rect, maxHeight 
 		if !matchesSize(current) {
 			previous = nil
 			stablePairs = 0
+			if i+1 < attempts {
+				time.Sleep(100 * time.Millisecond)
+			}
 			continue
 		}
 		if previous != nil && stable(previous, current) {

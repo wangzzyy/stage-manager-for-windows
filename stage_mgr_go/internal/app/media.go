@@ -138,7 +138,7 @@ func maximizedStillMatches(st *still, frame winapi.Rect) bool {
 		return false
 	}
 	w, h := st.fly.Size()
-	return absInt(w-int(frame.W())) <= 3 && absInt(h-int(frame.H())) <= 3
+	return maximizedCaptureAbsInt(w-int(frame.W())) <= 3 && maximizedCaptureAbsInt(h-int(frame.H())) <= 3
 }
 
 // preview takes the stills of the windows of a card the pointer rests on,

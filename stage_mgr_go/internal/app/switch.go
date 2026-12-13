@@ -41,15 +41,27 @@ func (a *App) start(r *switchRequest) {
 	// frame and still, then this request can calculate its poses from final
 	// geometry instead of animating from a transient rectangle or old image.
 	for _, w := range a.windows {
-		if slices.Contains(next, a.groupKey(w)) && a.snapAssistTimers[w.HWND] != nil {
-			debugf("switch waits for Snap Assist HWND=%x app=%q", w.HWND, a.groupKey(w))
-			after(170*time.Millisecond, func() {
-				if !a.quitting {
-					a.start(r)
-				}
-			})
-			return
+		app := a.groupKey(w)
+		if !slices.Contains(next, app) || a.snapAssistTimers[w.HWND] == nil {
+			continue
 		}
+		// Foreground follows Snap Assist before its still/geometry debounce
+		// completes. Expand the pending singleton request against the stage
+		// that was active before this window arrived; otherwise the delayed
+		// retry would commit the second window as a standalone stage, and the
+		// later join callback would see only that already-replaced stage.
+		if merged := snapAssistStageApps(a.heading(d), app); len(merged) > 0 {
+			debugf("switch includes Snap Assist HWND=%x app=%q in stage=%v", w.HWND, app, merged)
+			r.next = merged
+			next = merged
+		}
+		debugf("switch waits for Snap Assist HWND=%x app=%q", w.HWND, app)
+		after(170*time.Millisecond, func() {
+			if !a.quitting {
+				a.start(r)
+			}
+		})
+		return
 	}
 	// Snapshot the actual desktop order before any departing HWND is parked.
 	// The native Z order of parked windows is allowed to change afterwards.

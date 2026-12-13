@@ -1069,13 +1069,20 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		// the two native transitions cloaked so the intermediate normal frame
 		// is never presented to the user.
 		wasCloaked := winapi.IsCloaked(h)
-		if !wasCloaked && !winapi.SetCloaked(h, true) {
-			s.logRestoreTrace("maximized-cloak-failed", h, state, "cannot-hide-placement-transition")
-			return false
+		cloakedByUs := false
+		if !wasCloaked {
+			// DWM can reject DWMWA_CLOAK for an HWND that is in a native
+			// maximize/drag transition. Cloaking is only a visual safeguard;
+			// it must never prevent the actual restore, otherwise a failed
+			// cosmetic operation leaves the window parked off-screen forever.
+			cloakedByUs = winapi.SetCloaked(h, true)
+			if !cloakedByUs {
+				s.logRestoreTrace("maximized-cloak-unavailable", h, state, "continue-without-cloak")
+			}
 		}
 		revealed := false
 		defer func() {
-			if !wasCloaked && !revealed {
+			if cloakedByUs && !revealed {
 				winapi.SetCloaked(h, false)
 				winapi.DwmFlush()
 			}

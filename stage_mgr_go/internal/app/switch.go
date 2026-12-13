@@ -63,9 +63,12 @@ func (a *App) start(r *switchRequest) {
 		})
 		return
 	}
-	// Snapshot the actual desktop order before any departing HWND is parked.
-	// The native Z order of parked windows is allowed to change afterwards.
-	a.captureStageZOrder(d)
+	// A card carrying a drag-to-card restore transaction needs its exact
+	// live HWND order before parking. Ordinary stage/card switches retain
+	// the pre-rewrite ordering path.
+	if r.restoreHandles != nil {
+		a.captureStageZOrder(d)
+	}
 	a.updateParkingLayout()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
@@ -85,11 +88,6 @@ func (a *App) start(r *switchRequest) {
 		in := slices.Contains(next, g.app)
 		stays := in || !a.settings.HideInactive
 		for _, w := range g.windows {
-			if in && r.restoreHandles == nil {
-				if _, pendingRestore := a.dragRestore[w.HWND]; pendingRestore {
-					restoreOnPick = append(restoreOnPick, w)
-				}
-			}
 			_, aloft := air[w.HWND]
 			switch {
 			case a.hidden(w) && (in || aloft && stays):
@@ -709,6 +707,19 @@ func orderArrivingForCard(arriving []catalog.Window, order []winapi.HWND, focus 
 // pick puts the apps of a card on the stage, in place of those there.
 func (a *App) pick(d *display, s *set) {
 	if s == nil || len(s.windows) == 0 {
+		return
+	}
+	// Cards without an HWND captured by an actual drag keep the original
+	// card-pick path, including its established front-window selection.
+	hasDragRestore := false
+	for _, w := range s.windows {
+		if _, ok := a.dragRestore[w.HWND]; ok {
+			hasDragRestore = true
+			break
+		}
+	}
+	if !hasDragRestore {
+		a.switchStage(d, s.names(), s.front().HWND, true, false)
 		return
 	}
 	handles := cardWindowOrder(s, d.zOrder)

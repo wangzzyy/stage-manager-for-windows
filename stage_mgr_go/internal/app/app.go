@@ -526,7 +526,7 @@ func (a *App) captureMaximizedDragHint(h winapi.HWND, snapshot windowDragSnapsho
 	if tried := a.media.tried[h]; !tried.IsZero() && time.Since(tried) < 750*time.Millisecond {
 		return
 	}
-	if st := a.media.still(h); st != nil && st.fly != nil && time.Since(st.at) < 1500*time.Millisecond {
+	if st := a.media.still(h); maximizedStillMatches(st, snapshot.frame) && time.Since(st.at) < 1500*time.Millisecond {
 		return
 	}
 	a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond, nil)

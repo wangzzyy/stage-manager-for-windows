@@ -579,6 +579,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		// real HWND out of the compositor while it is moved to its parking spot.
 		protectWindowDuringHandoff := a.settings.HideInactive &&
 			(a.settings.DWMContinuousCorrection || state != nil && state.stateful())
+		cloakedForHandoff := false
 		suppressLiveWindow := func(phase string) {
 			if !protectWindowDuringHandoff {
 				return
@@ -600,6 +601,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				}
 				return
 			}
+			cloakedForHandoff = true
 			logWindowDragState(phase, w.HWND, started, state)
 		}
 		if cancelMove {
@@ -614,9 +616,10 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				if !winapi.CancelMoveSize(w.HWND) {
 					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
 					post(func() {
-						if a.handoffHidden[w.HWND] != (time.Time{}) {
+						if cloakedForHandoff {
 							winapi.SetCloaked(w.HWND, false)
 							delete(a.handoffHidden, w.HWND)
+							cloakedForHandoff = false
 						}
 						if alphaHidden {
 							winapi.RestoreTemporaryWindowAlpha(w.HWND)
@@ -629,7 +632,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				// Keep the DWM surface cloaked through modal-loop unwind and parking.
 				// Unlike SW_HIDE, DWM cloak is not reversed by the move loop and
 				// does not generate EVENT_OBJECT_HIDE.
-				if a.handoffHidden[w.HWND] != (time.Time{}) {
+				if cloakedForHandoff {
 					logWindowDragState("handoff/cancel-complete-cloaked", w.HWND, started, state)
 				}
 				post(func() { finish(liveWindow, liveFrame) })

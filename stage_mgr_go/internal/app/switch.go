@@ -71,7 +71,7 @@ func (a *App) start(r *switchRequest) {
 		// that was active before this window arrived; otherwise the delayed
 		// retry would commit the second window as a standalone stage, and the
 		// later join callback would see only that already-replaced stage.
-		if merged := snapAssistStageApps(a.heading(d), app); len(merged) > 0 {
+		if merged := snapAssistFollowedStageApps(a.heading(d), app, followed); len(merged) > 0 {
 			debugf("switch includes Snap Assist HWND=%x app=%q in stage=%v", w.HWND, app, merged)
 			r.next = merged
 			next = merged

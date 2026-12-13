@@ -704,6 +704,21 @@ func orderArrivingForCard(arriving []catalog.Window, order []winapi.HWND, focus 
 	})
 }
 
+// cardHasDragRestore reports whether a card owns a native restore
+// transaction created by an actual window-to-card drag. Stationary mode
+// hints alone must never opt an ordinary card pick into the drag restore path.
+func cardHasDragRestore(s *set, snapshots map[winapi.HWND]windowDragSnapshot) bool {
+	if s == nil || len(snapshots) == 0 {
+		return false
+	}
+	for _, w := range s.windows {
+		if _, ok := snapshots[w.HWND]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // pick puts the apps of a card on the stage, in place of those there.
 func (a *App) pick(d *display, s *set) {
 	if s == nil || len(s.windows) == 0 {
@@ -711,14 +726,7 @@ func (a *App) pick(d *display, s *set) {
 	}
 	// Cards without an HWND captured by an actual drag keep the original
 	// card-pick path, including its established front-window selection.
-	hasDragRestore := false
-	for _, w := range s.windows {
-		if _, ok := a.dragRestore[w.HWND]; ok {
-			hasDragRestore = true
-			break
-		}
-	}
-	if !hasDragRestore {
+	if !cardHasDragRestore(s, a.dragRestore) {
 		a.switchStage(d, s.names(), s.front().HWND, true, false)
 		return
 	}

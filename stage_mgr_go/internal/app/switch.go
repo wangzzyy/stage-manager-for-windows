@@ -63,12 +63,10 @@ func (a *App) start(r *switchRequest) {
 		})
 		return
 	}
-	// A card carrying a drag-to-card restore transaction needs its exact
-	// live HWND order before parking. Ordinary stage/card switches retain
-	// the pre-rewrite ordering path.
-	if r.restoreHandles != nil {
-		a.captureStageZOrder(d, r.restoreHandles)
-	}
+	// Capture the live desktop Z order before any departing HWND is parked.
+	// The snapshot is also the ordering authority for cards rebuilt later;
+	// parked EnumWindows order is not a reliable substitute.
+	a.captureStageZOrder(d)
 	a.updateParkingLayout()
 	sw.lap("list windows")
 	groups := a.groupsOf(d)
@@ -604,26 +602,25 @@ func (a *App) request(act action, d *display, s *set) {
 // captureStageZOrder remembers the live desktop stacking order for every
 // window currently shown on d. It must run before parking: EnumWindows order
 // after parking describes the parking operations, not the user's stage.
-func (a *App) captureStageZOrder(d *display, handles []winapi.HWND) {
-	if d == nil || len(handles) == 0 {
+// captureStageZOrder remembers the live desktop stacking order for every
+// visible window on d. It must run before parking: EnumWindows order after
+// parking describes the parking operations, not the user's stage.
+func (a *App) captureStageZOrder(d *display) {
+	if a == nil || d == nil {
 		return
 	}
 	if d.zOrder == nil {
 		d.zOrder = make(map[winapi.HWND]int)
 	}
-	selected := make(map[winapi.HWND]bool, len(handles))
-	for _, h := range handles {
-		selected[h] = true
-	}
 	var captured []catalog.Window
 	for _, w := range a.windows {
-		if !selected[w.HWND] || a.hidden(w) || a.displayOf(w) != d {
+		if a.hidden(w) || a.displayOf(w) != d {
 			continue
 		}
 		d.zOrder[w.HWND] = w.Z
 		captured = append(captured, w)
 	}
-	debugf("card z-order snapshot %s hwnds=%v", d.mon.Device, hwnds(captured))
+	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
 }
 
 // rememberMergedCardZOrder records the explicit source-then-target order

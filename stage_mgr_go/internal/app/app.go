@@ -450,17 +450,6 @@ func (a *App) parkWindow(h winapi.HWND, immediate bool) bool {
 			parked = a.park.ParkOnEdge(h, d.mon.Monitor, a.right(d))
 		}
 	}
-	// A stateful window can return from its card, lose its one-shot
-	// dragRestore ownership, and later leave the stage again. Reattach the
-	// stable native-mode hint to this new parking transaction so subsequent
-	// card returns do not degrade into an ordinary unpark.
-	if parked && a.park != nil {
-		if snapshot, ok := a.dragHints[h]; ok {
-			if state, stateful := dragRestoreStateForParking(snapshot, ok); stateful {
-				a.park.SetRestoreState(h, state)
-			}
-		}
-	}
 	return parked
 }
 
@@ -573,12 +562,13 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	a.captureMaximizedDragHint(h, snapshot)
 	if _, committed := a.dragRestore[h]; committed {
 		a.dragRestore[h] = snapshot
-	}
-	if a.park != nil {
-		if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
-			// Persist the original normal home and the newly settled snap
-			// cell together while the parking transaction still exists.
-			a.park.SetRestoreState(h, state)
+		if a.park != nil {
+			// Only an actual drag-to-card transaction owns native restore
+			// state. Stationary maximize/fullscreen hints are capture hints,
+			// not instructions for ordinary stage switching.
+			if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
+				a.park.SetRestoreState(h, state)
+			}
 		}
 	}
 	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parking_home=%v physically_parked=%v",
@@ -621,11 +611,6 @@ func (a *App) refreshDragHints() {
 				snapshot = preserveDragOrigin(snapshot, previous, hasPrevious, parkingHome, hasParkingHome)
 				a.dragHints[h] = snapshot
 				a.captureMaximizedDragHint(h, snapshot)
-				if a.park != nil {
-					if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
-						a.park.SetRestoreState(h, state)
-					}
-				}
 			}
 		} else if !physicallyParked {
 			delete(a.dragHints, h)

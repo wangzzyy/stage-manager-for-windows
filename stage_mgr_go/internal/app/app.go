@@ -945,6 +945,13 @@ func (a *App) displaysChanged() {
 func (a *App) initStage() {
 	a.windows = a.cat.Windows()
 	a.refreshDragHints()
+	// Preserve each display's live desktop order before initStage parks any
+	// inactive HWND. Later enumeration of parked windows is not authoritative.
+	for _, d := range a.displays {
+		if a.managed(d) {
+			a.captureStageZOrder(d)
+		}
+	}
 	a.updateParkingLayout()
 	now := time.Now()
 	fg := catalog.RootOwner(winapi.Foreground())

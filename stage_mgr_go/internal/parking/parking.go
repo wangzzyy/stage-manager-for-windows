@@ -1120,7 +1120,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			s.logRestoreTrace("maximized-placement-unverified", h, state, "native-maximize-frame-did-not-reach-target")
 			return false
 		}
-		if !wasCloaked {
+		if cloakedByUs {
 			if !winapi.SetCloaked(h, false) {
 				s.logRestoreTrace("maximized-uncloak-failed", h, state, "cannot-reveal-restored-window")
 				return false

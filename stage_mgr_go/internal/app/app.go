@@ -1203,6 +1203,12 @@ func (a *App) reparkEscaped() {
 	a.park.BeginEdgeZOrderBatch()
 	defer a.park.EndEdgeZOrderBatch()
 	for _, h := range escaped {
+		// Snap Assist has brought this HWND back to its complementary snap
+		// cell, but its debounced geometry/still transaction has not committed
+		// the new stage membership yet. Do not race it back into parking.
+		if a.snapAssistTimers[h] != nil {
+			continue
+		}
 		i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 		if i < 0 || h == fg || !a.settings.HideInactive {
 			continue

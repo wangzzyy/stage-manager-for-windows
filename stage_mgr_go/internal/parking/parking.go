@@ -1048,8 +1048,9 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 	// This isolates the landing/render path from Windows' maximize transition.
 	// During this experiment the HWND is visually maximized but remains in
 	// normal show state; revert this mapping after the comparison test.
+	testingMaximized := state.Mode == RestoreModeMaximized
 	restoreMode := state.Mode
-	if restoreMode == RestoreModeMaximized {
+	if testingMaximized {
 		restoreMode = RestoreModeSnapped
 		state.Rect = state.Frame
 	}
@@ -1122,6 +1123,24 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 				winapi.RestoreTemporaryWindowAlpha(h)
 			}
 			return false
+		}
+		if testingMaximized {
+			// The shared snapped landing deliberately uses SW_SHOWNORMAL so a
+			// snapped window keeps its ordinary-window semantics. For this
+			// experiment, reapply the captured native maximized show state only
+			// after the shared geometry landing has completed. This lets Windows
+			// restore the maximized frame/style while retaining NormalPosition
+			// for the next restore cycle.
+			maximizedPlacement := placement
+			maximizedPlacement.ShowCmd = 3 // SW_SHOWMAXIMIZED
+			if !winapi.SetWindowPlacementSnapshot(h, maximizedPlacement) {
+				s.logRestoreTrace("maximized-test-state-failed", h, state, "SetWindowPlacement=false")
+				if temporaryAlpha {
+					winapi.RestoreTemporaryWindowAlpha(h)
+				}
+				return false
+			}
+			s.logRestoreTrace("maximized-test-state-applied", h, state, "ShowCmd=SW_SHOWMAXIMIZED")
 		}
 		if temporaryAlpha {
 			winapi.DwmFlush()

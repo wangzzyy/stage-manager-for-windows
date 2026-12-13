@@ -131,6 +131,16 @@ func (m *media) invalidate(h winapi.HWND) {
 
 func (m *media) still(h winapi.HWND) *still { return m.stills[h] }
 
+// maximizedStillMatches prevents a recent normal-sized preview from being
+// reused as the full-screen flight image for a maximized window.
+func maximizedStillMatches(st *still, frame winapi.Rect) bool {
+	if st == nil || st.fly == nil || frame.Empty() {
+		return false
+	}
+	w, h := st.fly.Size()
+	return absInt(w-int(frame.W())) <= 3 && absInt(h-int(frame.H())) <= 3
+}
+
 // preview takes the stills of the windows of a card the pointer rests on,
 // at the size the windows show: a switch may follow, and a flight is only
 // as sharp as the picture it draws. It runs while the pointer is on the

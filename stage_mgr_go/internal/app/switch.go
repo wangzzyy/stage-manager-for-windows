@@ -636,24 +636,30 @@ func rememberMergedCardZOrder(d *display, source, target *set) {
 	if d.zOrder == nil {
 		d.zOrder = make(map[winapi.HWND]int)
 	}
-	rank := 0
-	seen := make(map[winapi.HWND]bool, len(source.windows)+len(target.windows))
+	for rank, h := range mergedCardWindowOrder(d, source, target) {
+		d.zOrder[h] = rank
+	}
+}
+
+// mergedCardWindowOrder is the single source of truth for both the native
+// merge operation and its saved logical order: source first, then target,
+// preserving each card's captured live front-to-back order.
+func mergedCardWindowOrder(d *display, source, target *set) []winapi.HWND {
+	if d == nil || source == nil || target == nil {
+		return nil
+	}
+	ordered := make([]winapi.HWND, 0, len(source.windows)+len(target.windows))
+	seen := make(map[winapi.HWND]bool, cap(ordered))
 	for _, card := range []*set{source, target} {
-		// A set's windows slice is a membership/layout representation, not
-		// necessarily its established native stacking order. This matters
-		// when the target is itself the result of an earlier merge: newSet
-		// groups windows by app, which can differ from the saved cross-app
-		// Z order. Preserve each card's existing order before concatenating
-		// the source block and target block into the new merged card.
 		for _, h := range cardWindowOrder(card, d.zOrder) {
 			if h == 0 || seen[h] {
 				continue
 			}
 			seen[h] = true
-			d.zOrder[h] = rank
-			rank++
+			ordered = append(ordered, h)
 		}
 	}
+	return ordered
 }
 
 // cardWindowOrder returns a card's HWNDs in the last captured live desktop

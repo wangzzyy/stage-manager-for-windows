@@ -573,35 +573,39 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		}
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
-		if cancelMove {
-			// Stateful windows (maximized/snapped/fullscreen) can be restored
-			// by Windows as its modal move loop unwinds. DWM-cloak the HWND
-			// after the flight has presented its covering frame, then cancel
-			// and park it while cloaked. Unlike SW_HIDE, cloaking does not
-			// emit an accessibility hide event that apps may treat as closing.
-			cloakForHandoff := state != nil && state.stateful() && a.settings.HideInactive
-			if cloakForHandoff {
-				if a.handoffHidden == nil {
-					a.handoffHidden = make(map[winapi.HWND]time.Time)
-				}
-				a.handoffHidden[w.HWND] = time.Now()
-				if !winapi.SetCloaked(w.HWND, true) {
-					// Some stateful top-level windows reject DWM cloak. Fall back
-					// to a temporary WS_EX_LAYERED alpha of zero when the window
-					// was not already layered; this hides the live surface without
-					// changing Win32 visibility or sending a hide accessibility event.
-					delete(a.handoffHidden, w.HWND)
-					cloakForHandoff = false
-					if winapi.SetTemporaryWindowAlpha(w.HWND, 0) {
-						alphaHidden = true
-						debugf("drag into card: DWM-cloak failed; using temporary layered alpha for stateful HWND %v", w.HWND)
-					} else {
-						debugf("drag into card: DWM-cloak and layered-alpha fallback failed for stateful HWND %v; continuing handoff without visual suppression", w.HWND)
-					}
-				} else {
-					logWindowDragState("handoff/cloaked-before-cancel", w.HWND, started, state)
-				}
+		// Stateful windows need protection while Windows unwinds their native
+		// move loop. With live card-content correction enabled, ordinary
+		// windows use the same protected parking transaction as well: keep the
+		// real HWND out of the compositor while it is moved to its parking spot.
+		protectWindowDuringHandoff := a.settings.HideInactive &&
+			(a.settings.DWMContinuousCorrection || state != nil && state.stateful())
+		suppressLiveWindow := func(phase string) {
+			if !protectWindowDuringHandoff {
+				return
 			}
+			if a.handoffHidden == nil {
+				a.handoffHidden = make(map[winapi.HWND]time.Time)
+			}
+			a.handoffHidden[w.HWND] = time.Now()
+			if !winapi.SetCloaked(w.HWND, true) {
+				// Some top-level windows reject DWM cloak. Fall back to a
+				// temporary layered alpha of zero without changing Win32
+				// visibility or sending an accessibility hide event.
+				delete(a.handoffHidden, w.HWND)
+				if winapi.SetTemporaryWindowAlpha(w.HWND, 0) {
+					alphaHidden = true
+					debugf("drag into card: DWM-cloak failed; using temporary layered alpha for HWND %v", w.HWND)
+				} else {
+					debugf("drag into card: DWM-cloak and layered-alpha fallback failed for HWND %v; continuing handoff without visual suppression", w.HWND)
+				}
+				return
+			}
+			logWindowDragState(phase, w.HWND, started, state)
+		}
+		if cancelMove {
+			// The flight has already drawn over the source HWND. Suppress the
+			// live surface before asking Windows to unwind its modal move loop.
+			suppressLiveWindow("handoff/cloaked-before-cancel")
 			logWindowDragState("handoff/cancel-request", w.HWND, started, state)
 			// CancelMoveSize polls the owning GUI thread for up to 700 ms.
 			// Keep that wait off the UI thread; the flight holds its final
@@ -632,6 +636,11 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			}()
 			return
 		}
+		// A release after the native move loop has ended still follows the
+		// same protected parking sequence when live card correction is on.
+		// The flight owns the source visually, so cloak only at this handoff
+		// boundary and reveal again after parking has completed.
+		suppressLiveWindow("handoff/cloaked-before-park")
 		finish(liveWindow, liveFrame)
 	}
 	// Switch the model first so refresh lays out the destination card. The

@@ -29,42 +29,36 @@ func (a *App) hookEvents() {
 	)
 }
 
-// snapAssistStageApps adds a newly selected Snap Assist app to the current
-// stage. Returning nil means there is no stage to join or the app is already
-// part of it.
-func snapAssistStageApps(current []string, app string) []string {
-	if len(current) == 0 || app == "" || slices.Contains(current, app) {
-		return nil
-	}
-	return append(slices.Clone(current), app)
-}
-
-// joinSnapAssistWindowToStage adopts the second snapped window into the
-// existing stage. It is deliberately limited to windows with a captured
-// snapped hint: ordinary location changes must not silently change stages.
-func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) {
-	if a == nil || a.busy || a.quitting || a.drag != nil {
+// scheduleSnapAssistHint waits for the Shell's complementary Snap Layout to
+// settle. LOCATIONCHANGE can arrive for intermediate rectangles; capturing
+// the first one permanently poisons both the card origin and native restore.
+func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
+	if a == nil || h == 0 {
 		return
 	}
-	snapshot, ok := a.dragHints[h]
-	if !ok || snapshot.mode != windowDragSnapped {
-		return
+	if a.snapAssistTimers == nil {
+		a.snapAssistTimers = make(map[winapi.HWND]*time.Timer)
 	}
-	wi := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
-	if wi < 0 {
-		return
+	if timer := a.snapAssistTimers[h]; timer != nil {
+		timer.Stop()
 	}
-	d := a.displayByHandle(winapi.MonitorFromRect(snapshot.frame))
-	if d == nil || !a.managed(d) {
-		return
-	}
-	app := a.groupKey(a.windows[wi])
-	next := snapAssistStageApps(d.model.Stage(), app)
-	if len(next) == 0 {
-		return
-	}
-	debugf("snap assist: join hwnd=%x app=%q to stage=%v on %s", h, app, next, d.mon.Device)
-	a.switchStage(d, next, h, false, false)
+	a.snapAssistTimers[h] = after(140*time.Millisecond, func() {
+		delete(a.snapAssistTimers, h)
+		if a.quitting || !winapi.IsWindow(h) {
+			return
+		}
+		a.windows = a.cat.Windows()
+		if !a.rememberDragHint(h) {
+			return
+		}
+		// A still captured before Snap Assist belongs to the old content or
+		// old client size. Force the next card pick to use the settled HWND.
+		if a.media != nil {
+			a.media.invalidate(h)
+			a.media.capture([]winapi.HWND{h}, false, false, 700*time.Millisecond, a.redraw)
+		}
+		a.refreshSoon()
+	})
 }
 
 // syncWinTab takes Win+Tab from Task View for the overview while the
@@ -130,6 +124,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			return
 		}
 		delete(a.handoffHidden, h)
+		if timer := a.snapAssistTimers[h]; timer != nil {
+			timer.Stop()
+			delete(a.snapAssistTimers, h)
+		}
 		delete(a.dragRestore, h)
 		delete(a.dragHints, h)
 		delete(a.activeWindowHandoffs, h)
@@ -161,21 +159,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
 		} else if winapi.Root(h) == h {
-			// Snap Assist applies the complementary layout to the clicked
-			// window without starting a native move loop for that HWND.
-			// Capture its snapped geometry now so a later drag uses the same
-			// stateful card handoff and original-home restoration as the first one.
-			wasParked := a.park != nil && a.park.HasParkingRecord(h)
-			if a.rememberDragHint(h) {
-				// A window selected from Stage Manager's parked set belongs to
-				// the same Snap Assist pair as the live stage window. Join it to
-				// the stage now; when that stage leaves, it becomes one merged card.
-				if wasParked {
-					a.joinSnapAssistWindowToStage(h)
-				}
-				// The catalog may have enumerated the window just before Snap
-				// Assist committed its final bounds. Re-enumerate so the hint
-				// survives refreshDragHints' live-window reconciliation.
+			// Snap Assist's second window stays in its own stage/card. Its
+			// location events are debounced because the Shell can report an
+			// intermediate rectangle before the complementary snap cell lands.
+			if a.park != nil && a.park.HasParkingRecord(h) {
+				a.scheduleSnapAssistHint(h)
+			} else if a.rememberDragHint(h) {
 				a.refreshSoon()
 			}
 		}

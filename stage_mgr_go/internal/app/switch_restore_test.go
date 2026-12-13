@@ -116,3 +116,24 @@ func TestRememberMergedCardZOrderPreservesEachCardsSavedOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestCardHasDragRestoreOnlyForOwnedWindowTransactions(t *testing.T) {
+	const (
+		ordinary winapi.HWND = 10
+		dragged  winapi.HWND = 20
+	)
+	card := &set{windows: []catalog.Window{{HWND: ordinary}, {HWND: dragged}}}
+	if cardHasDragRestore(card, nil) {
+		t.Fatal("ordinary card unexpectedly selected drag restore path")
+	}
+	if cardHasDragRestore(card, map[winapi.HWND]windowDragSnapshot{
+		ordinary: {mode: windowDragFullscreen},
+	}) {
+		t.Fatal("stationary fullscreen hint unexpectedly selected drag restore path")
+	}
+	if !cardHasDragRestore(card, map[winapi.HWND]windowDragSnapshot{
+		dragged: {mode: windowDragMaximized},
+	}) {
+		t.Fatal("card with a committed drag restore transaction was not recognized")
+	}
+}

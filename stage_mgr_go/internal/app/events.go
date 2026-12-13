@@ -29,6 +29,46 @@ func (a *App) hookEvents() {
 	)
 }
 
+// snapAssistStageApps appends a Snap Assist window's app to the stage it
+// complements. An empty stage is not a merge target; an app already on the
+// stage needs no switch.
+func snapAssistStageApps(current []string, app string) []string {
+	if len(current) == 0 || app == "" || slices.Contains(current, app) {
+		return nil
+	}
+	next := slices.Clone(current)
+	return append(next, app)
+}
+
+// joinSnapAssistWindowToStage makes the second snapped window a member of
+// the first window's stage. The HWND keeps its own dragRestore snapshot, so
+// the merged card still restores every window's native placement separately.
+func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) bool {
+	if a == nil || h == 0 {
+		return false
+	}
+	snapshot, ok := a.dragHints[h]
+	if !ok || snapshot.mode != windowDragSnapped {
+		return false
+	}
+	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+	if i < 0 {
+		return false
+	}
+	w := a.windows[i]
+	d := a.displayOf(w)
+	if d == nil || !a.managed(d) {
+		return false
+	}
+	next := snapAssistStageApps(a.heading(d), a.groupKey(w))
+	if len(next) == 0 {
+		return false
+	}
+	debugf("Snap Assist joins hwnd=%x app=%q to stage=%v", h, a.groupKey(w), next)
+	a.switchStage(d, next, h, true, false)
+	return true
+}
+
 // scheduleSnapAssistHint waits for the Shell's complementary Snap Layout to
 // settle. LOCATIONCHANGE can arrive for intermediate rectangles; capturing
 // the first one permanently poisons both the card origin and native restore.
@@ -58,14 +98,21 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 			delete(a.snapAssistTimers, h)
 			return
 		}
+		// Promote this explicit Snap Assist placement into the same
+		// per-HWND restore transaction used by dragged snapped cards.
+		snapshot := a.dragHints[h]
+		if snapshot.mode == windowDragSnapped {
+			a.dragRestore[h] = snapshot
+		}
 		if a.settings.DWMContinuousCorrection {
 			a.parkingLayoutDirty = true
 		}
 		// A still captured before Snap Assist belongs to the old content or
-		// old client size. Keep the switch deferred until the replacement
+		// old client size. Keep the merge deferred until the replacement
 		// capture has actually completed, not merely until it was requested.
 		if a.media == nil {
 			delete(a.snapAssistTimers, h)
+			a.joinSnapAssistWindowToStage(h)
 			a.refreshSoon()
 			return
 		}
@@ -74,6 +121,7 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 			if a.snapAssistTimers[h] == timer {
 				delete(a.snapAssistTimers, h)
 				a.redraw()
+				a.joinSnapAssistWindowToStage(h)
 				a.refreshSoon()
 			}
 		}

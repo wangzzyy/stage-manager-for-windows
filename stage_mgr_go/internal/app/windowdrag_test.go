@@ -230,7 +230,7 @@ func TestUsesStatefulCardHandoffForSnappedWindows(t *testing.T) {
 	}
 }
 
-func TestDragRestoreStateForParkingRetainsStatefulMode(t *testing.T) {
+func TestCommittedDragRestoreStateRetainsStatefulMode(t *testing.T) {
 	base := windowDragSnapshot{
 		mode: windowDragSnapped,
 		snap: winapi.Rect{Left: 960, Right: 1920, Bottom: 1080},
@@ -238,7 +238,7 @@ func TestDragRestoreStateForParkingRetainsStatefulMode(t *testing.T) {
 	}
 	state, ok := dragRestoreStateForParking(base, true)
 	if !ok {
-		t.Fatal("stateful snapshot was not attached to the next parking transaction")
+		t.Fatal("committed stateful snapshot did not produce a parking restore record")
 	}
 	if state.Mode != parking.RestoreModeSnapped || state.Rect != base.snap {
 		t.Fatalf("parking state = %+v, want snapped rect %+v", state, base.snap)

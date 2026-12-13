@@ -137,3 +137,27 @@ func TestCardHasDragRestoreOnlyForOwnedWindowTransactions(t *testing.T) {
 		t.Fatal("card with a committed drag restore transaction was not recognized")
 	}
 }
+
+func TestOrdinarySwitchKeepsActivationFirstOrdering(t *testing.T) {
+	const (
+		front winapi.HWND = 101
+		focus winapi.HWND = 202
+	)
+	arriving := []catalog.Window{
+		{HWND: front, Z: 0},
+		{HWND: focus, Z: 1},
+	}
+	sortArrivingForOrdinarySwitch(arriving, focus, true)
+	if arriving[0].HWND != focus || arriving[1].HWND != front {
+		t.Fatalf("activation-first order = %v, want [%x %x]", hwnds(arriving), focus, front)
+	}
+
+	arriving = []catalog.Window{
+		{HWND: focus, Z: 1},
+		{HWND: front, Z: 0},
+	}
+	sortArrivingForOrdinarySwitch(arriving, focus, false)
+	if arriving[0].HWND != front || arriving[1].HWND != focus {
+		t.Fatalf("non-activating order = %v, want [%x %x]", hwnds(arriving), front, focus)
+	}
+}

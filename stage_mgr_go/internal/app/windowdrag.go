@@ -104,16 +104,6 @@ func preserveDragOrigin(current, previous windowDragSnapshot, hasPrevious bool, 
 	return current
 }
 
-func statefulCardFrame(restore windowDragSnapshot, hasRestore bool, hint windowDragSnapshot, hasHint bool) (winapi.Rect, bool) {
-	if hasRestore && !restore.frame.Empty() {
-		return restore.frame, true
-	}
-	if hasHint && hint.stateful() && !hint.frame.Empty() {
-		return hint.frame, true
-	}
-	return winapi.Rect{}, false
-}
-
 func (s windowDragSnapshot) withHome(home winapi.Rect) windowDragSnapshot {
 	if home.Empty() {
 		return s

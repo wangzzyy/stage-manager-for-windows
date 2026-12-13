@@ -17,19 +17,40 @@ import (
 // animation of its own: the leaving windows fade where they are, under
 // it, rather than fly over it, and their cards slide into the strip.
 func (a *App) switchStage(d *display, next []string, focus winapi.HWND, activate, followed bool) {
-	a.start(&switchRequest{d: d, next: next, focus: focus, activate: activate, followed: followed})
+	if d != nil {
+		debugf("switchStage call display=%s requested_next=%v focus=%x activate=%v followed=%v current_stage=%v heading=%v busy=%v",
+			d.mon.Device, slices.Clone(next), focus, activate, followed, d.model.Stage(), a.heading(d), a.busy)
+	}
+	a.start(&switchRequest{d: d, next: slices.Clone(next), focus: focus, activate: activate, followed: followed})
 }
 
 // start carries out a switch request, or, while another switch runs, has it
 // take over from that one.
 func (a *App) start(r *switchRequest) {
 	d, next, focus, activate, followed := r.d, r.next, r.focus, r.activate, r.followed
+	if d != nil {
+		var runningNext, previousQueued []string
+		if a.running != nil && a.running.d == d {
+			runningNext = slices.Clone(a.running.next)
+		}
+		if previous := a.queued[d]; previous != nil {
+			previousQueued = slices.Clone(previous.next)
+		}
+		debugf("switch request begin id=%p display=%s next=%v focus=%x activate=%v followed=%v restore_handles=%v current_stage=%v heading=%v busy=%v running_id=%p running_next=%v previous_queued=%v",
+			r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
+			d.model.Stage(), a.heading(d), a.busy, a.running, runningNext, previousQueued)
+	}
 	if !a.managed(d) {
+		debugf("switch request ignored id=%p: display is not managed", r)
 		return
 	}
 	if a.busy {
 		// A click does not wait for the switch running to end: it takes
 		// over, and the windows in the air turn where they are, as on macOS.
+		previous := a.queued[d]
+		debugf("switch request queued id=%p display=%s replacing_queued_id=%p replacing_next=%v running_id=%p running_next=%v requested_next=%v",
+			r, d.mon.Device, previous, func() []string { if previous != nil { return slices.Clone(previous.next) }; return nil }(),
+			a.running, func() []string { if a.running != nil { return slices.Clone(a.running.next) }; return nil }(), slices.Clone(next))
 		a.queued[d] = r
 		a.flights.interrupt(d)
 		return

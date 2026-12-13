@@ -1065,9 +1065,9 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		// physical frame is parked off-screen. Re-applying SW_SHOWMAXIMIZED
 		// alone is then a no-op for geometry on some windows: Windows keeps the
 		// old maximized frame. First ask Windows to apply the saved normal
-		// placement, then maximize from that on-screen normal position. Keep
-		// the two native transitions cloaked so the intermediate normal frame
-		// is never presented to the user.
+		// placement, then maximize from that on-screen normal position. Suppress
+		// composition during both native transitions when the window supports
+		// DWM cloaking or temporary uniform alpha.
 		wasCloaked := winapi.IsCloaked(h)
 		cloakedByUs := false
 		temporaryAlpha := false

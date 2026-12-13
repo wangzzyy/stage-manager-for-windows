@@ -517,6 +517,21 @@ func dragHintCandidate(frame winapi.Rect, monitor winapi.Monitor, style uint32, 
 		(frameCovers(frame, monitor.Monitor) && style&wsCaption == 0)
 }
 
+// captureMaximizedDragHint keeps a validated full-work-area still ready
+// before Windows converts a maximized caption drag into a normal-sized HWND.
+func (a *App) captureMaximizedDragHint(h winapi.HWND, snapshot windowDragSnapshot) {
+	if a == nil || a.media == nil || snapshot.mode != windowDragMaximized || snapshot.frame.Empty() || a.media.pending[h] {
+		return
+	}
+	if tried := a.media.tried[h]; !tried.IsZero() && time.Since(tried) < 750*time.Millisecond {
+		return
+	}
+	if st := a.media.still(h); st != nil && st.fly != nil && time.Since(st.at) < 1500*time.Millisecond {
+		return
+	}
+	a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond, nil)
+}
+
 // rememberDragHint snapshots a window after Windows changes its geometry
 // outside a native move loop. Snap Assist's second, clicked window commonly
 // receives only LOCATIONCHANGE notifications, not MOVE-SIZE-START.
@@ -555,6 +570,7 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 		a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 	}
 	a.dragHints[h] = snapshot
+	a.captureMaximizedDragHint(h, snapshot)
 	if _, committed := a.dragRestore[h]; committed {
 		a.dragRestore[h] = snapshot
 	}
@@ -604,6 +620,7 @@ func (a *App) refreshDragHints() {
 			if snapshot := captureWindowDragSnapshot(h); snapshot.stateful() {
 				snapshot = preserveDragOrigin(snapshot, previous, hasPrevious, parkingHome, hasParkingHome)
 				a.dragHints[h] = snapshot
+				a.captureMaximizedDragHint(h, snapshot)
 				if a.park != nil {
 					if state, stateful := dragRestoreStateForParking(snapshot, true); stateful {
 						a.park.SetRestoreState(h, state)

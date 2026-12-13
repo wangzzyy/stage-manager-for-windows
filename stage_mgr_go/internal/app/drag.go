@@ -80,10 +80,15 @@ func (a *App) startDrag(h winapi.HWND) {
 	// PrintWindow pipeline before the native move loop can normalize it.
 	if snapshot.stateful() && a.media != nil && snapshot.frame.H() > 0 {
 		if snapshot.mode == windowDragMaximized {
-			// A maximized HWND can be transiently restored to its normal
-			// rectangle as the native caption loop starts. Require the saved
-			// work-area dimensions and a stable pair of PrintWindow frames.
-			a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond, nil)
+			// The full-size still is normally prewarmed while the window is
+			// stationary. Do not supersede an in-flight or recently validated
+			// capture after Windows has already restored the live drag HWND.
+			if !a.media.pending[h] {
+				st := a.media.still(h)
+				if st == nil || st.fly == nil || time.Since(st.at) >= 1500*time.Millisecond {
+					a.media.captureMaximizedFrame(h, snapshot.frame, 700*time.Millisecond, nil)
+				}
+			}
 		} else {
 			a.media.captureAtHeight(h, int(snapshot.frame.H()), 700*time.Millisecond)
 		}

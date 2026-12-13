@@ -1076,10 +1076,13 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	fade := 1 - ghost*(1-float32(a.settings.StagedOpacity))
 	gray := ghost * float32(a.settings.StagedGray)
 	iconOp *= 1 - ghost*(1-float32(a.settings.StagedOpacity))/2
-	// Tilted cards retain the original angle-threshold DWM policy. Only
-	// flat cards use the TiltSpeed-controlled hover delay before going live.
+	// Flat cards with continuous correction are live immediately below:
+	// their thumbnail blend is forced to 1, so arming the hover timer here
+	// only schedules a redundant repaint and cannot affect visibility.
+	// Other flat-card modes retain the original hover delay.
 	flatMode := a.settings.Tilt == 0
-	if flatMode && live {
+	flatAlwaysLive := a.settings.DWMContinuousCorrection && flatMode
+	if flatMode && live && !flatAlwaysLive {
 		st.thumbDelayActive = true
 		if !st.thumbDelayReady && st.thumbDelayTimer == nil {
 			st.thumbDelayGeneration++
@@ -1111,7 +1114,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if !dwmSuppressed {
 		st.dwmSuppressedUntil = time.Time{}
 	}
-	flatAlwaysLive := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0
 	thumbTarget := cardThumbnailBlendTarget(tilt, restTilt)
 	if flatMode {
 		thumbTarget = cardThumbnailFlatBlendTarget(st.thumbDelayReady)

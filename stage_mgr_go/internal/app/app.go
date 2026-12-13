@@ -626,10 +626,11 @@ func (a *App) refreshDragHints() {
 // home returns where a window shows when it is on the stage.
 func (a *App) home(w catalog.Window) winapi.Rect {
 	if a != nil {
-		restore, hasRestore := a.dragRestore[w.HWND]
-		hint, hasHint := a.dragHints[w.HWND]
-		if frame, ok := statefulCardFrame(restore, hasRestore, hint, hasHint); ok {
-			return frame
+		// A stationary drag hint is not a committed card transaction.
+		// Only a window actually dragged into a card may override the
+		// ordinary live/parking home used by stage switching.
+		if restore, ok := a.dragRestore[w.HWND]; ok && !restore.frame.Empty() {
+			return restore.frame
 		}
 	}
 	var parkedHome winapi.Rect

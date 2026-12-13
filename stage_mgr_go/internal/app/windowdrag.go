@@ -87,6 +87,33 @@ func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 	return s
 }
 
+// preserveDragOrigin keeps the pre-parking normal home/placement while
+// accepting the newly settled visible frame and snap cell from Snap Assist.
+func preserveDragOrigin(current, previous windowDragSnapshot, hasPrevious bool, parkingHome winapi.Rect, hasParkingHome bool) windowDragSnapshot {
+	if hasPrevious {
+		current.home = previous.home
+		current.placement = previous.placement
+		current.placementValid = previous.placementValid
+		current.toolWindow = previous.toolWindow
+	} else if hasParkingHome {
+		current = current.withHome(parkingHome)
+	}
+	if current.placementValid && !current.home.Empty() {
+		current.placement.NormalPosition = placementWorkspaceRect(current.home, current.monitor, current.toolWindow)
+	}
+	return current
+}
+
+func statefulCardFrame(restore windowDragSnapshot, hasRestore bool, hint windowDragSnapshot, hasHint bool) (winapi.Rect, bool) {
+	if hasRestore && !restore.frame.Empty() {
+		return restore.frame, true
+	}
+	if hasHint && hint.stateful() && !hint.frame.Empty() {
+		return hint.frame, true
+	}
+	return winapi.Rect{}, false
+}
+
 func (s windowDragSnapshot) withHome(home winapi.Rect) windowDragSnapshot {
 	if home.Empty() {
 		return s

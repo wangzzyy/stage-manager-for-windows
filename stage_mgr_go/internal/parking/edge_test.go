@@ -90,25 +90,30 @@ func TestEdgeSpotForUsesLiveWidthWithCachedVerticalRank(t *testing.T) {
 
 func TestEdgeSpotForKeepsCachedXWhenLiveWindowShrinks(t *testing.T) {
 	display := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
-	// Snap Assist changes this HWND from its cached 1317px home width to
-	// a 976px half-screen cell. Recomputing X from the narrower live frame
-	// would put its right edge at +2px, overlapping the taskbar edge region.
+	// Snap Assist changes this HWND from its original 1317px home width to
+	// a 976px half-screen cell. The cached layout may already have been
+	// rebuilt from that transient cell, but the escaped record still owns
+	// the pre-Snap Assist home and parking position.
 	home := winapi.Rect{Left: -8, Top: 15, Right: 968, Bottom: 1103}
+	previousHome := winapi.Rect{Left: 439, Top: 68, Right: 1756, Bottom: 851}
 	h := winapi.HWND(2)
-	cached := winapi.Point{X: -1315, Y: 15}
+	want := winapi.Point{X: -1315, Y: 15}
 	s := &Service{
 		edgeLayout: map[winapi.HWND]edgeSlot{
 			h: {
-				home:  winapi.Rect{Left: 439, Top: 68, Right: 1756, Bottom: 851},
-				spot:  cached,
+				home:  home, // layout refreshed from the transient snapped size
+				spot:  winapi.Point{X: -974, Y: 15},
 				group: edgeGroupKey{display: display, right: false},
 			},
+		},
+		escaped: map[winapi.HWND]parked{
+			h: {Home: previousHome, Spot: want},
 		},
 	}
 
 	spot := s.edgeSpotFor(h, home, display, false)
-	if spot != cached {
-		t.Fatalf("edgeSpotFor = %+v, want cached slot %+v", spot, cached)
+	if spot != want {
+		t.Fatalf("edgeSpotFor = %+v, want pre-escape edge %+v", spot, want)
 	}
 	if right := spot.X + home.W(); right >= display.Left {
 		t.Fatalf("narrowed window still intersects the display: right edge = %d", right)

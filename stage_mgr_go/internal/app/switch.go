@@ -358,6 +358,7 @@ type handover struct {
 	d                   *display
 	departing, arriving []catalog.Window
 	restoreOnPick       []catalog.Window
+	deferredPark        []catalog.Window // foreground windows stay visible until the arriving focus takes over
 	focus               winapi.HWND
 	activate            bool
 	early               bool
@@ -371,7 +372,16 @@ type handover struct {
 func (h *handover) takeOff() {
 	h.a.park.BeginEdgeZOrderBatch()
 	defer h.a.park.EndEdgeZOrderBatch()
+	foregroundRoot := catalog.RootOwner(winapi.Foreground())
 	for _, w := range h.departing {
+		// Moving the foreground HWND off-screen leaves Explorer with no
+		// foreground window covering the auto-hide taskbar. Keep that HWND
+		// on-screen until the arriving window has actually taken foreground.
+		if h.activate && h.focus != 0 && w.HWND == foregroundRoot {
+			h.deferredPark = append(h.deferredPark, w)
+			debugf("stage park deferred foreground hwnd=%x focus=%x", w.HWND, h.focus)
+			continue
+		}
 		before := winapi.WindowRect(w.HWND)
 		cursor := winapi.Cursor()
 		foreground := winapi.Foreground()
@@ -461,6 +471,9 @@ func (h *handover) land() {
 		ok := winapi.Activate(h.focus)
 		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
 	}
+	if len(h.deferredPark) > 0 {
+		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })
+	}
 	after(700*time.Millisecond, func() {
 		for _, w := range returning {
 			if winapi.IsWindow(w.HWND) {
@@ -468,6 +481,37 @@ func (h *handover) land() {
 			}
 		}
 	})
+}
+
+// parkDeferredForeground parks the former foreground window only after
+// the newly selected HWND has taken foreground. Parking the old foreground
+// first can leave the desktop without a foreground frame over an auto-hide
+// taskbar, causing Explorer to reveal it during the flight handoff.
+func (h *handover) parkDeferredForeground(attempt int) {
+	if len(h.deferredPark) == 0 {
+		return
+	}
+	foreground := catalog.RootOwner(winapi.Foreground())
+	if foreground != h.focus {
+		if attempt < 20 {
+			after(25*time.Millisecond, func() { h.parkDeferredForeground(attempt + 1) })
+			return
+		}
+		debugf("stage park deferred foreground abandoned focus=%x foreground=%x windows=%v",
+			h.focus, foreground, hwnds(h.deferredPark))
+		return
+	}
+	h.a.park.BeginEdgeZOrderBatch()
+	defer h.a.park.EndEdgeZOrderBatch()
+	for _, w := range h.deferredPark {
+		if !winapi.IsWindow(w.HWND) || h.a.park.IsParked(w.HWND) {
+			continue
+		}
+		parked := h.a.parkWindow(w.HWND, false)
+		debugf("stage park deferred foreground hwnd=%x parked=%v rect=%+v foreground=%x",
+			w.HWND, parked, winapi.WindowRect(w.HWND), foreground)
+	}
+	h.deferredPark = nil
 }
 
 // restoreCardWindowMode completes the single native-mode restore transaction

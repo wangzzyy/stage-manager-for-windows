@@ -16,6 +16,13 @@ import (
 // has the system already showing the window they went to, often with an
 // animation of its own: the leaving windows fade where they are, under
 // it, rather than fly over it, and their cards slide into the strip.
+// switchShouldInterrupt reports whether a queued request must take over the
+// current flight immediately. Card picks can wait for a clean landing; a
+// system-followed switch cannot, because Windows has already changed focus.
+func switchShouldInterrupt(r *switchRequest) bool {
+	return r != nil && r.followed
+}
+
 func (a *App) switchStage(d *display, next []string, focus winapi.HWND, activate, followed bool) {
 	if d != nil {
 		debugf("switchStage call display=%s requested_next=%v focus=%x activate=%v followed=%v current_stage=%v heading=%v busy=%v",
@@ -45,14 +52,19 @@ func (a *App) start(r *switchRequest) {
 		return
 	}
 	if a.busy {
-		// A click does not wait for the switch running to end: it takes
-		// over, and the windows in the air turn where they are, as on macOS.
+		// Keep only the latest request. A user-picked card waits for the
+		// current flight to land; interrupting it on every quick click makes
+		// the layer repeatedly stop and restart. System-followed switches
+		// still take over immediately because the foreground has already
+		// moved outside Stage Manager.
 		previous := a.queued[d]
-		debugf("switch request queued id=%p display=%s replacing_queued_id=%p replacing_next=%v running_id=%p running_next=%v requested_next=%v",
+		debugf("switch request queued id=%p display=%s replacing_queued_id=%p replacing_next=%v running_id=%p running_next=%v requested_next=%v interrupt=%v",
 			r, d.mon.Device, previous, func() []string { if previous != nil { return slices.Clone(previous.next) }; return nil }(),
-			a.running, func() []string { if a.running != nil { return slices.Clone(a.running.next) }; return nil }(), slices.Clone(next))
+			a.running, func() []string { if a.running != nil { return slices.Clone(a.running.next) }; return nil }(), slices.Clone(next), switchShouldInterrupt(r))
 		a.queued[d] = r
-		a.flights.interrupt(d)
+		if switchShouldInterrupt(r) {
+			a.flights.interrupt(d)
+		}
 		return
 	}
 	sw := newStopwatch()

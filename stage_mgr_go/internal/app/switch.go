@@ -379,7 +379,20 @@ func (h *handover) takeOff() {
 		// on-screen until the arriving window has actually taken foreground.
 		if h.activate && h.focus != 0 && w.HWND == foregroundRoot {
 			h.deferredPark = append(h.deferredPark, w)
-			debugf("stage park deferred foreground hwnd=%x focus=%x", w.HWND, h.focus)
+			var layer winapi.HWND
+			if h.a.flights != nil {
+				if l := h.a.flights.layers[h.d.mon.Device]; l != nil {
+					layer = l.hwnd
+				}
+			}
+			var order []string
+			winapi.EnumWindows(func(hwnd winapi.HWND) bool {
+				order = append(order, fmt.Sprintf("%x:%08x:%q", hwnd, winapi.ExStyle(hwnd), winapi.Title(hwnd)))
+				return len(order) < 16
+			})
+			debugf("stage park deferred foreground hwnd=%x focus=%x exstyle=%08x previous=%x previous_exstyle=%08x layer=%x layer_previous=%x zorder_top=%v",
+				w.HWND, h.focus, winapi.ExStyle(w.HWND), winapi.PreviousWindow(w.HWND),
+				winapi.ExStyle(winapi.PreviousWindow(w.HWND)), layer, winapi.PreviousWindow(layer), order)
 			continue
 		}
 		before := winapi.WindowRect(w.HWND)

@@ -327,12 +327,18 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 						// Capture at this event, then require an actual snapped
 						// frame. An ordinary unpark at Home only refreshes hints.
 						captured = a.rememberDragHint(h)
-						if captured && a.dragHints[h].mode == windowDragSnapped &&
-							snapAssistCandidateMatches(candidate, winapi.WindowRect(h), now) {
+						if captured {
+							// The first successfully captured post-unpark
+							// location consumes the provenance. This prevents
+							// a later unrelated user snap from being mistaken
+							// for the original Snap Assist selection.
 							delete(a.snapAssistCandidates, h)
-							debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, winapi.WindowRect(h), candidate.home)
-							a.scheduleSnapAssistHint(h)
-							scheduled = true
+							if a.dragHints[h].mode == windowDragSnapped &&
+								snapAssistCandidateMatches(candidate, winapi.WindowRect(h), now) {
+								debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, winapi.WindowRect(h), candidate.home)
+								a.scheduleSnapAssistHint(h)
+								scheduled = true
+							}
 						}
 					}
 				}

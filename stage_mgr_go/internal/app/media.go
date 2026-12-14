@@ -352,6 +352,13 @@ func maximizedCaptureAbs32(v int32) int32 { if v < 0 { return -v }; return v }
 func maximizedCaptureAbsInt(v int) int { if v < 0 { return -v }; return v }
 
 // take keeps captured pictures as bitmaps. Main thread.
+// preferExistingFlight keeps a higher-resolution flight image when a
+// lower-resolution maintenance capture arrives later.
+func preferExistingFlight(existingW, existingH, incomingW, incomingH int) bool {
+	return existingW > 0 && existingH > 0 && incomingW > 0 && incomingH > 0 &&
+		existingW*existingH > incomingW*incomingH
+}
+
 func (m *media) take(shots []shot, preserveCard bool) {
 	for _, s := range shots {
 		// A click may request a fresh still while a hover preview is still
@@ -370,12 +377,26 @@ func (m *media) take(shots []shot, preserveCard bool) {
 			st = &still{}
 			m.stills[s.h] = st
 		}
-		m.flyBytes -= st.flyBytes
-		st.flyBytes = 0
-		// The flight's picture may be the card's one; a new one must not
-		// take the card's bitmap over.
-		if st.fly == st.card {
-			st.fly = nil
+		// A parked maximized HWND is periodically captured at card size.
+		// Those maintenance captures must not replace the full-resolution
+		// frame captured immediately before parking for its next return
+		// flight. Keep the flight image and its timestamp, while still
+		// allowing the card thumbnail below to refresh.
+		existingW, existingH := 0, 0
+		if st.fly != nil {
+			existingW, existingH = st.fly.Size()
+		}
+		incomingW, incomingH := s.img.Bounds().Dx(), s.img.Bounds().Dy()
+		keepMaximizedFlight := winapi.IsZoomed(s.h) &&
+			preferExistingFlight(existingW, existingH, incomingW, incomingH)
+		if !keepMaximizedFlight {
+			m.flyBytes -= st.flyBytes
+			st.flyBytes = 0
+			// The flight's picture may be the card's one; a new one must not
+			// take the card's bitmap over.
+			if st.fly == st.card {
+				st.fly = nil
+			}
 		}
 		// Hover previews may fail for Explorer even when its earlier drag
 		// capture produced a usable card image. Keep that known-good image;
@@ -383,15 +404,17 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		if !preserveCard || st.card == nil {
 			put(&st.card, s.card)
 		}
-		if s.card == s.img {
-			st.fly = st.card
-		} else {
-			put(&st.fly, s.img)
-			w, h := st.fly.Size()
-			st.flyBytes = w * h * 4
+		if !keepMaximizedFlight {
+			if s.card == s.img {
+				st.fly = st.card
+			} else {
+				put(&st.fly, s.img)
+				w, h := st.fly.Size()
+				st.flyBytes = w * h * 4
+			}
+			m.flyBytes += st.flyBytes
+			st.at = time.Now()
 		}
-		m.flyBytes += st.flyBytes
-		st.at = time.Now()
 		if w, h := s.img.Bounds().Dx(), s.img.Bounds().Dy(); w > 0 && h > 0 { logWindowDragState(fmt.Sprintf("capture/result size=%dx%d seq=%d", w, h, s.seq), s.h, time.Now(), nil) }
 		// Right away, so that a batch of captures never holds more than
 		// the budget at once.

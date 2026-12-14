@@ -44,6 +44,22 @@ func (a *App) start(r *switchRequest) {
 		debugf("switch request ignored id=%p: display is not managed", r)
 		return
 	}
+	// A fresh request supersedes any older request that was merely waiting
+	// for Snap Assist to settle. A timer retry is the sole exception: it
+	// must still own the deferred slot for this display.
+	if pending := a.deferredSwitches[d]; pending != nil {
+		if pending != r {
+			if timer := a.deferredSwitchTimers[d]; timer != nil {
+				timer.Stop()
+			}
+			delete(a.deferredSwitches, d)
+			delete(a.deferredSwitchTimers, d)
+			debugf("switch deferred request superseded display=%s old_id=%p new_id=%p", d.mon.Device, pending, r)
+		} else {
+			delete(a.deferredSwitches, d)
+			delete(a.deferredSwitchTimers, d)
+		}
+	}
 	if a.busy {
 		// Keep only the latest request and immediately hand the in-air
 		// windows to it. Card picks must remain interruptible during flight.
@@ -77,11 +93,19 @@ func (a *App) start(r *switchRequest) {
 			next = merged
 		}
 		debugf("switch waits for Snap Assist HWND=%x app=%q", w.HWND, app)
-		after(170*time.Millisecond, func() {
+		var timer *time.Timer
+		timer = after(170*time.Millisecond, func() {
+			if a.deferredSwitches[d] != r || a.deferredSwitchTimers[d] != timer {
+				return
+			}
+			delete(a.deferredSwitches, d)
+			delete(a.deferredSwitchTimers, d)
 			if !a.quitting {
 				a.start(r)
 			}
 		})
+		a.deferredSwitches[d] = r
+		a.deferredSwitchTimers[d] = timer
 		return
 	}
 	// Capture the live desktop Z order before any departing HWND is parked.

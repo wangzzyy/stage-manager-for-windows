@@ -751,9 +751,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		}
 		t.flying = true
 		l.win.Invalidate()
-		// A switch asked for meanwhile takes over now that every window
-		// is on the layer.
-		if f.a.queued[d] != nil {
+		// A system-followed switch takes over now that every window is
+		// on the layer. Card picks remain queued until this flight lands.
+		if switchShouldInterrupt(f.a.queued[d]) {
 			t.stop()
 		}
 	}

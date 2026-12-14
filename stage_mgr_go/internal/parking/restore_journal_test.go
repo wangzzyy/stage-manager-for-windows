@@ -219,6 +219,27 @@ func TestSetRestoreStateUpdatesEscapedParkingTransaction(t *testing.T) {
 	}
 }
 
+func TestClearRestoreStateClearsEscapedParkingTransaction(t *testing.T) {
+	service := New(t.TempDir())
+	h := winapi.HWND(792)
+	home := winapi.Rect{Left: 296, Top: 124, Right: 1783, Bottom: 1048}
+	service.escaped[h] = parked{
+		Home: home,
+		Restore: &RestoreState{
+			Mode: RestoreModeSnapped,
+			Rect: winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1042},
+		},
+	}
+
+	service.ClearRestoreState(h)
+	if got := service.escaped[h]; got.Restore != nil {
+		t.Fatalf("escaped restore state was not cleared: %#v", got.Restore)
+	}
+	if got, ok := service.Home(h); !ok || got != home {
+		t.Fatalf("clearing restore state lost escaped home: %#v, %v", got, ok)
+	}
+}
+
 func TestHomeAndParkingRecordRemainAvailableAfterEscape(t *testing.T) {
 	service := New(t.TempDir())
 	h := winapi.HWND(791)

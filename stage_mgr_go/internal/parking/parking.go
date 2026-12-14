@@ -1202,24 +1202,38 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		// title-bar maximize/restore cycle, but it also moves the live HWND to
 		// that normal rectangle. Suppress composition, then reveal only after
 		// the exact snapped outer rectangle has been applied.
-		// Preserve the previously working Snap Assist restore path: DWM
-		// cloak hides the intermediate normal placement without changing the
-		// HWND's extended styles. In particular, do not require temporary
-		// layered alpha here; an already-layered second Snap Assist window
-		// cannot use that helper.
+		// DWM cloak is preferred because it does not change the HWND's
+		// extended styles and also works for already-layered Snap Assist
+		// windows. Some ordinary windows reject DWMWA_CLOAK during restore;
+		// for those non-layered HWNDs, retain the previously working
+		// temporary-alpha fallback so SetWindowPlacement cannot expose the
+		// intermediate normal-size frame.
 		wasCloaked := winapi.IsCloaked(h)
 		temporaryCloak := false
+		temporaryAlpha := false
 		if state.PlacementValid {
 			if !wasCloaked {
 				temporaryCloak = winapi.SetCloaked(h, true)
+				if !temporaryCloak && winapi.ExStyle(h)&winapi.WsExLayered == 0 {
+					temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
+				}
 			}
-			s.logRestoreTrace("snap-cloak-requested", h, state,
-				fmt.Sprintf("was=%v temporary=%v", wasCloaked, temporaryCloak))
+			s.logRestoreTrace("snap-visual-suppression", h, state,
+				fmt.Sprintf("was_cloaked=%v temporary_cloak=%v temporary_alpha=%v", wasCloaked, temporaryCloak, temporaryAlpha))
+			if !wasCloaked && !temporaryCloak && !temporaryAlpha {
+				s.logRestoreTrace("snap-visual-suppression-unavailable", h, state, "defer-native-placement-to-avoid-visible-intermediate-frame")
+				return false
+			}
 			if !winapi.SetWindowPlacementSnapshot(h, snappedNormalPlacement(placement)) {
 				s.logRestoreTrace("snap-placement-failed", h, state, "SetWindowPlacement=false")
+				if temporaryAlpha {
+					winapi.RestoreTemporaryWindowAlpha(h)
+					winapi.DwmFlush()
+				}
 				if temporaryCloak {
 					winapi.DwmFlush()
 					winapi.SetCloaked(h, false)
+					winapi.DwmFlush()
 				}
 				return false
 			}
@@ -1245,12 +1259,21 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		s.logRestoreTrace("snap-before-setpos", h, state, fmt.Sprintf("outer=%+v insets=%+v flags=%#x", outer, insets, flags))
 		if !winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags) {
 			s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
+			if temporaryAlpha {
+				winapi.RestoreTemporaryWindowAlpha(h)
+				winapi.DwmFlush()
+			}
 			if temporaryCloak {
 				winapi.DwmFlush()
 				winapi.SetCloaked(h, false)
 				winapi.DwmFlush()
 			}
 			return false
+		}
+		if temporaryAlpha {
+			winapi.DwmFlush()
+			winapi.RestoreTemporaryWindowAlpha(h)
+			winapi.DwmFlush()
 		}
 		if temporaryCloak {
 			winapi.DwmFlush()

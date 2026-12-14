@@ -189,6 +189,27 @@ func TestMergedCardWindowOrderMatchesSavedSourceThenTargetOrder(t *testing.T) {
 }
 
 
+func TestSnapAssistGeometryChanged(t *testing.T) {
+	home := winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}
+	tests := []struct {
+		name    string
+		current winapi.Rect
+		want    bool
+	}{
+		{name: "ordinary unpark at saved home", current: home, want: false},
+		{name: "snap assist changes the on-screen cell", current: winapi.Rect{Left: 100, Top: 100, Right: 500, Bottom: 700}, want: true},
+		{name: "ordinary parked position", current: winapi.Rect{Left: -1605, Top: 11, Right: 2, Bottom: 968}, want: false},
+		{name: "empty frame", current: winapi.Rect{}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := snapAssistGeometryChanged(tt.current, home); got != tt.want {
+				t.Fatalf("snapAssistGeometryChanged(%+v, %+v) = %v, want %v", tt.current, home, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSnapAssistPendingWindowDoesNotExpandExplicitCardPick(t *testing.T) {
 	current := []string{"window:4075e"}
 	got := snapAssistFollowedStageApps(current, "window:1b07e6", false)

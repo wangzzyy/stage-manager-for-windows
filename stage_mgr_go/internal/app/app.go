@@ -209,6 +209,9 @@ type App struct {
 	// snapAssistTimers debounce Shell geometry changes before saving a new
 	// snapped frame and refreshing the card's still.
 	snapAssistTimers map[winapi.HWND]*time.Timer
+	// snapAssistCandidates remembers foreground-selected ordinary parked
+	// windows whose final Snap Assist location event may arrive after unpark.
+	snapAssistCandidates map[winapi.HWND]snapAssistCandidate
 	// handoffHidden marks windows DWM-cloaked while a native drag is
 	// being converted into a card; queued WinEvent hide/show is not a close.
 	handoffHidden map[winapi.HWND]time.Time
@@ -274,6 +277,7 @@ func Start(o Options) *App {
 		dragRestore:   map[winapi.HWND]windowDragSnapshot{},
 		dragHints:     map[winapi.HWND]windowDragSnapshot{},
 		snapAssistTimers: map[winapi.HWND]*time.Timer{},
+		snapAssistCandidates: map[winapi.HWND]snapAssistCandidate{},
 		handoffHidden: map[winapi.HWND]time.Time{},
 		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},

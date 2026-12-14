@@ -182,6 +182,11 @@ func (s *Service) ClearRestoreState(h winapi.HWND) {
 		s.parked[h] = p
 		changed = true
 	}
+	if p, ok := s.escaped[h]; ok && p.Restore != nil {
+		p.Restore = nil
+		s.escaped[h] = p
+		changed = true
+	}
 	if changed {
 		s.save()
 	}
@@ -447,8 +452,31 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 // returned to its home. The record remains durable until the native call
 // succeeds, so a failed restore can be retried or recovered after a crash.
 func (s *Service) RestoreRemembered(h winapi.HWND) bool {
+	if !winapi.IsWindow(h) {
+		return false
+	}
+	// Snap Assist can move a parked HWND back onto the desktop before the
+	// card is picked. CollectEscaped transfers its parking transaction from
+	// parked to escaped, so it is no longer part of UnparkUnder's input.
+	// Restore that durable per-HWND state directly instead of looking only
+	// in restoreOnly (which is reserved for windows without a parking record).
+	if p, escaped := s.escaped[h]; escaped && p.Restore != nil {
+		state := *p.Restore
+		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
+			state = relocateRestoreState(state, p.Home)
+		}
+		s.logRestoreTrace("escaped-restore-before", h, state, "begin")
+		if !s.restoreWindowState(h, state) {
+			s.logRestoreTrace("escaped-restore-after", h, state, "failed")
+			return false
+		}
+		delete(s.escaped, h)
+		s.save()
+		s.logRestoreTrace("escaped-restore-after", h, state, "success")
+		return true
+	}
 	e, ok := s.restoreOnly[h]
-	if !ok || e.Restore == nil || !winapi.IsWindow(h) {
+	if !ok || e.Restore == nil {
 		return false
 	}
 	r := winapi.WindowRect(h)

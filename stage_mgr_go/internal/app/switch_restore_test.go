@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
@@ -188,6 +189,30 @@ func TestMergedCardWindowOrderMatchesSavedSourceThenTargetOrder(t *testing.T) {
 	}
 }
 
+
+func TestSnapAssistCandidateMatchesOnlyChangedGeometryWithinLifetime(t *testing.T) {
+	now := time.Unix(100, 0)
+	home := winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}
+	candidate := snapAssistCandidate{home: home, expires: now.Add(time.Second)}
+	tests := []struct {
+		name    string
+		current winapi.Rect
+		at      time.Time
+		want    bool
+	}{
+		{name: "ordinary unpark at home", current: home, at: now, want: false},
+		{name: "new snapped cell", current: winapi.Rect{Left: 100, Top: 100, Right: 500, Bottom: 700}, at: now, want: true},
+		{name: "still parked", current: winapi.Rect{Left: -1605, Top: 11, Right: 2, Bottom: 968}, at: now, want: false},
+		{name: "expired provenance", current: winapi.Rect{Left: 100, Top: 100, Right: 500, Bottom: 700}, at: now.Add(2 * time.Second), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := snapAssistCandidateMatches(candidate, tt.current, tt.at); got != tt.want {
+				t.Fatalf("snapAssistCandidateMatches(%+v, %+v, %v) = %v, want %v", candidate, tt.current, tt.at, got, tt.want)
+			}
+		})
+	}
+}
 
 func TestSnapAssistGeometryChanged(t *testing.T) {
 	home := winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}

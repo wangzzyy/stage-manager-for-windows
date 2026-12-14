@@ -172,6 +172,10 @@ type App struct {
 	// queued is, per display, a switch asked for while one runs, to take
 	// over from it.
 	queued map[*display]*switchRequest
+	// deferredSwitches holds requests waiting for a Snap Assist geometry
+	// debounce. A newer request for the display supersedes the deferred one.
+	deferredSwitches      map[*display]*switchRequest
+	deferredSwitchTimers  map[*display]*time.Timer
 
 	refreshTimer *time.Timer
 	coverTimer   *time.Timer
@@ -273,6 +277,8 @@ func Start(o Options) *App {
 		handoffHidden: map[winapi.HWND]time.Time{},
 		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
+		deferredSwitches:     map[*display]*switchRequest{},
+		deferredSwitchTimers: map[*display]*time.Timer{},
 		trayIcon:  o.TrayIcon,
 		sysLang:   i18n.FromLANGID(winapi.UILanguage()),
 	}

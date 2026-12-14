@@ -59,19 +59,24 @@ func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) bool {
 	}
 	snapshot, ok := a.dragHints[h]
 	if !ok || snapshot.mode != windowDragSnapped {
+		debugf("Snap Assist join rejected hwnd=%x hint_present=%v mode=%d frame=%+v snap=%+v", h, ok, snapshot.mode, snapshot.frame, snapshot.snap)
 		return false
 	}
 	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 	if i < 0 {
+		debugf("Snap Assist join rejected hwnd=%x: HWND absent from refreshed catalog windows=%d", h, len(a.windows))
 		return false
 	}
 	w := a.windows[i]
 	d := a.displayOf(w)
 	if d == nil || !a.managed(d) {
+		debugf("Snap Assist join rejected hwnd=%x app=%q: display=%v managed=%v frame=%+v home=%+v", h, a.groupKey(w), d, d != nil && a.managed(d), w.Frame, a.home(w))
 		return false
 	}
-	next := snapAssistStageApps(a.heading(d), a.groupKey(w))
+	current := a.heading(d)
+	next := snapAssistStageApps(current, a.groupKey(w))
 	if len(next) == 0 {
+		debugf("Snap Assist join no-op hwnd=%x app=%q current_stage=%v", h, a.groupKey(w), current)
 		return false
 	}
 	debugf("Snap Assist joins hwnd=%x app=%q to stage=%v", h, a.groupKey(w), next)
@@ -114,12 +119,14 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 		}
 		a.windows = a.cat.Windows()
 		if !a.rememberDragHint(h) {
+			debugf("Snap Assist debounce rejected hwnd=%x listed=%v drag_active=%v current=%+v", h, a.isListed(h), a.drag != nil, winapi.WindowRect(h))
 			delete(a.snapAssistTimers, h)
 			return
 		}
 		// Promote this explicit Snap Assist placement into the same
 		// per-HWND restore transaction used by dragged snapped cards.
 		snapshot := a.dragHints[h]
+		debugf("Snap Assist debounce captured hwnd=%x mode=%d frame=%+v snap=%+v home=%+v work=%+v monitor=%+v", h, snapshot.mode, snapshot.frame, snapshot.snap, snapshot.home, snapshot.monitor.Work, snapshot.monitor.Monitor)
 		if snapshot.mode == windowDragSnapped {
 			// Snap Assist is a separate, explicit Shell transition: unlike
 			// stationary drag hints, its settled snap cell must update the

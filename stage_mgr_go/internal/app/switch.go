@@ -104,6 +104,12 @@ func (a *App) start(r *switchRequest) {
 				a.start(r)
 			}
 		})
+		if a.deferredSwitches == nil {
+			a.deferredSwitches = make(map[*display]*switchRequest)
+		}
+		if a.deferredSwitchTimers == nil {
+			a.deferredSwitchTimers = make(map[*display]*time.Timer)
+		}
 		a.deferredSwitches[d] = r
 		a.deferredSwitchTimers[d] = timer
 		return

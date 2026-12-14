@@ -125,6 +125,17 @@ func (s *Service) HasParkingRecord(h winapi.HWND) bool {
 	return ok
 }
 
+// HasRestoreState reports whether a parked or escaped window carries a
+// native-mode restore transaction. Such windows must not be mistaken for a
+// newly selected, ordinary Snap Assist companion after unpark.
+func (s *Service) HasRestoreState(h winapi.HWND) bool {
+	if p, ok := s.parked[h]; ok && p.Restore != nil {
+		return true
+	}
+	p, ok := s.escaped[h]
+	return ok && p.Restore != nil
+}
+
 // Home returns the original desktop position while a window is parked or
 // while its escaped parking transaction is waiting to be re-established.
 func (s *Service) Home(h winapi.HWND) (winapi.Rect, bool) {

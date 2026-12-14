@@ -264,10 +264,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			// intermediate rectangle before the complementary snap cell lands.
 			if a.park != nil && a.park.HasParkingRecord(h) {
 				// Parking and ordinary unpark both raise LOCATIONCHANGE while
-					// the return record still exists. Only treat an on-desktop
-					// geometry change away from the saved home as Snap Assist;
-					// otherwise a parked card can leave a capture debounce pending
-					// and make the next explicit card pick wait for it.
+				// the return record still exists. Only treat an on-desktop
+				// geometry change away from the saved home as Snap Assist;
+				// otherwise a parked card can leave a capture debounce pending
+				// and make the next explicit card pick wait for it.
 				if home, ok := a.park.Home(h); ok &&
 					snapAssistGeometryChanged(winapi.WindowRect(h), home) {
 					a.scheduleSnapAssistHint(h)

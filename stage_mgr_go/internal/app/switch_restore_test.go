@@ -8,6 +8,25 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
+func TestCardRestoreMayCoverStripForMaximizedAndSnappedModes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode windowDragMode
+		want bool
+	}{
+		{name: "maximized", mode: windowDragMaximized, want: true},
+		{name: "snapped", mode: windowDragSnapped, want: true},
+		{name: "fullscreen", mode: windowDragFullscreen, want: false},
+		{name: "ordinary", mode: 0, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cardRestoreMayCoverStrip(tc.mode); got != tc.want {
+				t.Fatalf("cardRestoreMayCoverStrip(%d) = %v, want %v", tc.mode, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRestoreWindowsForHandlesUsesExactCardMembership(t *testing.T) {
 	const (
 		snapped  winapi.HWND = 101

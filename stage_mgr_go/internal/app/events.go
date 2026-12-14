@@ -82,6 +82,15 @@ func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) bool {
 // scheduleSnapAssistHint waits for the Shell's complementary Snap Layout to
 // settle. LOCATIONCHANGE can arrive for intermediate rectangles; capturing
 // the first one permanently poisons both the card origin and native restore.
+// snapAssistGeometryChanged distinguishes a Shell snap-cell move from
+// parking/unparking notifications. Both ordinary parking operations and
+// Snap Assist temporarily retain a parking record, but only Snap Assist
+// returns the HWND on-screen at geometry different from its saved home.
+func snapAssistGeometryChanged(current, home winapi.Rect) bool {
+	return !current.Empty() && !home.Empty() &&
+		!winapi.MostlyOffscreen(current) && current != home
+}
+
 func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 	if a == nil || h == 0 {
 		return
@@ -254,7 +263,15 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			// location events are debounced because the Shell can report an
 			// intermediate rectangle before the complementary snap cell lands.
 			if a.park != nil && a.park.HasParkingRecord(h) {
-				a.scheduleSnapAssistHint(h)
+				// Parking and ordinary unpark both raise LOCATIONCHANGE while
+					// the return record still exists. Only treat an on-desktop
+					// geometry change away from the saved home as Snap Assist;
+					// otherwise a parked card can leave a capture debounce pending
+					// and make the next explicit card pick wait for it.
+				if home, ok := a.park.Home(h); ok &&
+					snapAssistGeometryChanged(winapi.WindowRect(h), home) {
+					a.scheduleSnapAssistHint(h)
+				}
 			} else if a.rememberDragHint(h) {
 				a.refreshSoon()
 			}

@@ -257,13 +257,16 @@ func (s *Service) edgeSpotFor(h winapi.HWND, home, display winapi.Rect, right bo
 	if slot, ok := s.edgeLayout[h]; ok && slot.group.display == display && slot.group.right == right {
 		// A stateful window can grow from its restored size to the monitor
 		// size during a native drag before the cached layout is refreshed.
-		// Keep its cached vertical rank, and only move the horizontal edge
-		// outward when the live window is wider than the cached home. A
-		// narrower Snap Assist cell must keep the cached X: recomputing it
-		// would bring its right edge back onto the screen and into the
-		// auto-hide taskbar's edge region.
+		// Keep its cached vertical rank, and move X outward when the live
+		// window is wider than the cached home. Snap Assist can instead make
+		// an escaped window narrower; use its pre-escape home width in that
+		// case, even if a refresh has already rebuilt the cached slot from
+		// the transient snapped rectangle. Recomputing from that narrower
+		// frame would put its 2px edge back on-screen at the taskbar.
 		spot := slot.spot
-		if home.W() > slot.home.W() {
+		if previous, escaped := s.escaped[h]; escaped && previous.Home.W() > home.W() {
+			spot.X = edgeSpot(previous.Home, display, right).X
+		} else if home.W() > slot.home.W() {
 			spot.X = edgeSpot(home, display, right).X
 		}
 		return spot

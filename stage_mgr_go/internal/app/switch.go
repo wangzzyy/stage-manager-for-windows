@@ -507,7 +507,15 @@ func (h *handover) parkDeferredForeground(attempt int) {
 		if !winapi.IsWindow(w.HWND) || h.a.park.IsParked(w.HWND) {
 			continue
 		}
-		parked := h.a.parkWindow(w.HWND, false)
+		immediate := false
+		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
+			immediate = true
+		}
+		parked := h.a.parkWindow(w.HWND, immediate)
+		if r, ok := h.a.dropHomes[w.HWND]; ok {
+			h.a.park.Rehome(w.HWND, r)
+			delete(h.a.dropHomes, w.HWND)
+		}
 		debugf("stage park deferred foreground hwnd=%x parked=%v rect=%+v foreground=%x",
 			w.HWND, parked, winapi.WindowRect(w.HWND), foreground)
 	}

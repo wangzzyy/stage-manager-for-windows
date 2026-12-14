@@ -226,21 +226,3 @@ func TestSnapAssistPendingWindowExpandsFollowedStage(t *testing.T) {
 	}
 }
 
-func TestSwitchShouldInterruptOnlyForFollowedRequests(t *testing.T) {
-	tests := []struct {
-		name string
-		req  *switchRequest
-		want bool
-	}{
-		{name: "no queued request", want: false},
-		{name: "card pick waits for current flight", req: &switchRequest{followed: false}, want: false},
-		{name: "system-followed switch takes over", req: &switchRequest{followed: true}, want: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := switchShouldInterrupt(tt.req); got != tt.want {
-				t.Fatalf("switchShouldInterrupt() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}

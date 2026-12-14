@@ -103,7 +103,8 @@ func TestEdgeSpotForKeepsCachedXWhenLiveWindowShrinks(t *testing.T) {
 			h: {
 				home:  home, // layout refreshed from the transient snapped size
 				spot:  winapi.Point{X: -974, Y: 15},
-				group: edgeGroupKey{display: display, right: false},
+				// The cached slot can also belong to a stale display group.
+				group: edgeGroupKey{display: winapi.Rect{Left: 1920, Top: 0, Right: 3840, Bottom: 1080}, right: false},
 			},
 		},
 		escaped: map[winapi.HWND]parked{

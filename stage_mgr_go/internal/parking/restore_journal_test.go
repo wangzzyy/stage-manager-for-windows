@@ -8,6 +8,30 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
+
+func TestHasRestoreStateDistinguishesParkedAndEscapedRecords(t *testing.T) {
+	h := winapi.HWND(789)
+	state := &RestoreState{Mode: RestoreModeSnapped}
+	service := &Service{
+		parked: map[winapi.HWND]parked{
+			h: {Home: winapi.Rect{Left: 10, Top: 20, Right: 810, Bottom: 620}},
+		},
+		escaped: map[winapi.HWND]parked{
+			h + 1: {Home: winapi.Rect{Left: 20, Top: 30, Right: 820, Bottom: 630}, Restore: state},
+		},
+	}
+	if service.HasRestoreState(h) {
+		t.Fatal("ordinary parked window unexpectedly has native restore state")
+	}
+	if !service.HasRestoreState(h + 1) {
+		t.Fatal("escaped window lost its native restore state")
+	}
+	service.parked[h] = parked{Restore: state}
+	if !service.HasRestoreState(h) {
+		t.Fatal("parked window native restore state was not detected")
+	}
+}
+
 func TestParkingEntryRoundTripsNativeRestoreState(t *testing.T) {
 	want := entry{
 		Handle: 123,

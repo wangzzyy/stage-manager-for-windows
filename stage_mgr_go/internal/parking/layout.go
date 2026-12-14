@@ -266,7 +266,13 @@ func (s *Service) edgeSpotFor(h winapi.HWND, home, display winapi.Rect, right bo
 	if slot, ok := s.edgeLayout[h]; ok && slot.group.display == display && slot.group.right == right {
 		// A stateful window can grow from its restored size to the monitor
 		// size during a native drag before the cached layout is refreshed.
-		// Keep its cached vertical rank, but derive X from the live size.
+		// Keep its cached vertical rank, but move X outward when the live
+		// window is wider than the cached home.
+		spot := slot.spot
+		if home.W() > slot.home.W() {
+			spot.X = edgeSpot(home, display, right).X
+		}
+		return spot
 	}
 	return edgeSpot(home, display, right)
 }

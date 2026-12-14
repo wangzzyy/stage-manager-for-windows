@@ -154,11 +154,20 @@ func newStrip(a *App, d *display) *strip {
 		// newStrip runs on MyGo's main thread, so defer layout back onto that
 		// thread and ignore events after this strip has been closed.
 		s.unhookTaskbar = winapi.HookTaskbarLocationChanges(func() {
+			// Capture the pointer and foreground at the instant Explorer reports
+			// a taskbar move; the deferred layout may run after its animation.
+			observedAt := time.Now()
+			cur, fg := winapi.Cursor(), winapi.Foreground()
 			post(func() {
-				if !s.a.quitting && s.d.strip == s {
-					if taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); ok && s.rect.Bottom != taskbarTop {
-						s.place()
-					}
+				if s.a.quitting || s.d.strip != s {
+					return
+				}
+				taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
+				debugf("taskbar location event strip=%s observed=%s cursor={%d,%d} foreground=%x top=%d found=%v stripRect=%+v shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v topmost=%v",
+					s.d.mon.Device, observedAt.Format("15:04:05.000000"), cur.X, cur.Y, fg,
+					taskbarTop, ok, s.rect, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.zOrderTopmost)
+				if ok && s.rect.Bottom != taskbarTop {
+					s.place()
 				}
 			})
 		})
@@ -306,6 +315,9 @@ func (s *strip) syncZOrder() {
 		return
 	}
 	s.zOrderKnown, s.zOrderTopmost = true, topmost
+	cur := winapi.Cursor()
+	debugf("strip %s z-order topmost=%v cursor={%d,%d} shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v away=%v covered=%v",
+		s.d.mon.Device, topmost, cur.X, cur.Y, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.away, s.d.covered)
 	z := winapi.HwndBottom
 	if topmost {
 		z = winapi.HwndTopmost
@@ -549,6 +561,9 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		s.wasFullyCovered = fullyCovered
 		if edgeWake {
+			debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v taskbarTop=%d",
+				s.d.mon.Device, cur.X, cur.Y, s.hardEdge(cur), pointerFast, winapi.Foreground(), s.switching,
+				func() int32 { top, _ := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); return top }())
 			s.revealFast = pointerFast
 			// Reaching the screen edge is an explicit request to reveal the
 			// sidebar again after an overview has lowered it.

@@ -180,6 +180,7 @@ func (a *App) start(r *switchRequest) {
 					restoreParked = append(restoreParked, w.HWND)
 				}
 			}
+			preserveStripForCardRestore(d.strip, restoreOnPick, a.dragRestore)
 			restored := a.park.UnparkUnder(focus, restoreParked...)
 			for _, w := range restoreOnPick {
 				if state, ok := a.dragRestore[w.HWND]; ok {
@@ -329,6 +330,28 @@ func hwnds(ws []catalog.Window) []string {
 	return out
 }
 
+// cardRestoreMayCoverStrip identifies native restore modes whose returned
+// frame can cover the strip and trigger covered-sidebar auto-hide.
+func cardRestoreMayCoverStrip(mode windowDragMode) bool {
+	return mode == windowDragMaximized || mode == windowDragSnapped
+}
+
+// preserveStripForCardRestore keeps a pointer-hovered strip revealed before
+// restoring a native frame that may cover its card band. A snapped cell can
+// span the full display height just like a maximized frame, so it needs the
+// same protection when a merged card is picked.
+func preserveStripForCardRestore(s *strip, windows []catalog.Window, snapshots map[winapi.HWND]windowDragSnapshot) {
+	if s == nil {
+		return
+	}
+	for _, w := range windows {
+		if state, ok := snapshots[w.HWND]; ok && cardRestoreMayCoverStrip(state.mode) {
+			s.keepVisibleForCardRestore()
+			return
+		}
+	}
+}
+
 // handover swaps the real windows in under the flights.
 type handover struct {
 	a                   *App
@@ -396,18 +419,10 @@ func (h *handover) land() {
 			winapi.ShowNoActivate(w.HWND)
 		}
 	}
-	// A dragged maximized window applies its native maximized state only
-	// after this card expansion has completed. If the pointer is still over
-	// the strip, preserve that hover reveal before the restored frame can
-	// cover the card band and trigger the covered-sidebar auto-hide path.
-	if strip := h.d.strip; strip != nil {
-		for _, w := range h.restoreOnPick {
-			if state, ok := h.a.dragRestore[w.HWND]; ok && state.mode == windowDragMaximized {
-				strip.keepVisibleForCardRestore()
-				break
-			}
-		}
-	}
+	// A restored native frame can cover the strip before its hover
+	// dismissal has run. Preserve the pointer-owned reveal for both
+	// maximized frames and snapped cells that overlap the card band.
+	preserveStripForCardRestore(h.d.strip, h.restoreOnPick, h.a.dragRestore)
 	// Return all HWNDs to their saved homes in one z-order operation. The
 	// parking service is the sole native-mode restore executor; it also
 	// keeps a durable retry record if a native call fails.

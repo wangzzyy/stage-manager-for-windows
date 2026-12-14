@@ -45,18 +45,13 @@ func (a *App) start(r *switchRequest) {
 		return
 	}
 	if a.busy {
-		// Keep only the latest request. A user-picked card waits for the
-		// current flight to land; interrupting it on every quick click makes
-		// the layer repeatedly stop and restart. System-followed switches
-		// still take over immediately because the foreground has already
-		// moved outside Stage Manager.
+		// Keep only the latest request and immediately hand the in-air
+		// windows to it. Card picks must remain interruptible during flight.
 		previous := a.queued[d]
-		debugf("switch request queued id=%p display=%s replacing_queued_id=%p replacing_next=%v running_id=%p running_next=%v requested_next=%v interrupt=%v",
+		debugf("switch request queued id=%p display=%s replacing_queued_id=%p replacing_next=%v running_id=%p running_next=%v requested_next=%v interrupt=true",
 			r, d.mon.Device, previous, func() []string { if previous != nil { return slices.Clone(previous.next) }; return nil }(),
-			a.running, func() []string { if a.running != nil { return slices.Clone(a.running.next) }; return nil }(), slices.Clone(next), switchShouldInterrupt(r))
+			a.running, func() []string { if a.running != nil { return slices.Clone(a.running.next) }; return nil }(), slices.Clone(next))
 		a.queued[d] = r
-		// A newer card selection takes over immediately. The flight layer
-		// preserves the in-air state and hands it to the newest request.
 		a.flights.interrupt(d)
 		return
 	}

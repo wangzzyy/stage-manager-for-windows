@@ -676,6 +676,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	// The layer draws flights in order, last on top. Put arriving flights
 	// first and departing flights last so shrinking stays above growing.
 	list = append(arrivingFlights, list...)
+	for i, fl := range list {
+		debugf("flight plan index=%d hwnd=%x still=%v from=%+v to=%+v from_op=%.3f to_op=%.3f fade_out=%v fade_in=%v holds_shadow=%v casts=%v lands=%v", i, fl.hwnd, fl.still != nil, fl.from, fl.to, fl.fromOp, fl.toOp, fl.fadeOut, fl.fadeIn, fl.holdsShadow, fl.casts, fl.lands)
+	}
 	if len(list) == 0 || mygo.Theme.Preferences().ReduceMotion {
 		d.dropPoses = nil
 		f.endDrag(d, 0)

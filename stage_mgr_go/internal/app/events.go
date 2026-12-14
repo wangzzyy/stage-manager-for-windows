@@ -275,9 +275,13 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				// geometry change away from the saved home as Snap Assist;
 				// otherwise a parked card can leave a capture debounce pending
 				// and make the next explicit card pick wait for it.
-				if home, ok := a.park.Home(h); ok &&
-					snapAssistGeometryChanged(winapi.WindowRect(h), home) {
-					a.scheduleSnapAssistHint(h)
+				if home, ok := a.park.Home(h); ok {
+					current := winapi.WindowRect(h)
+					changed := snapAssistGeometryChanged(current, home)
+					debugf("Snap Assist location candidate hwnd=%x current=%+v saved_home=%+v escaped=%v changed=%v", h, current, home, !a.park.IsParked(h), changed)
+					if changed {
+						a.scheduleSnapAssistHint(h)
+					}
 				}
 			} else if a.rememberDragHint(h) {
 				a.refreshSoon()

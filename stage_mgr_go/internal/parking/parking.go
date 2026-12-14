@@ -471,6 +471,7 @@ func (s *Service) RestoreRemembered(h winapi.HWND) bool {
 			return false
 		}
 		delete(s.escaped, h)
+		delete(s.restoreOnly, h)
 		s.save()
 		s.logRestoreTrace("escaped-restore-after", h, state, "success")
 		return true

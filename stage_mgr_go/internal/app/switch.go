@@ -16,13 +16,6 @@ import (
 // has the system already showing the window they went to, often with an
 // animation of its own: the leaving windows fade where they are, under
 // it, rather than fly over it, and their cards slide into the strip.
-// switchShouldInterrupt reports whether a queued request must take over the
-// current flight immediately. Card picks can wait for a clean landing; a
-// system-followed switch cannot, because Windows has already changed focus.
-func switchShouldInterrupt(r *switchRequest) bool {
-	return r != nil && r.followed
-}
-
 func (a *App) switchStage(d *display, next []string, focus winapi.HWND, activate, followed bool) {
 	if d != nil {
 		debugf("switchStage call display=%s requested_next=%v focus=%x activate=%v followed=%v current_stage=%v heading=%v busy=%v",
@@ -62,9 +55,9 @@ func (a *App) start(r *switchRequest) {
 			r, d.mon.Device, previous, func() []string { if previous != nil { return slices.Clone(previous.next) }; return nil }(),
 			a.running, func() []string { if a.running != nil { return slices.Clone(a.running.next) }; return nil }(), slices.Clone(next), switchShouldInterrupt(r))
 		a.queued[d] = r
-		if switchShouldInterrupt(r) {
-			a.flights.interrupt(d)
-		}
+		// A newer card selection takes over immediately. The flight layer
+		// preserves the in-air state and hands it to the newest request.
+		a.flights.interrupt(d)
 		return
 	}
 	sw := newStopwatch()

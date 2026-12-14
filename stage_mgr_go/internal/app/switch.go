@@ -372,10 +372,31 @@ func (h *handover) takeOff() {
 	h.a.park.BeginEdgeZOrderBatch()
 	defer h.a.park.EndEdgeZOrderBatch()
 	for _, w := range h.departing {
+		before := winapi.WindowRect(w.HWND)
+		cursor := winapi.Cursor()
+		foreground := winapi.Foreground()
+		immediate := false
 		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
-			h.a.parkWindow(w.HWND, true)
-		} else {
-			h.a.parkWindow(w.HWND, false)
+			immediate = true
+		}
+		parked := h.a.parkWindow(w.HWND, immediate)
+		taskbarTop, hasTaskbar := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
+		debugf("stage park request hwnd=%x title=%q immediate=%v parked=%v before=%+v after=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
+			w.HWND, w.Title, immediate, parked, before, winapi.WindowRect(w.HWND), cursor, foreground, taskbarTop, hasTaskbar)
+		// Edge parking uses SWP_ASYNCWINDOWPOS. Sample after the target GUI
+		// thread has had time to process it, and correlate any Shell/taskbar
+		// foreground transition with the pointer and the actual parked frame.
+		for _, delay := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond} {
+			delay := delay
+			hwnd := w.HWND
+			title := w.Title
+			after(delay, func() {
+				cur := winapi.Cursor()
+				fg := winapi.Foreground()
+				top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
+				debugf("stage park sample hwnd=%x title=%q delay=%s valid=%v rect=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
+					hwnd, title, delay, winapi.IsWindow(hwnd), winapi.WindowRect(hwnd), cur, fg, top, known)
+			})
 		}
 		// A window dragged into the strip comes back where the drag began.
 		if r, ok := h.a.dropHomes[w.HWND]; ok {

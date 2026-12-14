@@ -405,9 +405,13 @@ func (h *handover) takeOff() {
 		}
 	}
 	if h.activate && h.focus != 0 && !winapi.IsIconic(h.focus) {
-		h.early = true
-		ok := winapi.Activate(h.focus)
-		debugf("activate early %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
+		// Do not foreground a window while it is still parked off-screen.
+		// The late activation in land() runs after UnparkUnder has restored
+		// its native frame. This also avoids asking Explorer to reveal the
+		// auto-hidden taskbar for an off-screen foreground window.
+		top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
+		debugf("activate deferred %x rect=%+v fg=%x taskbar_top=%d taskbar_known=%v",
+			h.focus, winapi.WindowRect(h.focus), winapi.Foreground(), top, known)
 	}
 }
 

@@ -86,3 +86,31 @@ func TestEdgeSpotForUsesLiveWidthWithCachedVerticalRank(t *testing.T) {
 		t.Fatalf("edgeSpotFor Y = %d, want cached vertical rank 5", spot.Y)
 	}
 }
+
+
+func TestEdgeSpotForKeepsCachedXWhenLiveWindowShrinks(t *testing.T) {
+	display := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	// Snap Assist changes this HWND from its cached 1317px home width to
+	// a 976px half-screen cell. Recomputing X from the narrower live frame
+	// would put its right edge at +2px, overlapping the taskbar edge region.
+	home := winapi.Rect{Left: -8, Top: 15, Right: 968, Bottom: 1103}
+	h := winapi.HWND(2)
+	cached := winapi.Point{X: -1315, Y: 15}
+	s := &Service{
+		edgeLayout: map[winapi.HWND]edgeSlot{
+			h: {
+				home:  winapi.Rect{Left: 439, Top: 68, Right: 1756, Bottom: 851},
+				spot:  cached,
+				group: edgeGroupKey{display: display, right: false},
+			},
+		},
+	}
+
+	spot := s.edgeSpotFor(h, home, display, false)
+	if spot != cached {
+		t.Fatalf("edgeSpotFor = %+v, want cached slot %+v", spot, cached)
+	}
+	if right := spot.X + home.W(); right >= display.Left {
+		t.Fatalf("narrowed window still intersects the display: right edge = %d", right)
+	}
+}

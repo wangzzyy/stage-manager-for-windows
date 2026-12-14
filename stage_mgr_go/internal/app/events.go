@@ -96,6 +96,40 @@ func snapAssistGeometryChanged(current, home winapi.Rect) bool {
 		!winapi.MostlyOffscreen(current) && current != home
 }
 
+const snapAssistCandidateLifetime = 2 * time.Second
+
+type snapAssistCandidate struct {
+	home    winapi.Rect
+	expires time.Time
+}
+
+func snapAssistCandidateMatches(candidate snapAssistCandidate, current winapi.Rect, now time.Time) bool {
+	return !now.After(candidate.expires) && snapAssistGeometryChanged(current, candidate.home)
+}
+
+// rememberSnapAssistCandidate records only a foreground-selected parked
+// window with no pre-existing native restore transaction. The selection
+// provenance survives UnparkUnder deleting the parking record; the later
+// LOCATIONCHANGE still has to prove a new on-desktop geometry.
+func (a *App) rememberSnapAssistCandidate(h winapi.HWND) {
+	if a == nil || a.park == nil || h == 0 ||
+		!a.park.HasParkingRecord(h) || a.park.HasRestoreState(h) {
+		return
+	}
+	home, ok := a.park.Home(h)
+	if !ok || home.Empty() {
+		return
+	}
+	if a.snapAssistCandidates == nil {
+		a.snapAssistCandidates = make(map[winapi.HWND]snapAssistCandidate)
+	}
+	a.snapAssistCandidates[h] = snapAssistCandidate{
+		home:    home,
+		expires: time.Now().Add(snapAssistCandidateLifetime),
+	}
+	debugf("Snap Assist candidate armed hwnd=%x home=%+v", h, home)
+}
+
 func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 	if a == nil || h == 0 {
 		return
@@ -236,6 +270,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		}
 		delete(a.dragRestore, h)
 		delete(a.dragHints, h)
+		delete(a.snapAssistCandidates, h)
 		delete(a.activeWindowHandoffs, h)
 		if a.park != nil {
 			a.park.ClearRestoreState(h)
@@ -282,8 +317,33 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 						a.scheduleSnapAssistHint(h)
 					}
 				}
-			} else if a.rememberDragHint(h) {
-				a.refreshSoon()
+			} else {
+				captured, scheduled := false, false
+				if candidate, ok := a.snapAssistCandidates[h]; ok {
+					now := time.Now()
+					if now.After(candidate.expires) {
+						delete(a.snapAssistCandidates, h)
+					} else {
+						// Capture at this event, then require an actual snapped
+						// frame. An ordinary unpark at Home only refreshes hints.
+						captured = a.rememberDragHint(h)
+						if captured && a.dragHints[h].mode == windowDragSnapped &&
+							snapAssistCandidateMatches(candidate, winapi.WindowRect(h), now) {
+							delete(a.snapAssistCandidates, h)
+							debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, winapi.WindowRect(h), candidate.home)
+							a.scheduleSnapAssistHint(h)
+							scheduled = true
+						}
+					}
+				}
+				if !scheduled {
+					if !captured {
+						captured = a.rememberDragHint(h)
+					}
+					if captured {
+						a.refreshSoon()
+					}
+				}
 			}
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
@@ -513,6 +573,10 @@ func (a *App) settleForeground() {
 	}
 	// The app comes with the apps of its set, as on macOS. The system
 	// already brought its window up: the stage it leaves fades under it.
+	// The foreground-selected window may be unparked by the switch handoff
+	// before Shell posts its final Snap Assist LOCATIONCHANGE. Preserve its
+	// selection provenance and original home across that record deletion.
+	a.rememberSnapAssistCandidate(w.HWND)
 	// A companion, as a TortoiseSVN dialog opened from the file manager,
 	// comes beside the stage instead and leaves it with its windows.
 	a.switchStage(d, d.model.Coming(a.groupKey(w), a.settings.Companion(w.Exe)), w.HWND, false, true)

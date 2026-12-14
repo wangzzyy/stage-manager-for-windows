@@ -100,6 +100,18 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 	if a == nil || h == 0 {
 		return
 	}
+	// Capture the geometry from the LOCATIONCHANGE that proved Snap Assist
+	// returned this parked HWND to an on-desktop snap cell. The Shell can
+	// move the HWND again before the debounce expires; reading it only from
+	// the timer would then sample Stage Manager's off-screen parking position.
+	a.windows = a.cat.Windows()
+	if !a.rememberDragHint(h) {
+		debugf("Snap Assist sample rejected hwnd=%x listed=%v drag_active=%v current=%+v", h, a.isListed(h), a.drag != nil, winapi.WindowRect(h))
+		return
+	}
+	snapshot := a.dragHints[h]
+	debugf("Snap Assist sample captured hwnd=%x mode=%d frame=%+v snap=%+v home=%+v work=%+v monitor=%+v", h, snapshot.mode, snapshot.frame, snapshot.snap, snapshot.home, snapshot.monitor.Work, snapshot.monitor.Monitor)
+
 	if a.snapAssistTimers == nil {
 		a.snapAssistTimers = make(map[winapi.HWND]*time.Timer)
 	}
@@ -117,20 +129,9 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 			delete(a.snapAssistTimers, h)
 			return
 		}
-		a.windows = a.cat.Windows()
-		if !a.rememberDragHint(h) {
-			debugf("Snap Assist debounce rejected hwnd=%x listed=%v drag_active=%v current=%+v", h, a.isListed(h), a.drag != nil, winapi.WindowRect(h))
-			delete(a.snapAssistTimers, h)
-			return
-		}
-		// Promote this explicit Snap Assist placement into the same
-		// per-HWND restore transaction used by dragged snapped cards.
-		snapshot := a.dragHints[h]
-		debugf("Snap Assist debounce captured hwnd=%x mode=%d frame=%+v snap=%+v home=%+v work=%+v monitor=%+v", h, snapshot.mode, snapshot.frame, snapshot.snap, snapshot.home, snapshot.monitor.Work, snapshot.monitor.Monitor)
+		// Commit the geometry sampled at the qualifying on-desktop event;
+		// do not recapture the HWND after Stage Manager has parked it again.
 		if snapshot.mode == windowDragSnapped {
-			// Snap Assist is a separate, explicit Shell transition: unlike
-			// stationary drag hints, its settled snap cell must update the
-			// existing parked-card restore record.
 			a.dragRestore[h] = snapshot
 			if a.park != nil {
 				a.park.SetRestoreState(h, snapshot.parkingState())
@@ -139,9 +140,7 @@ func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
 		if a.settings.DWMContinuousCorrection {
 			a.parkingLayoutDirty = true
 		}
-		// A still captured before Snap Assist belongs to the old content or
-		// old client size. Keep the merge deferred until the replacement
-		// capture has actually completed, not merely until it was requested.
+		// Refresh the still after the Shell transition settles, then merge.
 		if a.media == nil {
 			delete(a.snapAssistTimers, h)
 			a.joinSnapAssistWindowToStage(h)

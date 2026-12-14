@@ -386,7 +386,7 @@ func (h *handover) takeOff() {
 		// Edge parking uses SWP_ASYNCWINDOWPOS. Sample after the target GUI
 		// thread has had time to process it, and correlate any Shell/taskbar
 		// foreground transition with the pointer and the actual parked frame.
-		for _, delay := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond} {
+		for _, delay := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, 1500 * time.Millisecond, 4 * time.Second} {
 			delay := delay
 			hwnd := w.HWND
 			title := w.Title

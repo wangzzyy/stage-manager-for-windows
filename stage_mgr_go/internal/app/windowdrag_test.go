@@ -201,7 +201,7 @@ func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 				mode: windowDragSnapped, frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
 				snap: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
 				home: placement.NormalPosition, placement: placement, placementValid: true,
-				monitor: winapi.Monitor{Work: work, Monitor: monitor},
+				monitor: winapi.Monitor{Work: work, Monitor: monitor, DPI: 144},
 			},
 			mode: parking.RestoreModeSnapped,
 			rect: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040},
@@ -212,7 +212,7 @@ func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 			snapshot: windowDragSnapshot{
 				mode: windowDragFullscreen, frame: monitor, home: placement.NormalPosition,
 				placement: placement, placementValid: true,
-				monitor: winapi.Monitor{Work: work, Monitor: monitor},
+				monitor: winapi.Monitor{Work: work, Monitor: monitor, DPI: 144},
 			},
 			mode: parking.RestoreModeFullscreen, frame: monitor,
 		},

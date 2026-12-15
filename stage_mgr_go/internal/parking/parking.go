@@ -1001,7 +1001,7 @@ func relocateRestoreState(state RestoreState, home winapi.Rect) RestoreState {
 		state.Frame = targetWork
 	case RestoreModeSnapped:
 		state.Rect = scaleRestoreRect(state.Rect, sourceWork, targetWork)
-		state.FrameInsets = scaleRestoreFrameInsets(state, target)
+		state.FrameInsets = scaleRestoreFrameInsets(state, target, sourceWork, targetWork)
 	case RestoreModeFullscreen:
 		state.Frame = target.Monitor
 	}
@@ -1023,13 +1023,13 @@ func scaleFrameInsets(insets, from, to winapi.Rect) winapi.Rect {
 	}
 }
 
-func scaleRestoreFrameInsets(state RestoreState, target winapi.Monitor) winapi.Rect {
+func scaleRestoreFrameInsets(state RestoreState, target winapi.Monitor, sourceWork, targetWork winapi.Rect) winapi.Rect {
 	if state.DPI != 0 && target.DPI != 0 {
 		return winapi.ScaleFrameInsetsForDPI(state.FrameInsets, state.DPI, target.DPI)
 	}
 	// Older journals do not contain source DPI. Retain their previous
 	// geometry-based fallback rather than silently changing recovery behavior.
-	return scaleFrameInsets(state.FrameInsets, state.Work, target.Work)
+	return scaleFrameInsets(state.FrameInsets, sourceWork, targetWork)
 }
 
 func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {

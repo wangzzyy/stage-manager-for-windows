@@ -163,6 +163,7 @@ type flight struct {
 	// frame, as Chromium's do, never draws it active.
 	lands, casts bool
 	own          *ownShadow // the shadow its app draws it in, if it draws one
+	traceStep    int        // next progress milestone to log for this flight
 }
 
 // badge is an app's icon on a card that flights land in, in screen pixels.
@@ -1271,6 +1272,27 @@ func (l *layer) view(c *ui.Context) {
 			f.own.show(l.rect, at, near*float64(op))
 		}
 		stills[i] = still{at, op, sh}
+	}
+	// Sample each flight at five progress milestones. This records the
+	// actual pose and opacity computed for the frame, without changing its
+	// animation or draw order. A delayed frame may cross several milestones;
+	// in that case each crossed milestone is recorded with the same actual
+	// frame progress so the log does not imply an unobserved intermediate pose.
+	if debugOn {
+		tracePoints := [...]float64{0, 0.25, 0.5, 0.75, 1}
+		for i := range l.list {
+			fl, shown := &l.list[i], stills[i]
+			for fl.traceStep < len(tracePoints) && p >= tracePoints[fl.traceStep] {
+				milestone := tracePoints[fl.traceStep]
+				w, h := 0, 0
+				if fl.still != nil {
+					w, h = fl.still.Size()
+				}
+				debugf("flight draw hwnd=%v draw_order=%d milestone=%.2f progress=%.3f at={x:%.1f y:%.1f w:%.1f h:%.1f} opacity=%.3f fade_in=%v fade_out=%v still_size=%dx%d",
+					fl.hwnd, i, milestone, p, shown.at.x, shown.at.y, shown.at.w, shown.at.h, shown.op, fl.fadeIn, fl.fadeOut, w, h)
+				fl.traceStep++
+			}
+		}
 	}
 	if !cut {
 		for i, s := range stills {

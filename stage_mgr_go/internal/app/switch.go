@@ -353,12 +353,19 @@ func preserveStripForCardRestore(s *strip, windows []catalog.Window, snapshots m
 }
 
 // handover swaps the real windows in under the flights.
+type deferredForegroundVisual struct {
+	hwnd    winapi.HWND
+	cloaked bool
+	alpha   bool
+}
+
 type handover struct {
 	a                   *App
 	d                   *display
 	departing, arriving []catalog.Window
 	restoreOnPick       []catalog.Window
-	deferredPark        []catalog.Window // foreground windows stay visible until the arriving focus takes over
+	deferredPark        []catalog.Window // foreground HWNDs stay foreground until the arriving focus takes over
+	deferredVisuals     []deferredForegroundVisual // temporarily suppress their live surfaces while flights shrink
 	focus               winapi.HWND
 	activate            bool
 	early               bool
@@ -379,6 +386,7 @@ func (h *handover) takeOff() {
 		// on-screen until the arriving window has actually taken foreground.
 		if h.activate && h.focus != 0 && w.HWND == foregroundRoot {
 			h.deferredPark = append(h.deferredPark, w)
+			h.suppressDeferredForeground(w.HWND)
 			var layer winapi.HWND
 			if h.a.flights != nil {
 				if l := h.a.flights.layers[h.d.mon.Device]; l != nil {
@@ -500,6 +508,78 @@ func (h *handover) land() {
 // the newly selected HWND has taken foreground. Parking the old foreground
 // first can leave the desktop without a foreground frame over an auto-hide
 // taskbar, causing Explorer to reveal it during the flight handoff.
+func (h *handover) suppressDeferredForeground(hwnd winapi.HWND) {
+	if !winapi.IsWindow(hwnd) || winapi.IsCloaked(hwnd) {
+		return // preserve a cloak owned by Windows or another handoff
+	}
+	visual := deferredForegroundVisual{hwnd: hwnd}
+	if winapi.SetCloaked(hwnd, true) {
+		visual.cloaked = true
+	} else if winapi.ExStyle(hwnd)&winapi.WsExLayered == 0 && winapi.SetTemporaryWindowAlpha(hwnd, 0) {
+		// Do not touch an app's existing layered alpha: it cannot be read
+		// back safely. The fallback is only for a window we can layer anew.
+		visual.alpha = true
+	} else {
+		debugf("stage park deferred foreground visual suppression unavailable hwnd=%x", hwnd)
+		return
+	}
+	h.deferredVisuals = append(h.deferredVisuals, visual)
+	// The first flight frame is already covering the HWND. Wait for DWM to
+	// apply suppression before the transparent layer starts shrinking.
+	winapi.DwmFlush()
+	debugf("stage park deferred foreground visually suppressed hwnd=%x cloak=%v alpha=%v",
+		hwnd, visual.cloaked, visual.alpha)
+}
+
+func (h *handover) restoreDeferredForegroundVisual(hwnd winapi.HWND) bool {
+	for i, visual := range h.deferredVisuals {
+		if visual.hwnd != hwnd {
+			continue
+		}
+		if winapi.IsWindow(hwnd) {
+			if visual.cloaked && !winapi.SetCloaked(hwnd, false) {
+				debugf("stage park deferred foreground uncloak failed hwnd=%x", hwnd)
+				return false
+			}
+			if visual.alpha {
+				winapi.RestoreTemporaryWindowAlpha(hwnd)
+			}
+			winapi.DwmFlush()
+		}
+		h.deferredVisuals = append(h.deferredVisuals[:i], h.deferredVisuals[i+1:]...)
+		return true
+	}
+	return true
+}
+
+// releaseDeferredForegroundVisual waits until the old foreground HWND has
+// physically left the display before revealing it. Parking may use async
+// SetWindowPos, so a successful request alone is not a presentation barrier.
+func (h *handover) releaseDeferredForegroundVisual(hwnd winapi.HWND, attempt int) {
+	if !winapi.IsWindow(hwnd) {
+		h.restoreDeferredForegroundVisual(hwnd)
+		return
+	}
+	winapi.DwmFlush()
+	frame := winapi.FrameBounds(hwnd)
+	if frame.Intersects(h.d.mon.Monitor) && attempt < 20 {
+		after(25*time.Millisecond, func() { h.releaseDeferredForegroundVisual(hwnd, attempt+1) })
+		return
+	}
+	if frame.Intersects(h.d.mon.Monitor) {
+		debugf("stage park deferred foreground remained on display hwnd=%x frame=%+v; restoring visual state", hwnd, frame)
+	}
+	if !h.restoreDeferredForegroundVisual(hwnd) && attempt < 20 {
+		after(25*time.Millisecond, func() { h.releaseDeferredForegroundVisual(hwnd, attempt+1) })
+	}
+}
+
+func (h *handover) restoreDeferredForegroundVisuals() {
+	for _, visual := range slices.Clone(h.deferredVisuals) {
+		h.restoreDeferredForegroundVisual(visual.hwnd)
+	}
+}
+
 func (h *handover) parkDeferredForeground(attempt int) {
 	if len(h.deferredPark) == 0 {
 		return
@@ -512,25 +592,37 @@ func (h *handover) parkDeferredForeground(attempt int) {
 		}
 		debugf("stage park deferred foreground abandoned focus=%x foreground=%x windows=%v",
 			h.focus, foreground, hwnds(h.deferredPark))
+		h.restoreDeferredForegroundVisuals()
+		h.deferredPark = nil
 		return
 	}
 	h.a.park.BeginEdgeZOrderBatch()
 	defer h.a.park.EndEdgeZOrderBatch()
 	for _, w := range h.deferredPark {
-		if !winapi.IsWindow(w.HWND) || h.a.park.IsParked(w.HWND) {
+		if !winapi.IsWindow(w.HWND) {
+			h.restoreDeferredForegroundVisual(w.HWND)
 			continue
 		}
-		immediate := false
-		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
-			immediate = true
+		parked := h.a.park.IsParked(w.HWND)
+		if !parked {
+			immediate := false
+			if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
+				immediate = true
+			}
+			parked = h.a.parkWindow(w.HWND, immediate)
 		}
-		parked := h.a.parkWindow(w.HWND, immediate)
 		if r, ok := h.a.dropHomes[w.HWND]; ok {
 			h.a.park.Rehome(w.HWND, r)
 			delete(h.a.dropHomes, w.HWND)
 		}
 		debugf("stage park deferred foreground hwnd=%x parked=%v rect=%+v foreground=%x",
 			w.HWND, parked, winapi.WindowRect(w.HWND), foreground)
+		if parked {
+			hwnd := w.HWND
+			after(25*time.Millisecond, func() { h.releaseDeferredForegroundVisual(hwnd, 0) })
+		} else {
+			h.restoreDeferredForegroundVisual(w.HWND)
+		}
 	}
 	h.deferredPark = nil
 }
@@ -597,6 +689,12 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 // stop hands the switch over to the one asked for meanwhile, mid-flight:
 // the windows stay parked, for it to fly on.
 func (h *handover) stop() {
+	// An interrupted trip may never reach land(), which normally releases
+	// the deferred foreground HWND after the arriving focus takes over.
+	if len(h.deferredPark) > 0 {
+		h.restoreDeferredForegroundVisuals()
+		h.deferredPark = nil
+	}
 	h.a.busy, h.a.running = false, nil
 	queued := h.a.runQueued(h.d)
 	// Keep the old cards hidden only when this display is immediately
@@ -614,6 +712,10 @@ func (h *handover) stop() {
 
 // done ends the switch once the flights are gone.
 func (h *handover) done() {
+	if len(h.deferredPark) > 0 {
+		h.restoreDeferredForegroundVisuals()
+		h.deferredPark = nil
+	}
 	clear(h.d.landing)
 	h.a.busy, h.a.running = false, nil
 	h.a.ended(h.d)

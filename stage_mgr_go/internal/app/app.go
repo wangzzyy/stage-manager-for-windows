@@ -172,6 +172,8 @@ type App struct {
 	// queued is, per display, a switch asked for while one runs, to take
 	// over from it.
 	queued map[*display]*switchRequest
+	// deferredFlightVisuals keeps a foreground HWND suppressed while an interrupted trip is handed to its successor.
+	deferredFlightVisuals map[*display][]deferredForegroundVisual
 	// deferredSwitches holds requests waiting for a Snap Assist geometry
 	// debounce. A newer request for the display supersedes the deferred one.
 	deferredSwitches      map[*display]*switchRequest
@@ -281,6 +283,7 @@ func Start(o Options) *App {
 		handoffHidden: map[winapi.HWND]time.Time{},
 		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
+		deferredFlightVisuals: map[*display][]deferredForegroundVisual{},
 		deferredSwitches:     map[*display]*switchRequest{},
 		deferredSwitchTimers: map[*display]*time.Timer{},
 		trayIcon:  o.TrayIcon,

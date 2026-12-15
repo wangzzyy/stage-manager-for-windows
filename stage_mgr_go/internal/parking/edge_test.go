@@ -9,12 +9,22 @@ import (
 )
 
 func TestSnappedOuterForVisibleFrameUsesCapturedInsets(t *testing.T) {
-	target := winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}
-	// DWM frame is inset 8px from the left, right, and bottom edges.
 	insets := winapi.Rect{Left: 8, Top: 0, Right: -8, Bottom: -8}
-	want := winapi.Rect{Left: 952, Top: 0, Right: 1928, Bottom: 1088}
-	if got := snappedOuterForVisibleFrame(target, insets); got != want {
-		t.Fatalf("snappedOuterForVisibleFrame() = %+v, want %+v", got, want)
+	cases := []struct {
+		name string
+		target, want winapi.Rect
+	}{
+		{"left-half", winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1080}, winapi.Rect{Left: -8, Top: 0, Right: 968, Bottom: 1088}},
+		{"right-half", winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}, winapi.Rect{Left: 952, Top: 0, Right: 1928, Bottom: 1088}},
+		{"top-right-quarter", winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 540}, winapi.Rect{Left: 952, Top: 0, Right: 1928, Bottom: 548}},
+		{"bottom-right-quarter", winapi.Rect{Left: 960, Top: 540, Right: 1920, Bottom: 1080}, winapi.Rect{Left: 952, Top: 540, Right: 1928, Bottom: 1088}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := snappedOuterForVisibleFrame(tc.target, insets); got != tc.want {
+				t.Fatalf("snappedOuterForVisibleFrame() = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

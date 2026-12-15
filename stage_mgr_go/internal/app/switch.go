@@ -494,6 +494,12 @@ func (h *handover) land() {
 	restoredByParking := h.a.park.UnparkUnder(h.front, parked...)
 	for _, w := range h.restoreOnPick {
 		if state, ok := h.a.dragRestore[w.HWND]; ok {
+			// A rapid successor switch can inherit the previous trip's
+			// temporary alpha suppression for this HWND. Remove that temporary
+			// layered style and replace it with a DWM cloak before applying the
+			// native snapped placement; otherwise the cloak request can fail
+			// specifically because our own alpha fallback made the HWND layered.
+			h.cloakDeferredForegroundForRestore(w.HWND)
 			h.a.restoreCardWindowMode(w.HWND, state, restoredByParking[w.HWND], 0)
 		}
 	}
@@ -538,6 +544,37 @@ func (h *handover) suppressDeferredForeground(hwnd winapi.HWND) {
 	winapi.DwmFlush()
 	debugf("stage park deferred foreground visually suppressed hwnd=%x cloak=%v alpha=%v",
 		hwnd, visual.cloaked, visual.alpha)
+}
+
+// cloakDeferredForegroundForRestore converts an inherited temporary-alpha
+// suppression into a DWM cloak before native restore. The temporary alpha
+// fallback adds WS_EX_LAYERED; leaving that style in place can make the
+// snapped restore's DWM cloak request fail, while its layered-alpha fallback
+// correctly refuses to overwrite an HWND's existing layered state.
+func (h *handover) cloakDeferredForegroundForRestore(hwnd winapi.HWND) {
+	for i, visual := range h.deferredVisuals {
+		if visual.hwnd != hwnd || !visual.alpha || visual.cloaked || !winapi.IsWindow(hwnd) {
+			continue
+		}
+		winapi.RestoreTemporaryWindowAlpha(hwnd)
+		if winapi.SetCloaked(hwnd, true) {
+			visual.alpha = false
+			visual.cloaked = true
+			h.deferredVisuals[i] = visual
+			winapi.DwmFlush()
+			debugf("stage park deferred foreground suppression converted hwnd=%x alpha=false cloak=true", hwnd)
+			return
+		}
+		// Keep the existing suppression if DWM still refuses the cloak.
+		if winapi.SetTemporaryWindowAlpha(hwnd, 0) {
+			debugf("stage park deferred foreground suppression conversion unavailable hwnd=%x; retained alpha", hwnd)
+		} else {
+			visual.alpha = false
+			h.deferredVisuals[i] = visual
+			debugf("stage park deferred foreground suppression conversion unavailable hwnd=%x; alpha restore failed", hwnd)
+		}
+		return
+	}
 }
 
 func (h *handover) restoreDeferredForegroundVisual(hwnd winapi.HWND) bool {
@@ -721,10 +758,13 @@ func (h *handover) stop() {
 
 // done ends the switch once the flights are gone.
 func (h *handover) done() {
-	if len(h.deferredPark) > 0 {
+	// A successor can inherit a temporary suppression for a window that is
+	// now arriving rather than departing. Such a handover has no deferredPark
+	// entry, but must still release its inherited visual state after landing.
+	if len(h.deferredVisuals) > 0 {
 		h.restoreDeferredForegroundVisuals()
-		h.deferredPark = nil
 	}
+	h.deferredPark = nil
 	delete(h.a.deferredFlightVisuals, h.d)
 	clear(h.d.landing)
 	h.a.busy, h.a.running = false, nil

@@ -167,6 +167,14 @@ func (a *App) start(r *switchRequest) {
 		sortArrivingForOrdinarySwitch(arriving, focus, activate)
 	}
 	if len(departing)+len(arriving) == 0 {
+		// A queued request can supersede a stopped trip but need no new
+		// flights. In that case no successor handover will own its temporary
+		// foreground suppression, so release it before returning.
+		if visuals := a.deferredFlightVisuals[d]; len(visuals) > 0 {
+			pending := handover{a: a, d: d, deferredVisuals: slices.Clone(visuals)}
+			pending.restoreDeferredForegroundVisuals()
+			delete(a.deferredFlightVisuals, d)
+		}
 		// A switch with no flights supersedes any interrupted landing state.
 		// Stateful cards can remain visible when HideInactive is disabled (or
 		// parking failed); restore their native mode even without a flight.
@@ -310,7 +318,8 @@ func (a *App) start(r *switchRequest) {
 		if hole != 0 {
 			front = hole
 		}
-		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, focus: focus, activate: activate, front: front}
+		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, deferredVisuals: slices.Clone(a.deferredFlightVisuals[d]), focus: focus, activate: activate, front: front}
+		delete(a.deferredFlightVisuals, d)
 		// Raise the strip only when the flight layer is about to start.
 		// Doing this before window enumeration and still capture needlessly
 		// adds a synchronous z-order change to the click-to-animation path.
@@ -689,11 +698,11 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 // stop hands the switch over to the one asked for meanwhile, mid-flight:
 // the windows stay parked, for it to fly on.
 func (h *handover) stop() {
-	// An interrupted trip may never reach land(), which normally releases
-	// the deferred foreground HWND after the arriving focus takes over.
-	if len(h.deferredPark) > 0 {
-		h.restoreDeferredForegroundVisuals()
-		h.deferredPark = nil
+	// The next trip inherits these visual suppressions. Releasing them here
+	// exposes the old foreground HWND during the capture gap, directly
+	// beneath the stopped flight image, and makes rapid switches look static.
+	if len(h.deferredVisuals) > 0 {
+		h.a.deferredFlightVisuals[h.d] = slices.Clone(h.deferredVisuals)
 	}
 	h.a.busy, h.a.running = false, nil
 	queued := h.a.runQueued(h.d)
@@ -716,6 +725,7 @@ func (h *handover) done() {
 		h.restoreDeferredForegroundVisuals()
 		h.deferredPark = nil
 	}
+	delete(h.a.deferredFlightVisuals, h.d)
 	clear(h.d.landing)
 	h.a.busy, h.a.running = false, nil
 	h.a.ended(h.d)

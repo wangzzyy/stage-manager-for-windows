@@ -64,6 +64,21 @@ func TestSnappedFrameRecognizesCommonWindowsLayouts(t *testing.T) {
 	}
 }
 
+func TestSnappedFrameRecognizesRightSidebarWorkAreaGrid(t *testing.T) {
+	work := winapi.Rect{Left: 0, Top: 40, Right: 1640, Bottom: 1040}
+	cases := []struct { name string; rect winapi.Rect }{
+		{"right-half", winapi.Rect{Left: 820, Top: 40, Right: 1640, Bottom: 1040}},
+		{"top-right-quarter", winapi.Rect{Left: 820, Top: 40, Right: 1640, Bottom: 540}},
+		{"bottom-right-quarter", winapi.Rect{Left: 820, Top: 540, Right: 1640, Bottom: 1040}},
+		{"right-third", winapi.Rect{Left: 1093, Top: 40, Right: 1640, Bottom: 1040}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !snappedFrame(tc.rect, work) { t.Fatalf("snappedFrame(%+v, right-sidebar work area %+v) = false", tc.rect, work) }
+		})
+	}
+}
+
 func TestDragHintCandidateRecognizesSnapAssistLayouts(t *testing.T) {
 	monitor := winapi.Monitor{
 		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
@@ -176,7 +191,7 @@ func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 			snapshot: windowDragSnapshot{
 				mode: windowDragMaximized, frame: work, home: placement.NormalPosition,
 				placement: placement, placementValid: true,
-				monitor: winapi.Monitor{Work: work, Monitor: monitor},
+				monitor: winapi.Monitor{Work: work, Monitor: monitor, DPI: 144},
 			},
 			mode: parking.RestoreModeMaximized, frame: work,
 		},
@@ -207,7 +222,7 @@ func TestWindowDragSnapshotParkingStatePreservesEachNativeMode(t *testing.T) {
 			got := tc.snapshot.parkingState()
 			if got.Mode != tc.mode || got.Placement != placement || !got.PlacementValid ||
 				got.Rect != tc.rect || got.Frame != tc.frame ||
-				got.Work != work || got.Monitor != monitor {
+				got.Work != work || got.Monitor != monitor || got.DPI != 144 {
 				t.Fatalf("parkingState() = %#v", got)
 			}
 		})

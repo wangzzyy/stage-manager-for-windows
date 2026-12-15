@@ -47,6 +47,9 @@ func TestSnappedFrameRecognizesCommonWindowsLayouts(t *testing.T) {
 	}{
 		{"left-half", winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 1080}, true},
 		{"right-half", winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 1080}, true},
+		{"top-right-quarter", winapi.Rect{Left: 960, Top: 0, Right: 1920, Bottom: 540}, true},
+		{"bottom-right-quarter", winapi.Rect{Left: 960, Top: 540, Right: 1920, Bottom: 1080}, true},
+		{"bottom-left-quarter", winapi.Rect{Left: 0, Top: 540, Right: 960, Bottom: 1080}, true},
 		{"quarter", winapi.Rect{Left: 0, Top: 0, Right: 960, Bottom: 540}, true},
 		{"third", winapi.Rect{Left: 0, Top: 0, Right: 640, Bottom: 1080}, true},
 		{"ordinary", winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}, false},
@@ -293,3 +296,41 @@ func TestPreserveDragOriginUpdatesSnapFrameWithoutLosingOriginalHome(t *testing.
 	}
 }
 
+
+
+// A right-side fixed sidebar reduces the target work-area width. That changes
+// the snapped cell geometry, but it must not scale the DWM border insets when
+// the source and target monitors have the same DPI.
+func TestWindowDragSnapshotAdaptsSnappedFrameInsetsForRightSidebar(t *testing.T) {
+	source := winapi.Monitor{
+		Device: "DISPLAY1",
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+		DPI: 144,
+	}
+	target := winapi.Monitor{
+		Device: "DISPLAY2",
+		Monitor: winapi.Rect{Left: 1920, Top: 0, Right: 3840, Bottom: 1080},
+		// The fixed sidebar is reserved at the right edge.
+		Work: winapi.Rect{Left: 1920, Top: 40, Right: 3560, Bottom: 1040},
+		DPI: 144,
+	}
+	snapshot := windowDragSnapshot{
+		mode: windowDragSnapped,
+		frame: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		snap: winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040},
+		frameInsets: winapi.Rect{Left: 8, Top: 0, Right: -8, Bottom: -8},
+		home: winapi.Rect{Left: 240, Top: 120, Right: 1040, Bottom: 720},
+		monitor: source,
+	}
+	got := snapshot.onDisplay(target)
+	if got.frame != (winapi.Rect{Left: 2740, Top: 40, Right: 3560, Bottom: 1040}) {
+		t.Fatalf("adapted snapped frame = %+v", got.frame)
+	}
+	if got.frameInsets != snapshot.frameInsets {
+		t.Fatalf("same-DPI frame insets = %+v, want unchanged %+v", got.frameInsets, snapshot.frameInsets)
+	}
+	if got.snap != got.frame {
+		t.Fatalf("adapted snap target = %+v, want frame %+v", got.snap, got.frame)
+	}
+}

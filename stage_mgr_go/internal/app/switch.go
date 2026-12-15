@@ -562,11 +562,11 @@ func (h *handover) releaseDeferredForegroundVisual(hwnd winapi.HWND, attempt int
 	}
 	winapi.DwmFlush()
 	frame := winapi.FrameBounds(hwnd)
-	if frame.Intersects(h.d.mon.Monitor) && attempt < 20 {
+	if frame.Intersects(winapi.MonitorInfo(h.d.mon.Handle).Monitor) && attempt < 20 {
 		after(25*time.Millisecond, func() { h.releaseDeferredForegroundVisual(hwnd, attempt+1) })
 		return
 	}
-	if frame.Intersects(h.d.mon.Monitor) {
+	if frame.Intersects(winapi.MonitorInfo(h.d.mon.Handle).Monitor) {
 		debugf("stage park deferred foreground remained on display hwnd=%x frame=%+v; restoring visual state", hwnd, frame)
 	}
 	if !h.restoreDeferredForegroundVisual(hwnd) && attempt < 20 {

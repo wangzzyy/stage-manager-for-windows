@@ -49,6 +49,7 @@ func TestParkingEntryRoundTripsNativeRestoreState(t *testing.T) {
 			Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
 			Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
 			ToolWindow: true,
+			DPI: 144,
 		},
 	}
 	data, err := json.Marshal(want)
@@ -62,7 +63,7 @@ func TestParkingEntryRoundTripsNativeRestoreState(t *testing.T) {
 		got.Restore.Rect != want.Restore.Rect ||
 		got.Restore.Placement.NormalPosition != want.Restore.Placement.NormalPosition ||
 		got.Restore.Work != want.Restore.Work || got.Restore.Monitor != want.Restore.Monitor ||
-		got.Restore.ToolWindow != want.Restore.ToolWindow {
+		got.Restore.ToolWindow != want.Restore.ToolWindow || got.Restore.DPI != want.Restore.DPI {
 		t.Fatalf("native restore state did not round-trip: got %#v want %#v", got.Restore, want.Restore)
 	}
 }

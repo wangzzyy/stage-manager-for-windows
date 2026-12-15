@@ -120,3 +120,30 @@ func TestEdgeSpotForKeepsCachedXWhenLiveWindowShrinks(t *testing.T) {
 		t.Fatalf("narrowed window still intersects the display: right edge = %d", right)
 	}
 }
+
+
+// The edge layout keeps the parked stack on the configured side while
+// preserving independent vertical slots for differently sized snapped HWNDs.
+func TestLayoutEdgeWindowsUsesRightEdgeForWholeStack(t *testing.T) {
+	display := winapi.Rect{Left: 1920, Top: 0, Right: 3840, Bottom: 1080}
+	windows := []EdgeWindow{
+		{Handle: 11, Home: winapi.Rect{Left: 2200, Top: 80, Right: 3160, Bottom: 1040}, Display: display, Right: true},
+		{Handle: 12, Home: winapi.Rect{Left: 2880, Top: 540, Right: 3360, Bottom: 1040}, Display: display, Right: true},
+		{Handle: 13, Home: winapi.Rect{Left: 1920, Top: 0, Right: 2880, Bottom: 540}, Display: display, Right: true},
+	}
+	slots := layoutEdgeWindows(windows)
+	if len(slots) != len(windows) {
+		t.Fatalf("layout produced %d slots, want %d", len(slots), len(windows))
+	}
+	ys := map[int32]bool{}
+	for _, w := range windows {
+		slot := slots[w.Handle]
+		if slot.spot.X != display.Right-2 {
+			t.Errorf("HWND %x right-edge X = %d, want %d", w.Handle, slot.spot.X, display.Right-2)
+		}
+		if ys[slot.spot.Y] {
+			t.Errorf("HWND %x shares vertical edge slot Y=%d", w.Handle, slot.spot.Y)
+		}
+		ys[slot.spot.Y] = true
+	}
+}

@@ -147,3 +147,26 @@ func TestLayoutEdgeWindowsUsesRightEdgeForWholeStack(t *testing.T) {
 		ys[slot.spot.Y] = true
 	}
 }
+
+func TestScaleRestoreFrameInsetsUsesDPINotRightSidebarWorkWidth(t *testing.T) {
+	insets := winapi.Rect{Left: 8, Top: 0, Right: -8, Bottom: -8}
+	state := RestoreState{FrameInsets: insets, Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040}, DPI: 144}
+	target := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work: winapi.Rect{Left: 0, Top: 40, Right: 1640, Bottom: 1040},
+		DPI: 144,
+	}
+	if got := scaleRestoreFrameInsets(state, target, state.Work, target.Work); got != insets {
+		t.Fatalf("same-DPI insets changed with right sidebar: got %+v want %+v", got, insets)
+	}
+	target.DPI = 192
+	want := winapi.Rect{Left: 11, Top: 0, Right: -11, Bottom: -11}
+	if got := scaleRestoreFrameInsets(state, target, state.Work, target.Work); got != want {
+		t.Fatalf("DPI-scaled insets = %+v, want %+v", got, want)
+	}
+	state.DPI = 0
+	want = winapi.Rect{Left: 6, Top: 0, Right: -6, Bottom: -6}
+	if got := scaleRestoreFrameInsets(state, target, state.Work, target.Work); got != want {
+		t.Fatalf("legacy inset fallback = %+v, want %+v", got, want)
+	}
+}

@@ -565,14 +565,12 @@ func (h *handover) cloakDeferredForegroundForRestore(hwnd winapi.HWND) {
 			debugf("stage park deferred foreground suppression converted hwnd=%x alpha=false cloak=true", hwnd)
 			return
 		}
-		// Keep the existing suppression if DWM still refuses the cloak.
-		if winapi.SetTemporaryWindowAlpha(hwnd, 0) {
-			debugf("stage park deferred foreground suppression conversion unavailable hwnd=%x; retained alpha", hwnd)
-		} else {
-			visual.alpha = false
-			h.deferredVisuals[i] = visual
-			debugf("stage park deferred foreground suppression conversion unavailable hwnd=%x; alpha restore failed", hwnd)
-		}
+		// Leave the HWND non-layered so restoreWindowState can make its
+		// own cloak attempt and, if needed, install its temporary-alpha fallback.
+		// No DWM flush occurs between removing our alpha style and that attempt.
+		visual.alpha = false
+		h.deferredVisuals[i] = visual
+		debugf("stage park deferred foreground suppression conversion unavailable hwnd=%x; native restore will retry suppression", hwnd)
 		return
 	}
 }

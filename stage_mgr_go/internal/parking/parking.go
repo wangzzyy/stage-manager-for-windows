@@ -68,6 +68,10 @@ type RestoreState struct {
 	Work winapi.Rect
 	Monitor winapi.Rect
 	ToolWindow bool
+	// DPI is the source monitor DPI used to capture FrameInsets. It lets
+	// restore relocation scale non-client metrics independently of app-bar
+	// and sidebar changes to the work area.
+	DPI uint32
 }
 
 type parked struct {
@@ -997,11 +1001,11 @@ func relocateRestoreState(state RestoreState, home winapi.Rect) RestoreState {
 		state.Frame = targetWork
 	case RestoreModeSnapped:
 		state.Rect = scaleRestoreRect(state.Rect, sourceWork, targetWork)
-		state.FrameInsets = scaleFrameInsets(state.FrameInsets, sourceWork, targetWork)
+		state.FrameInsets = scaleRestoreFrameInsets(state, target)
 	case RestoreModeFullscreen:
 		state.Frame = target.Monitor
 	}
-	state.Work, state.Monitor = target.Work, target.Monitor
+	state.Work, state.Monitor, state.DPI = target.Work, target.Monitor, target.DPI
 	return state
 }
 
@@ -1017,6 +1021,15 @@ func scaleFrameInsets(insets, from, to winapi.Rect) winapi.Rect {
 		Right: int32(float64(insets.Right) * sx),
 		Bottom: int32(float64(insets.Bottom) * sy),
 	}
+}
+
+func scaleRestoreFrameInsets(state RestoreState, target winapi.Monitor) winapi.Rect {
+	if state.DPI != 0 && target.DPI != 0 {
+		return winapi.ScaleFrameInsetsForDPI(state.FrameInsets, state.DPI, target.DPI)
+	}
+	// Older journals do not contain source DPI. Retain their previous
+	// geometry-based fallback rather than silently changing recovery behavior.
+	return scaleFrameInsets(state.FrameInsets, state.Work, target.Work)
 }
 
 func scaleRestoreRect(r, from, to winapi.Rect) winapi.Rect {

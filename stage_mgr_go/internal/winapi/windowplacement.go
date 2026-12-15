@@ -3,6 +3,7 @@
 package winapi
 
 import (
+	"math"
 	"time"
 	"unsafe"
 )
@@ -84,4 +85,21 @@ func StartCaptionDrag(h HWND, p Point) bool {
 	lparam := uintptr(uint32(uint16(p.X)) | uint32(uint16(p.Y))<<16)
 	go sendMessage.Call(uintptr(h), wmNCLButtonDown, htCaption, lparam)
 	return true
+}
+
+
+// ScaleFrameInsetsForDPI converts signed DWM frame insets between monitor DPI
+// scales. Work-area dimensions are deliberately not used: an app bar or
+// sidebar can change the work area without changing a window's non-client
+// frame metrics.
+func ScaleFrameInsetsForDPI(insets Rect, fromDPI, toDPI uint32) Rect {
+	if fromDPI == 0 || toDPI == 0 || fromDPI == toDPI {
+		return insets
+	}
+	scale := float64(toDPI) / float64(fromDPI)
+	scaleEdge := func(v int32) int32 { return int32(math.Round(float64(v) * scale)) }
+	return Rect{
+		Left: scaleEdge(insets.Left), Top: scaleEdge(insets.Top),
+		Right: scaleEdge(insets.Right), Bottom: scaleEdge(insets.Bottom),
+	}
 }

@@ -139,6 +139,12 @@ func (a *App) start(r *switchRequest) {
 		for _, w := range g.windows {
 			_, aloft := air[w.HWND]
 			switch {
+			// A rapid successor can select a window that is still represented
+			// by an airborne flight while its live HWND has not yet been parked.
+			// It is logically arriving even though hidden() is still false; use
+			// the inherited flight pose to reverse it smoothly toward the stage.
+			case in && aloft:
+				arriving = append(arriving, w)
 			case a.hidden(w) && (in || aloft && stays):
 				arriving = append(arriving, w)
 			case !stays && (aloft || !a.hidden(w)):

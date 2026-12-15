@@ -527,6 +527,15 @@ func (h *handover) suppressDeferredForeground(hwnd winapi.HWND) {
 	if !winapi.IsWindow(hwnd) || winapi.IsCloaked(hwnd) {
 		return // preserve a cloak owned by Windows or another handoff
 	}
+	// An interrupted successor can list the same foreground HWND as
+	// departing while inheriting the previous trip's still-active alpha
+	// suppression. Keep the original ownership record instead of trying to
+	// layer an already-layered HWND a second time and reporting a false failure.
+	for _, visual := range h.deferredVisuals {
+		if visual.hwnd == hwnd && (visual.cloaked || visual.alpha) {
+			return
+		}
+	}
 	visual := deferredForegroundVisual{hwnd: hwnd}
 	if winapi.SetCloaked(hwnd, true) {
 		visual.cloaked = true

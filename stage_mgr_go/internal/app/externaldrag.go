@@ -80,9 +80,14 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	// resetting the dwell/trigger state and causing consecutive stage picks.
 	var hoverKey string
 	if previous != cur {
-		hoverKey, _ = externalDragHitAt(cur,
-			winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
-		s.setExternalDragHover(hoverKey, now)
+		origin := winapi.Point{X: s.rect.Left, Y: s.rect.Top}
+		fromKey, _ := externalDragHitAt(previous, origin, s.scale, s.hits, s.hitKeys)
+		hoverKey, _ = externalDragHitAt(cur, origin, s.scale, s.hits, s.hitKeys)
+		if fromKey != hoverKey {
+			s.setExternalDragHover(hoverKey, now)
+		} else {
+			hoverKey = s.externalDragHoverKey
+		}
 
 		key, hit := externalDragEntry(previous, cur,
 			winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)

@@ -78,7 +78,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	// can move during an animation.
 	hoverKey, _ := externalDragHitAt(cur,
 		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
-	s.setExternalDragHover(hoverKey)
+	s.setExternalDragHover(hoverKey, now)
 
 	if previous != cur {
 		key, hit := externalDragEntry(previous, cur,

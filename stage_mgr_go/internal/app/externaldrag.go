@@ -19,6 +19,7 @@ const (
 // All other gestures fail closed.
 func (s *strip) pollExternalDrag(cur winapi.Point) {
 	if !winapi.LeftButtonDown() {
+		s.setExternalDragHover("")
 		s.externalDragButtonDown = false
 		s.externalDragEligible = false
 		s.externalDragStart = winapi.Point{}
@@ -28,6 +29,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 	}
 
 	if !s.externalDragButtonDown {
+		s.setExternalDragHover("")
 		s.externalDragButtonDown = true
 		s.externalDragStart = cur
 		s.externalDragLastPointer = cur
@@ -41,6 +43,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 		return
 	}
 	if !s.externalDragEligible {
+		s.setExternalDragHover("")
 		return
 	}
 	// Keep watching the original source GUI thread after a stage switch
@@ -48,6 +51,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 	// this was a window move, not a file drag.
 	if !externalDragSourceActive(s.externalDragSource) {
 		s.externalDragEligible = false
+		s.setExternalDragHover("")
 		return
 	}
 
@@ -61,9 +65,19 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 	// single synthetic sweep across its cards.
 	previous := s.externalDragLastPointer
 	s.externalDragLastPointer = cur
-	if !s.visible || !s.shown || s.d.inOverview || previous == cur {
+	if !s.visible || !s.shown || s.d.inOverview {
+		s.setExternalDragHover("")
 		return
 	}
+	if previous == cur {
+		return
+	}
+
+	// Feed the same hover state used by a real mouse pointer into card
+	// rendering while the external drag remains over that card.
+	hoverKey, _ := externalDragHitAt(cur,
+		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
+	s.setExternalDragHover(hoverKey)
 
 	key, hit := externalDragEntry(previous, cur,
 		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
@@ -80,6 +94,18 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 			s.a.request(actPick, s.d, target)
 		}
 		return
+	}
+}
+
+// setExternalDragHover mirrors the card hover state for the external-drag
+// observer. It only invalidates the strip when the hovered card changes.
+func (s *strip) setExternalDragHover(key string) {
+	if s.externalDragHoverKey == key {
+		return
+	}
+	s.externalDragHoverKey = key
+	if s.win != nil {
+		s.win.Invalidate()
 	}
 }
 

@@ -228,6 +228,23 @@ func ProcessID(h HWND) (pid, tid uint32) {
 	return pid, uint32(r)
 }
 
+// MoveSizeActive reports whether the window's GUI thread is in its native
+// move/size modal loop. If Windows cannot provide the state, it returns true:
+// the external-drag observer must treat an unknown source state as ineligible
+// rather than mistaking a native window drag for a file drag.
+func MoveSizeActive(h HWND) bool {
+	_, tid := ProcessID(h)
+	if tid == 0 {
+		return true
+	}
+	getInfo := syscall.NewLazyDLL("user32.dll").NewProc("GetGUIThreadInfo")
+	info := guiThreadInfo{Size: uint32(unsafe.Sizeof(guiThreadInfo{}))}
+	if !boolCall(getInfo, uintptr(tid), uintptr(unsafe.Pointer(&info))) {
+		return true
+	}
+	return info.MoveSize != 0
+}
+
 // Root returns the top-level window that contains h.
 func Root(h HWND) HWND {
 	r, _, _ := procGetAncestor.Call(uintptr(h), gaRoot)

@@ -358,6 +358,7 @@ func (s *strip) view(c *ui.Context) {
 		return true
 	})
 	hits := s.hits[:0]
+	hitKeys := s.hitKeys[:0]
 	footer, list := ui.Rect{}, ui.Rect{}
 	s.previous = s.previousStage()
 	root.Children(func() {
@@ -370,6 +371,7 @@ func (s *strip) view(c *ui.Context) {
 		for _, i := range s.cardDrawOrder(order) {
 			if b := s.card(c, d.sets[i], shown.cards[slots[i]]); b.W > 0 {
 				hits = append(hits, b)
+				hitKeys = append(hitKeys, d.sets[i].key)
 			}
 		}
 		s.keepCardThumbnails(d.sets)
@@ -382,7 +384,7 @@ func (s *strip) view(c *ui.Context) {
 		// pictures over the window, so they slide with it by hand.
 		list = s.lineupView(c, line, staged, x)
 	})
-	s.hits, s.footerHit, s.lineupHit = hits, footer, list
+	s.hits, s.hitKeys, s.footerHit, s.lineupHit = hits, hitKeys, footer, list
 	visibleOverlayCards := make(map[string]bool)
 	for _, item := range s.iconOverlays {
 		visibleOverlayCards[item.cardKey] = true
@@ -864,7 +866,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// notice of the pointer passing over them as they make room: they
 	// would lift, and capture their windows at full size for a switch that
 	// will not come, holding the main thread up mid-drag.
-	hovered := (st.dragging || el.Hovered() && a.cardDrag == nil) && !landing && !mergeFrame
+	hovered := (st.dragging || (el.Hovered() || s.externalDragHoverKey == g.key) && a.cardDrag == nil) && !landing && !mergeFrame
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
 	// would ask. The shake moves the card from under the pointer and back, so

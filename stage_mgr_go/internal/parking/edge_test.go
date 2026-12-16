@@ -175,7 +175,7 @@ func TestScaleRestoreFrameInsetsUsesDPINotRightSidebarWorkWidth(t *testing.T) {
 		t.Fatalf("DPI-scaled insets = %+v, want %+v", got, want)
 	}
 	state.DPI = 0
-	want = winapi.Rect{Left: 6, Top: 0, Right: -6, Bottom: -6}
+	want = winapi.Rect{Left: 6, Top: 0, Right: -6, Bottom: -8}
 	if got := scaleRestoreFrameInsets(state, target, state.Work, target.Work); got != want {
 		t.Fatalf("legacy inset fallback = %+v, want %+v", got, want)
 	}

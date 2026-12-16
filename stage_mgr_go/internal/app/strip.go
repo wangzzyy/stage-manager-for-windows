@@ -260,12 +260,12 @@ func (s *strip) placeThumbOverlay() {
 		return
 	}
 	prev := winapi.PreviousWindow(s.hwnd)
-	after := prev
+	// Most frames already have the intended order. Avoid a native
+	// SetWindowPos when the transparent icon surface is in place.
 	if prev == s.thumbHWND {
-		// It is already immediately above the strip. Reinsert it after
-		// its own predecessor, without passing itself as hWndInsertAfter.
-		after = winapi.PreviousWindow(s.thumbHWND)
+		return
 	}
+	after := prev
 	if after == 0 {
 		after = winapi.HwndTop
 	}

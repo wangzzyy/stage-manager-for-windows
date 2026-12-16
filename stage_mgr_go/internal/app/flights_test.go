@@ -80,3 +80,15 @@ func TestLerpPoseKeepsSharedPivotInScreenCoordinates(t *testing.T) {
 		t.Fatalf("lerpPose vertical pivot = %v, want %v", pivotY, wantY)
 	}
 }
+
+func TestDragIntoCardSpanUsesFlightSpeed(t *testing.T) {
+	if got, want := dragIntoCardSpan(1), dragIntoCardDuration; got != want {
+		t.Fatalf("dragIntoCardSpan(1) = %v, want %v", got, want)
+	}
+	if got, want := dragIntoCardSpan(2), dragIntoCardDuration/2; got != want {
+		t.Fatalf("dragIntoCardSpan(2) = %v, want %v", got, want)
+	}
+	if got, want := dragIntoCardSpan(0), dragIntoCardDuration; got != want {
+		t.Fatalf("dragIntoCardSpan(0) = %v, want safe default %v", got, want)
+	}
+}

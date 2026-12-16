@@ -8,6 +8,29 @@ import (
 )
 
 
+func TestUsesLegacyOrdinaryDragOnlyWhenContinuousCorrectionIsOff(t *testing.T) {
+	ordinary := &windowDragSnapshot{mode: windowDragNormal}
+	maximized := &windowDragSnapshot{mode: windowDragMaximized}
+	snapped := &windowDragSnapshot{mode: windowDragSnapped}
+	fullscreen := &windowDragSnapshot{mode: windowDragFullscreen}
+	if !usesLegacyOrdinaryDrag(ordinary, false) {
+		t.Fatal("ordinary window with continuous correction off should use the Actions-build drag path")
+	}
+	for name, state := range map[string]*windowDragSnapshot{
+		"maximized": maximized, "snapped": snapped, "fullscreen": fullscreen,
+	} {
+		if usesLegacyOrdinaryDrag(state, false) {
+			t.Fatalf("%s window must remain on the stateful drag path", name)
+		}
+	}
+	if usesLegacyOrdinaryDrag(ordinary, true) {
+		t.Fatal("ordinary window with continuous correction on must remain on the PR path")
+	}
+	if !usesLegacyOrdinaryDrag(nil, false) {
+		t.Fatal("unclassified ordinary drag should retain the legacy fallback when correction is off")
+	}
+}
+
 func TestPreferCachedDragSnapshotOverTransientStatefulRead(t *testing.T) {
 	cached := windowDragSnapshot{
 		mode: windowDragMaximized,

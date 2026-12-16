@@ -74,6 +74,12 @@ type strip struct {
 	wasFullyCovered bool // the sidebar was fully covered on the previous poll
 	edgeSince    time.Time // when the pointer came to the strip's edge
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
+	hitKeys      []string  // card keys in the same order as the last rendered hit rectangles
+	externalDragSource winapi.HWND
+	externalDragButtonDown bool
+	externalDragEligible bool
+	externalDragStart winapi.Point
+	externalDragLastPointer winapi.Point
 	// drawOrder is reused while it is rebuilt from the cards' rendered bounds each frame.
 	drawOrder []int
 	footerHit    ui.Rect   // the band the overview's button shows in, likewise
@@ -471,6 +477,9 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// A card switch can put a newly activated stage window under the pointer;
 	// geometric coverage must not undo a topmost state that was already earned.
 	wasTopmost := s.zOrderKnown && s.zOrderTopmost
+	// Observe Explorer-origin file drags without participating in the drag
+	// session or changing any of the strip's native/UI input handling.
+	s.pollExternalDrag(cur)
 	inside := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are

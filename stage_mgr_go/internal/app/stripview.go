@@ -358,6 +358,7 @@ func (s *strip) view(c *ui.Context) {
 		return true
 	})
 	hits := s.hits[:0]
+	hitKeys := s.hitKeys[:0]
 	footer, list := ui.Rect{}, ui.Rect{}
 	s.previous = s.previousStage()
 	root.Children(func() {
@@ -370,6 +371,7 @@ func (s *strip) view(c *ui.Context) {
 		for _, i := range s.cardDrawOrder(order) {
 			if b := s.card(c, d.sets[i], shown.cards[slots[i]]); b.W > 0 {
 				hits = append(hits, b)
+				hitKeys = append(hitKeys, d.sets[i].key)
 			}
 		}
 		s.keepCardThumbnails(d.sets)
@@ -382,7 +384,7 @@ func (s *strip) view(c *ui.Context) {
 		// pictures over the window, so they slide with it by hand.
 		list = s.lineupView(c, line, staged, x)
 	})
-	s.hits, s.footerHit, s.lineupHit = hits, footer, list
+	s.hits, s.hitKeys, s.footerHit, s.lineupHit = hits, hitKeys, footer, list
 	visibleOverlayCards := make(map[string]bool)
 	for _, item := range s.iconOverlays {
 		visibleOverlayCards[item.cardKey] = true

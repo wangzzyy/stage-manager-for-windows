@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
@@ -10,6 +11,7 @@ import (
 const (
 	externalDragStartDistance = 5
 	externalDragHitSlop        = 6
+	externalDragHoverDelay     = 500 * time.Millisecond
 )
 
 // pollExternalDrag observes external file drags without taking part in the
@@ -18,9 +20,9 @@ const (
 // card-hover state so external drags get the same visual feedback as a mouse.
 // A gesture is eligible when its source GUI thread is outside a native
 // move/size loop. All other gestures fail closed.
-func (s *strip) pollExternalDrag(cur winapi.Point) {
+func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	if !winapi.LeftButtonDown() {
-		s.setExternalDragHover("")
+		s.setExternalDragHover("", now)
 		s.externalDragButtonDown = false
 		s.externalDragEligible = false
 		s.externalDragStart = winapi.Point{}
@@ -81,18 +83,29 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 		return
 	}
 
-	key, hit := externalDragEntry(previous, cur,
-		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
-	if key == "" {
+	if previous != cur {
+		key, hit := externalDragEntry(previous, cur,
+			winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
+		if key != "" {
+			debugf("External file drag entered card display=%s key=%q cursor={%d,%d} previous={%d,%d} hit=%+v",
+				s.d.mon.Device, key, cur.X, cur.Y, previous.X, previous.Y, hit)
+		}
+	}
+
+	// Hover feedback starts immediately, but switching requires a continuous
+	// 500ms dwell on the same card. Moving away or to another card resets it.
+	if hoverKey == "" || s.externalDragHoverTriggered ||
+		!externalDragHoverReady(s.externalDragHoverSince, now) {
 		return
 	}
 	for _, target := range s.d.sets {
-		if target.key != key {
+		if target.key != hoverKey {
 			continue
 		}
-		debugf("External file drag entered card display=%s key=%q title=%q cursor={%d,%d} previous={%d,%d} hit=%+v staged=%v",
-			s.d.mon.Device, key, target.title(), cur.X, cur.Y, previous.X, previous.Y, hit, target.staged)
+		s.externalDragHoverTriggered = true
 		if !target.staged {
+			debugf("External file drag dwell switch display=%s key=%q title=%q dwell=%v",
+				s.d.mon.Device, hoverKey, target.title(), now.Sub(s.externalDragHoverSince))
 			s.a.request(actPick, s.d, target)
 		}
 		return
@@ -101,14 +114,23 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 
 // setExternalDragHover mirrors the card hover state for the external-drag
 // observer. It only invalidates the strip when the hovered card changes.
-func (s *strip) setExternalDragHover(key string) {
+func (s *strip) setExternalDragHover(key string, now time.Time) {
 	if s.externalDragHoverKey == key {
 		return
 	}
 	s.externalDragHoverKey = key
+	s.externalDragHoverSince = time.Time{}
+	s.externalDragHoverTriggered = false
+	if key != "" {
+		s.externalDragHoverSince = now
+	}
 	if s.win != nil {
 		s.win.Invalidate()
 	}
+}
+
+func externalDragHoverReady(since, now time.Time) bool {
+	return !since.IsZero() && now.Sub(since) >= externalDragHoverDelay
 }
 
 // externalDragOrigin accepts a gesture from any foreground application,

@@ -12,11 +12,12 @@ const (
 	externalDragHitSlop        = 6
 )
 
-// pollExternalDrag is a read-only observer for external file drags. It never
-// captures input, changes window styles, handles OLE, or alters card hover or
-// drag state. A gesture is eligible when its source GUI thread is outside a
-// native move/size loop.
-// All other gestures fail closed.
+// pollExternalDrag observes external file drags without taking part in the
+// drag session: it does not capture input, change window styles, handle OLE,
+// or alter the normal card/window drag handlers. It mirrors only the transient
+// card-hover state so external drags get the same visual feedback as a mouse.
+// A gesture is eligible when its source GUI thread is outside a native
+// move/size loop. All other gestures fail closed.
 func (s *strip) pollExternalDrag(cur winapi.Point) {
 	if !winapi.LeftButtonDown() {
 		s.setExternalDragHover("")

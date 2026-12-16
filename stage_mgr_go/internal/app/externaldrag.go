@@ -2,7 +2,6 @@ package app
 
 import (
 	"math"
-	"strings"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"

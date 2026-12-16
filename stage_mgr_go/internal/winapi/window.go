@@ -229,16 +229,20 @@ func ProcessID(h HWND) (pid, tid uint32) {
 }
 
 // MoveSizeActive reports whether the window's GUI thread is in its native
-// move/size modal loop. It is a read-only guard used to distinguish moving an
-// Explorer window from dragging a file out of Explorer.
+// move/size modal loop. If Windows cannot provide the state, it returns true:
+// the external-drag observer must treat an unknown source state as ineligible
+// rather than mistaking a native window drag for a file drag.
 func MoveSizeActive(h HWND) bool {
 	_, tid := ProcessID(h)
 	if tid == 0 {
-		return false
+		return true
 	}
 	getInfo := syscall.NewLazyDLL("user32.dll").NewProc("GetGUIThreadInfo")
 	info := guiThreadInfo{Size: uint32(unsafe.Sizeof(guiThreadInfo{}))}
-	return boolCall(getInfo, uintptr(tid), uintptr(unsafe.Pointer(&info))) && info.MoveSize != 0
+	if !boolCall(getInfo, uintptr(tid), uintptr(unsafe.Pointer(&info))) {
+		return true
+	}
+	return info.MoveSize != 0
 }
 
 // Root returns the top-level window that contains h.

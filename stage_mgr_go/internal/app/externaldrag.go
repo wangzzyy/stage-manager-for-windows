@@ -74,21 +74,25 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 		s.setExternalDragHover("", now)
 		return
 	}
-	// Feed the same hover state used by a real mouse pointer into card
-	// rendering while the external drag remains over that card. Refresh it
-	// even when the pointer is stationary, because the rendered card bounds
-	// can move during an animation.
-	hoverKey, _ := externalDragHitAt(cur,
-		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
-	s.setExternalDragHover(hoverKey, now)
-
+	// Update the logical hover target only when the pointer actually moves.
+	// Re-hit-testing a stationary pointer on every animation frame lets cards
+	// moving underneath the cursor look like fresh pointer entries, repeatedly
+	// resetting the dwell/trigger state and causing consecutive stage picks.
+	var hoverKey string
 	if previous != cur {
+		hoverKey, _ = externalDragHitAt(cur,
+			winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
+		s.setExternalDragHover(hoverKey, now)
+
 		key, hit := externalDragEntry(previous, cur,
 			winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
 		if key != "" {
 			debugf("External file drag entered card display=%s key=%q cursor={%d,%d} previous={%d,%d} hit=%+v",
 				s.d.mon.Device, key, cur.X, cur.Y, previous.X, previous.Y, hit)
 		}
+	} else {
+		// Keep the logical card stable while its rendered bounds animate.
+		hoverKey = s.externalDragHoverKey
 	}
 
 	// Hover feedback starts immediately, but switching requires a continuous
@@ -112,15 +116,15 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 }
 
 // setExternalDragHover mirrors the card hover state for the external-drag
-// observer. Changing cards restarts the dwell timer, but does not clear the
-// one-switch-per-gesture latch: card bounds can move under a stationary cursor
-// during the stage transition, and must not trigger another switch.
+// observer. A real pointer transition to another card starts a new dwell
+// period; stationary layout animation is not treated as a new entry.
 func (s *strip) setExternalDragHover(key string, now time.Time) {
 	if s.externalDragHoverKey == key {
 		return
 	}
 	s.externalDragHoverKey = key
 	s.externalDragHoverSince = time.Time{}
+	s.externalDragHoverTriggered = false
 	if key != "" {
 		s.externalDragHoverSince = now
 	}

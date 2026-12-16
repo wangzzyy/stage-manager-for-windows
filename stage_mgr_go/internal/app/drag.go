@@ -30,6 +30,8 @@ type drag struct {
 	handoffPending bool
 	nativeEnded bool
 	fullscreenRestarted bool
+	legacyOrdinary bool // use the pre-stateful drag transaction only for ordinary windows with live correction off
+	legacyConverted bool
 }
 
 // startDrag follows window h, which the user began to move.
@@ -98,8 +100,241 @@ func (a *App) startDrag(h winapi.HWND) {
 	if snapshot.stateful() {
 		from = snapshot.home
 	}
-	a.drag = &drag{h: h, started: started, from: from, home: home, at: home, state: &snapshot}
+	a.drag = &drag{h: h, started: started, from: from, home: home, at: home, state: &snapshot,
+		legacyOrdinary: usesLegacyOrdinaryDrag(&snapshot, a.settings.DWMContinuousCorrection)}
 	logWindowDragState("movesize-start/session-owned", h, started, &snapshot)
+}
+
+// usesLegacyOrdinaryDrag isolates the exact pre-rewrite ordinary-window
+// drag path. Stateful windows always remain on the snapshot-based path.
+func usesLegacyOrdinaryDrag(state *windowDragSnapshot, continuousCorrection bool) bool {
+	return !continuousCorrection && (state == nil || !state.stateful())
+}
+
+// dragOverLegacyOrdinary is the ordinary-window drag path from the
+// 7dce9df Actions build. Keep its in-drag conversion and native-loop
+// handoff ordering separate from the stateful window transaction.
+func (a *App) dragOverLegacyOrdinary() {
+	g := a.drag
+	if !a.ready || g == nil || g.legacyConverted || a.excludedHandle(g.h) {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(g.h)))
+	if d != g.at {
+		g.at, g.since = d, time.Now()
+	}
+	if target := a.stripUnder(winapi.Cursor()); target != nil {
+		if i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == g.h }); i >= 0 {
+			w := a.windows[i]
+			key := a.groupKey(w)
+			if target == g.home && slices.Contains(a.heading(target), key) {
+				origin := winapi.FrameBounds(g.h)
+				g.legacyConverted = true
+				a.beginWindowCardDrag(target, key)
+				a.sendDraggedToStripLegacy(target, w, slices.DeleteFunc(a.heading(target), func(app string) bool { return app == key }), g.from, origin)
+				return
+			}
+			if target != g.home && a.settings.HideInactive {
+				origin := winapi.FrameBounds(g.h)
+				stage := g.stage
+				if target != g.over {
+					stage = a.heading(target)
+				}
+				g.legacyConverted = true
+				a.beginWindowCardDrag(target, key)
+				a.leave(g.home, w)
+				fit := winapi.FitInto(w.Frame, target.mon.Handle)
+				x, y := w.Rect.Left+fit.Left-w.Frame.Left, w.Rect.Top+fit.Top-w.Frame.Top
+				home := winapi.Rect{Left: x, Top: y, Right: x + w.Rect.W(), Bottom: y + w.Rect.H()}
+				a.sendDraggedToStripLegacy(target, w, slices.DeleteFunc(slices.Clone(stage), func(app string) bool { return app == key }), home, origin)
+				return
+			}
+		}
+	}
+	if d == g.over {
+		return
+	}
+	if o := g.over; o != nil {
+		g.over = nil
+		a.switchStage(o, g.stage, g.h, false, false)
+	}
+	if d == nil || d == g.home || !a.managed(d) || !a.settings.HideInactive {
+		return
+	}
+	if wait := dwell - time.Since(g.since); wait > 0 {
+		if g.dwell == nil {
+			g.dwell = after(wait, func() {
+				g.dwell = nil
+				if a.drag == g {
+					a.dragOverLegacyOrdinary()
+				}
+			})
+		}
+		return
+	}
+	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == g.h })
+	if i < 0 {
+		return
+	}
+	w := a.windows[i]
+	stage := a.heading(d)
+	if slices.Contains(stage, a.groupKey(w)) {
+		return
+	}
+	g.over, g.stage = d, stage
+	a.switchStage(d, []string{a.groupKey(w)}, g.h, false, false)
+}
+
+// windowMovedLegacyOrdinary retains the Actions build's release handling.
+func (a *App) windowMovedLegacyOrdinary(h winapi.HWND) {
+	g := a.drag
+	moved := g != nil && g.h == h
+	if moved {
+		a.dragOverLegacyOrdinary()
+	}
+	if g != nil && g.dwell != nil {
+		g.dwell.Stop()
+	}
+	a.drag = nil
+	if moved && g.legacyConverted {
+		a.refreshSoon()
+		return
+	}
+	if !moved {
+		g = &drag{}
+	}
+	if !a.ready || a.park.IsParked(h) {
+		return
+	}
+	a.windows = a.cat.Windows()
+	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+	if i < 0 {
+		return
+	}
+	w := a.windows[i]
+	if a.excluded(w) {
+		debugf("move-size-end %x ignored: excluded", h)
+		return
+	}
+	if d := a.stripUnder(winapi.Cursor()); moved && d != nil {
+		switch {
+		case d != g.home && a.settings.HideInactive:
+			stage := g.stage
+			if d != g.over {
+				stage = a.heading(d)
+			}
+			a.leave(g.home, w)
+			a.sendAcross(d, w, stage)
+			return
+		case d == g.home && slices.Contains(a.heading(d), a.groupKey(w)):
+			if r := winapi.WindowRect(h); r.W() == g.from.W() && r.H() == g.from.H() {
+				a.sendToStrip(d, w, g.from)
+				return
+			}
+		}
+	}
+	d := a.displayOf(w)
+	if d != g.home {
+		a.leave(g.home, w)
+	}
+	if d != nil && a.managed(d) && !slices.Contains(a.heading(d), a.groupKey(w)) {
+		a.switchStage(d, []string{a.groupKey(w)}, w.HWND, false, false)
+	}
+}
+
+// sendDraggedToStripLegacy preserves the Actions build's ordinary-window
+// handoff: hide the live HWND, end the native move loop, park from the
+// sampled rectangle, then reveal it. The card flight starts from a single
+// active-window capture and owns the visible transition.
+func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []string, home, origin winapi.Rect) {
+	debugf("%q prepared for legacy ordinary-window card handoff", w.Title)
+	handoff := func(done func(bool)) {
+		if a.handoffHidden == nil {
+			a.handoffHidden = make(map[winapi.HWND]time.Time)
+		}
+		a.handoffHidden[w.HWND] = time.Now().Add(2 * time.Second)
+		winapi.Hide(w.HWND)
+		if winapi.IsWindowVisible(w.HWND) {
+			winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
+				winapi.SwpHideWindow|winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+		}
+		if winapi.IsWindowVisible(w.HWND) {
+			winapi.ShowNoActivate(w.HWND)
+			debugf("drag into card: could not hide real window %v; aborting legacy handoff", w.HWND)
+			done(false)
+			return
+		}
+		winapi.DwmFlush()
+		parkFrom := winapi.WindowRect(w.HWND)
+		if !winapi.CancelMoveSize(w.HWND) {
+			winapi.ShowNoActivate(w.HWND)
+			winapi.DwmFlush()
+			debugf("drag into card: could not end native move loop for %v; restored real window", w.HWND)
+			done(false)
+			return
+		}
+		parked := false
+		if a.settings.HideInactive {
+			parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)
+			if parked {
+				a.park.Rehome(w.HWND, home)
+			}
+		}
+		if !parked {
+			winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
+				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+		}
+		winapi.ShowNoActivate(w.HWND)
+		winapi.DwmFlush()
+		if a.settings.HideInactive && !parked {
+			debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+		}
+		done(true)
+	}
+
+	from := poseOf(origin)
+	previousStage := a.heading(d)
+	d.model.Switch(next, time.Now())
+	key := a.groupKey(w)
+	card := d.card(key)
+	rollback := func() {
+		d.model.Switch(previousStage, time.Now())
+		card.externalLayer = false
+		card.externalPresented = false
+		card.externalAnimating = false
+		if d.strip != nil {
+			d.strip.setDragging(false)
+			d.strip.win.Invalidate()
+		}
+		a.setCardDrag(nil)
+		if a.flights != nil {
+			a.flights.endDrag(d, 0)
+		}
+		a.windows = a.cat.Windows()
+		a.refresh()
+		a.redraw()
+	}
+	card.externalLayer = true
+	card.externalPresented = false
+	card.externalAnimating = false
+	card.externalFrom = pose{}
+	card.externalStarted = time.Time{}
+	a.windows = a.cat.Windows()
+	a.refresh()
+	startFlight := func() bool {
+		return a.flights != nil && a.flights.dragIntoCard(d, w, from, handoff, rollback)
+	}
+	a.media.captureActive([]winapi.HWND{w.HWND}, true, false, 300*time.Millisecond, func() {
+		if !startFlight() {
+			card.externalLayer = false
+			card.externalPresented = false
+			if d.strip != nil {
+				d.strip.win.Invalidate()
+			}
+			debugf("drag into card: capture produced no drawable animation; restored real card")
+		}
+		a.redraw()
+	})
 }
 
 // dragOver makes way for a window dragged onto another display, as macOS
@@ -107,6 +342,10 @@ func (a *App) startDrag(h winapi.HWND) {
 // and back out should the window leave again before it is let go.
 func (a *App) dragOver() {
 	g := a.drag
+	if g != nil && g.legacyOrdinary {
+		a.dragOverLegacyOrdinary()
+		return
+	}
 	if !a.ready || g == nil || g.toStrip || a.excludedHandle(g.h) {
 		return
 	}
@@ -170,6 +409,10 @@ func (a *App) dragOver() {
 // the stage instead.
 func (a *App) windowMoved(h winapi.HWND) {
 	g := a.drag
+	if g != nil && g.h == h && g.legacyOrdinary {
+		a.windowMovedLegacyOrdinary(h)
+		return
+	}
 	if g != nil && g.h == h { logWindowDragState("movesize-end/event-entry", h, g.started, g.state) } else { logWindowDragState("movesize-end/untracked", h, time.Now(), nil) }
 	moved := g != nil && g.h == h
 	if moved && g.handoffPending {

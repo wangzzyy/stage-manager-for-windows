@@ -23,6 +23,7 @@ const (
 func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	if !winapi.LeftButtonDown() {
 		s.setExternalDragHover("", now)
+		s.externalDragHoverTriggered = false
 		s.externalDragButtonDown = false
 		s.externalDragEligible = false
 		s.externalDragStart = winapi.Point{}
@@ -33,6 +34,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 
 	if !s.externalDragButtonDown {
 		s.setExternalDragHover("", now)
+		s.externalDragHoverTriggered = false
 		s.externalDragButtonDown = true
 		s.externalDragStart = cur
 		s.externalDragLastPointer = cur
@@ -110,14 +112,15 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 }
 
 // setExternalDragHover mirrors the card hover state for the external-drag
-// observer. It only invalidates the strip when the hovered card changes.
+// observer. Changing cards restarts the dwell timer, but does not clear the
+// one-switch-per-gesture latch: card bounds can move under a stationary cursor
+// during the stage transition, and must not trigger another switch.
 func (s *strip) setExternalDragHover(key string, now time.Time) {
 	if s.externalDragHoverKey == key {
 		return
 	}
 	s.externalDragHoverKey = key
 	s.externalDragHoverSince = time.Time{}
-	s.externalDragHoverTriggered = false
 	if key != "" {
 		s.externalDragHoverSince = now
 	}

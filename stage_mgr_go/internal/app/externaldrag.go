@@ -12,10 +12,10 @@ const (
 	externalDragHitSlop        = 6
 )
 
-// pollExternalDrag is a read-only observer for Explorer file drags. It never
+// pollExternalDrag is a read-only observer for external file drags. It never
 // captures input, changes window styles, handles OLE, or alters card hover or
-// drag state. A gesture is eligible only when Explorer owns the foreground
-// and its GUI thread is outside a native move/size loop.
+// drag state. A gesture is eligible when its source GUI thread is outside a
+// native move/size loop.
 // All other gestures fail closed.
 func (s *strip) pollExternalDrag(cur winapi.Point) {
 	if !winapi.LeftButtonDown() {
@@ -43,9 +43,9 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 	if !s.externalDragEligible {
 		return
 	}
-	// Keep watching the original Explorer GUI thread after a stage switch
-	// changes the foreground window. If that thread enters a native move/size
-	// loop, this was an Explorer window move, not a file drag.
+	// Keep watching the original source GUI thread after a stage switch
+	// changes the foreground window. If it enters a native move/size loop,
+	// this was a window move, not a file drag.
 	if !externalDragSourceActive(s.externalDragSource) {
 		s.externalDragEligible = false
 		return
@@ -74,7 +74,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 		if target.key != key {
 			continue
 		}
-		debugf("Explorer file drag entered card display=%s key=%q title=%q cursor={%d,%d} previous={%d,%d} hit=%+v staged=%v",
+		debugf("External file drag entered card display=%s key=%q title=%q cursor={%d,%d} previous={%d,%d} hit=%+v staged=%v",
 			s.d.mon.Device, key, target.title(), cur.X, cur.Y, previous.X, previous.Y, hit, target.staged)
 		if !target.staged {
 			s.a.request(actPick, s.d, target)
@@ -83,31 +83,17 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 	}
 }
 
-// explorerDragOrigin accepts only gestures whose foreground owner is
-// Explorer and whose GUI thread is not moving a native window. This keeps
-// native window moves out of the file-drag observer.
-func explorerDragOrigin() (winapi.HWND, bool) {
+// externalDragOrigin accepts a gesture from any foreground application,
+// provided its GUI thread is not in a native window move/size loop. File
+// drags are not specific to Explorer; the modal-loop guard keeps ordinary
+// native window moves out of this observer.
+func externalDragOrigin() (winapi.HWND, bool) {
 	h := winapi.Foreground()
-	return h, explorerDragSourceActive(h)
+	return h, externalDragSourceActive(h)
 }
 
-func explorerDragSourceActive(h winapi.HWND) bool {
-	if h == 0 || !winapi.IsWindow(h) || winapi.MoveSizeActive(h) {
-		return false
-	}
-	pid, _ := winapi.ProcessID(h)
-	return pid != 0 && isExplorerProcess(winapi.ProcessPath(pid))
-}
-
-func isExplorerProcess(processPath string) bool {
-	if processPath == "" {
-		return false
-	}
-	base := processPath
-	if i := strings.LastIndexAny(base, "/\\"); i >= 0 {
-		base = base[i+1:]
-	}
-	return strings.EqualFold(base, "explorer.exe")
+func externalDragSourceActive(h winapi.HWND) bool {
+	return h != 0 && winapi.IsWindow(h) && !winapi.MoveSizeActive(h)
 }
 
 // externalDragEntry returns the card entered between two pointer samples.

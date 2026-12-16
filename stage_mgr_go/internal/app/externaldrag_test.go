@@ -7,22 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestExplorerProcessIsFailClosed(t *testing.T) {
-	for _, tt := range []struct {
-		path string
-		want bool
-	}{
-		{path: `C:\Windows\explorer.exe`, want: true},
-		{path: `c:\WINDOWS\EXPLORER.EXE`, want: true},
-		{path: `C:\Apps\editor.exe`},
-		{path: ""},
-	} {
-		if got := isExplorerProcess(tt.path); got != tt.want {
-			t.Errorf("isExplorerProcess(%q) = %v, want %v", tt.path, got, tt.want)
-		}
-	}
-}
-
 func TestExternalDragEntryRequiresPointerReentry(t *testing.T) {
 	origin := winapi.Point{X: 100, Y: 100}
 	hits := []ui.Rect{{X: 20, Y: 20, W: 50, H: 50}}

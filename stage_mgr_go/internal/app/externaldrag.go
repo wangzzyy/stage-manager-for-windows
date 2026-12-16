@@ -32,7 +32,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	}
 
 	if !s.externalDragButtonDown {
-		s.setExternalDragHover("")
+		s.setExternalDragHover("", now)
 		s.externalDragButtonDown = true
 		s.externalDragStart = cur
 		s.externalDragLastPointer = cur
@@ -46,7 +46,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 		return
 	}
 	if !s.externalDragEligible {
-		s.setExternalDragHover("")
+		s.setExternalDragHover("", now)
 		return
 	}
 	// Keep watching the original source GUI thread after a stage switch
@@ -54,7 +54,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	// this was a window move, not a file drag.
 	if !externalDragSourceActive(s.externalDragSource) {
 		s.externalDragEligible = false
-		s.setExternalDragHover("")
+		s.setExternalDragHover("", now)
 		return
 	}
 
@@ -69,7 +69,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	previous := s.externalDragLastPointer
 	s.externalDragLastPointer = cur
 	if !s.visible || !s.shown || s.d.inOverview {
-		s.setExternalDragHover("")
+		s.setExternalDragHover("", now)
 		return
 	}
 	// Feed the same hover state used by a real mouse pointer into card
@@ -79,9 +79,6 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 	hoverKey, _ := externalDragHitAt(cur,
 		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
 	s.setExternalDragHover(hoverKey)
-	if previous == cur {
-		return
-	}
 
 	if previous != cur {
 		key, hit := externalDragEntry(previous, cur,

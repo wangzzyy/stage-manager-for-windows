@@ -12,9 +12,6 @@ import (
 )
 
 const (
-	// Disabled until Windows provides a non-invasive, reliable signal that
-	// the current pointer gesture is an external file drag.
-	externalFileDragObserverEnabled = false
 	edgeWidth     = 2  // pixels at a display's edge that reveal a floating strip
 	edgeDeadZone = 80 // DIPs at the top and bottom of a display where edge reveal is disabled
 	autoHide  = 700 * time.Millisecond
@@ -480,12 +477,9 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// A card switch can put a newly activated stage window under the pointer;
 	// geometric coverage must not undo a topmost state that was already earned.
 	wasTopmost := s.zOrderKnown && s.zOrderTopmost
-	// Keep the external-drag observer dormant until it can reliably
-	// distinguish file drags from ordinary mouse drags. In particular, do
-	// not let a guessed drag gesture trigger a stage switch from the main poll.
-	if externalFileDragObserverEnabled {
-		s.pollExternalDrag(cur)
-	}
+	// Observe Explorer-origin file drags without participating in the drag
+	// session or changing any of the strip's native/UI input handling.
+	s.pollExternalDrag(cur)
 	inside := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are

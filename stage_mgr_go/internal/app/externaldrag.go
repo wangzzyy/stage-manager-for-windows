@@ -35,17 +35,10 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 		// A card drag starts on our own strip; a native window drag is
 		// identified by the source GUI thread's move/size loop. Both are
 		// rejected before this observer can request a stage switch.
-		source, eligible := explorerDragOrigin()
+		source, eligible := externalDragOrigin()
 		s.externalDragSource = source
-		over := s.over(cur)
-		cardDrag, windowDrag := s.a.cardDrag != nil, s.a.drag != nil
-		s.externalDragEligible = eligible && !over && !cardDrag && !windowDrag
-		pid, _ := winapi.ProcessID(source)
-		path := winapi.ProcessPath(pid)
-		moving := source != 0 && winapi.MoveSizeActive(source)
-		debugf("Explorer drag observer arm display=%s source=%x pid=%d path=%q eligible=%v moving=%v overStrip=%v cardDrag=%v windowDrag=%v cursor={%d,%d} visible=%v shown=%v rect=%+v",
-			s.d.mon.Device, source, pid, path, s.externalDragEligible, moving, over, cardDrag, windowDrag,
-			cur.X, cur.Y, s.visible, s.shown, s.rect)
+		s.externalDragEligible = eligible && !s.over(cur) &&
+			s.a.cardDrag == nil && s.a.drag == nil
 		return
 	}
 	if !s.externalDragEligible {
@@ -54,9 +47,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 	// Keep watching the original Explorer GUI thread after a stage switch
 	// changes the foreground window. If that thread enters a native move/size
 	// loop, this was an Explorer window move, not a file drag.
-	if !explorerDragSourceActive(s.externalDragSource) {
-		debugf("Explorer drag observer cancelled display=%s source=%x cursor={%d,%d}",
-			s.d.mon.Device, s.externalDragSource, cur.X, cur.Y)
+	if !externalDragSourceActive(s.externalDragSource) {
 		s.externalDragEligible = false
 		return
 	}
@@ -78,10 +69,6 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 	key, hit := externalDragEntry(previous, cur,
 		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
 	if key == "" {
-		if s.rect.Contains(cur) {
-			debugf("Explorer drag observer no card entry display=%s cursor={%d,%d} previous={%d,%d} scale=%.2f hits=%d keys=%d visible=%v shown=%v",
-				s.d.mon.Device, cur.X, cur.Y, previous.X, previous.Y, s.scale, len(s.hits), len(s.hitKeys), s.visible, s.shown)
-		}
 		return
 	}
 	for _, target := range s.d.sets {

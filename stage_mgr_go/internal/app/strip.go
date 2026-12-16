@@ -80,6 +80,7 @@ type strip struct {
 	externalDragEligible bool
 	externalDragStart winapi.Point
 	externalDragLastPointer winapi.Point
+	externalDragHoverKey string
 	// drawOrder is reused while it is rebuilt from the cards' rendered bounds each frame.
 	drawOrder []int
 	footerHit    ui.Rect   // the band the overview's button shows in, likewise

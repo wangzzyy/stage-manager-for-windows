@@ -69,15 +69,16 @@ func (s *strip) pollExternalDrag(cur winapi.Point) {
 		s.setExternalDragHover("")
 		return
 	}
-	if previous == cur {
-		return
-	}
-
 	// Feed the same hover state used by a real mouse pointer into card
-	// rendering while the external drag remains over that card.
+	// rendering while the external drag remains over that card. Refresh it
+	// even when the pointer is stationary, because the rendered card bounds
+	// can move during an animation.
 	hoverKey, _ := externalDragHitAt(cur,
 		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
 	s.setExternalDragHover(hoverKey)
+	if previous == cur {
+		return
+	}
 
 	key, hit := externalDragEntry(previous, cur,
 		winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)

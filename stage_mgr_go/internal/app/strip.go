@@ -81,6 +81,8 @@ type strip struct {
 	externalDragStart winapi.Point
 	externalDragLastPointer winapi.Point
 	externalDragHoverKey string
+	externalDragHoverSince time.Time
+	externalDragHoverTriggered bool
 	// drawOrder is reused while it is rebuilt from the cards' rendered bounds each frame.
 	drawOrder []int
 	footerHit    ui.Rect   // the band the overview's button shows in, likewise
@@ -480,7 +482,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	wasTopmost := s.zOrderKnown && s.zOrderTopmost
 	// Observe external file drags from any foreground application without
 	// participating in the drag session or changing native/UI input handling.
-	s.pollExternalDrag(cur)
+	s.pollExternalDrag(cur, now)
 	inside := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are

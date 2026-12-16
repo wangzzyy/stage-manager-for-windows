@@ -866,7 +866,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// notice of the pointer passing over them as they make room: they
 	// would lift, and capture their windows at full size for a switch that
 	// will not come, holding the main thread up mid-drag.
-	hovered := (st.dragging || el.Hovered() && a.cardDrag == nil) && !landing && !mergeFrame
+	hovered := (st.dragging || (el.Hovered() || s.externalDragHoverKey == g.key) && a.cardDrag == nil) && !landing && !mergeFrame
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
 	// would ask. The shake moves the card from under the pointer and back, so

@@ -955,7 +955,7 @@ func (f *flights) standByAll() {
 // Keep the drag-to-card landing on the same spring curve as click-driven
 // flights, but use a slightly shorter duration for direct-manipulation drops.
 // The handoff barrier still completes before this animation clock starts.
-const dragIntoCardDuration = 360 * time.Millisecond
+const dragIntoCardDuration = 720 * time.Millisecond
 
 // dragIntoCardSpan uses the same speed multiplier as click-driven flights.
 func dragIntoCardSpan(speed float64) time.Duration {
@@ -1176,7 +1176,7 @@ func (l *layer) view(c *ui.Context) {
 								return
 							}
 							logWindowDragState("flight/handoff-committed", landing.hwnd, time.Now(), nil)
-							// Start the 420 ms shrink only after the real HWND is
+							// Start the 720 ms shrink only after the real HWND is
 							// safely parked and the handoff callback has completed.
 							landing.started = time.Now()
 							landing.handoffDone = true

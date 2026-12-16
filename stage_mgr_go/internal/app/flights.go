@@ -163,6 +163,7 @@ type flight struct {
 	// frame, as Chromium's do, never draws it active.
 	lands, casts bool
 	own          *ownShadow // the shadow its app draws it in, if it draws one
+	traceStep    int        // next progress milestone to log for this flight
 }
 
 // badge is an app's icon on a card that flights land in, in screen pixels.
@@ -306,8 +307,10 @@ type cardLanding struct {
 	still   *ui.Bitmap
 	from    pose
 	started       time.Time
-	handoff       func()
+	handoff       func(done func(bool))
+	rollback      func()
 	handoffPosted bool
+	handoffDone   bool
 }
 
 type layer struct {
@@ -492,7 +495,14 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 		want[w.HWND] = true
 	}
 	right := s.right()
-	l := layoutStrip(len(d.sets), d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
+	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	// Match strip.view: the layout includes absorbed logical slots, but
+	// only live sets have cards to address. Without this, flight endpoints
+	// use a denser layout than the visible cards and visibly jump at landing.
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	rest, _ := cardTilts(f.a.settings.Tilt)
 	for i, set := range d.sets {
 		st := d.cards[set.key]
@@ -542,7 +552,14 @@ func (f *flights) landingIcons(d *display) []badge {
 		return nil
 	}
 	right := s.right()
-	l := layoutStrip(len(d.sets), d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
+	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
+	// Match strip.view: the layout includes absorbed logical slots, but
+	// only live sets have cards to address. Without this, flight endpoints
+	// use a denser layout than the visible cards and visibly jump at landing.
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	var out []badge
 	for i, set := range d.sets {
 		if !d.landingOf(set) {
@@ -660,6 +677,13 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	// The layer draws flights in order, last on top. Put arriving flights
 	// first and departing flights last so shrinking stays above growing.
 	list = append(arrivingFlights, list...)
+	for i, fl := range list {
+		stillW, stillH := 0, 0
+		if fl.still != nil {
+			stillW, stillH = fl.still.Size()
+		}
+		debugf("flight plan index=%d hwnd=%x still=%v still_size=%dx%d from=%+v to=%+v from_op=%.3f to_op=%.3f fade_out=%v fade_in=%v holds_shadow=%v casts=%v lands=%v", i, fl.hwnd, fl.still != nil, stillW, stillH, fl.from, fl.to, fl.fromOp, fl.toOp, fl.fadeOut, fl.fadeIn, fl.holdsShadow, fl.casts, fl.lands)
+	}
 	if len(list) == 0 || mygo.Theme.Preferences().ReduceMotion {
 		d.dropPoses = nil
 		f.endDrag(d, 0)
@@ -685,6 +709,33 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	if d.strip != nil && below == 0 {
 		d.strip.raiseAboveFlight(l.hwnd)
 	}
+	// Record the actual desktop Z order after the layer and strip have been
+	// positioned. In particular, a deferred foreground HWND must be below
+	// the flight layer or its real surface can hide its still.
+	tracked := map[winapi.HWND]string{l.hwnd: "flight-layer", l.uhwnd: "flight-under"}
+	for _, fl := range list {
+		tracked[fl.hwnd] = fmt.Sprintf("flight-%x", fl.hwnd)
+	}
+	if fg := winapi.Foreground(); fg != 0 {
+		tracked[fg] = "foreground"
+	}
+	var desktopOrder []winapi.HWND
+	winapi.EnumWindows(func(hwnd winapi.HWND) bool {
+		desktopOrder = append(desktopOrder, hwnd)
+		return true
+	})
+	var zorder []string
+	for i, hwnd := range desktopOrder {
+		if _, ok := tracked[hwnd]; !ok {
+			continue
+		}
+		lo, hi := max(0, i-1), min(len(desktopOrder), i+2)
+		for j := lo; j < hi; j++ {
+			h := desktopOrder[j]
+			zorder = append(zorder, fmt.Sprintf("%d:%x:%s:%08x:%q", j, h, tracked[h], winapi.ExStyle(h), winapi.Title(h)))
+		}
+	}
+	debugf("flight z-order foreground=%x layer=%x under=%x windows=%v", winapi.Foreground(), l.hwnd, l.uhwnd, zorder)
 	l.release()
 	sw.lap("order layer")
 	for i := range list {
@@ -735,8 +786,8 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		}
 		t.flying = true
 		l.win.Invalidate()
-		// A switch asked for meanwhile takes over now that every window
-		// is on the layer.
+		// A switch requested meanwhile takes over now that every window
+		// is on the layer; the next transaction reuses the in-air state.
 		if f.a.queued[d] != nil {
 			t.stop()
 		}
@@ -902,10 +953,11 @@ func (f *flights) standByAll() {
 // card's current layout pose. The target is measured from the strip layout,
 // never from a fixed screen coordinate.
 // Keep the drag-to-card landing on the same spring curve as click-driven
-// flights, with its requested fixed duration.
-const dragIntoCardDuration = 420 * time.Millisecond
+// flights, but use a slightly shorter duration for direct-manipulation drops.
+// The handoff barrier still completes before this animation clock starts.
+const dragIntoCardDuration = 360 * time.Millisecond
 
-func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func()) bool {
+func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func(done func(bool)), rollback func()) bool {
 	if d == nil || d.strip == nil || from.w <= 0 || from.h <= 0 {
 		return false
 	}
@@ -926,7 +978,7 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	cs.externalAnimating = false
 	cs.externalFrom = pose{}
 	cs.externalStarted = time.Time{}
-	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff}
+	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff, rollback: rollback}
 	l.win.Invalidate()
 	l.pace.frame(l.win)
 	return true
@@ -1030,6 +1082,7 @@ func (l *layer) view(c *ui.Context) {
 		d, st := landing.d, landing.d.card(landing.key)
 		if d.strip != nil && d.strip.scale > 0 && st.box.W > 0 && st.box.H > 0 {
 			if landing.started.IsZero() {
+				logWindowDragState("flight/first-overlay-frame", landing.hwnd, c.Now(), nil)
 				// The native move loop keeps moving the real HWND while the
 				// window-specific screenshot is captured. Sample its frame
 				// only when the first overlay frame is actually built; using
@@ -1040,7 +1093,15 @@ func (l *layer) view(c *ui.Context) {
 				}
 				landing.started = c.Now()
 			}
-			p := min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+			// Do not spend the shrink animation while the native HWND is
+			// still being cancelled, parked and synchronized with DWM. Those
+			// operations can take several compositor frames; advancing the
+			// wall-clock animation underneath them makes the first presented
+			// moving frame jump straight toward the card.
+			p := 0.0
+			if landing.handoffDone {
+				p = min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+			}
 			e := flightEase(p)
 			// Use the same projected slot geometry as the strip card itself.
 			// This includes its lift, tilt, perspective and exact window slot;
@@ -1083,16 +1144,49 @@ func (l *layer) view(c *ui.Context) {
 			// merely requested.
 			if landing.handoff != nil && !landing.handoffPosted {
 				landing.handoffPosted = true
-				post(landing.handoff)
+				handoff := landing.handoff
+				post(func() {
+					handoff(func(ok bool) {
+						post(func() {
+							if l.landing != landing {
+								return
+							}
+							if !ok {
+								if landing.rollback != nil {
+									landing.rollback()
+								}
+								st.externalLayer = false
+								st.externalPresented = false
+								if d.strip != nil {
+									d.strip.win.Invalidate()
+								}
+								l.landing = nil
+								l.win.Invalidate()
+								if l.owner != nil {
+									l.owner.hideLater(l)
+								}
+								return
+							}
+							logWindowDragState("flight/handoff-committed", landing.hwnd, time.Now(), nil)
+							// Start the 420 ms shrink only after the real HWND is
+							// safely parked and the handoff callback has completed.
+							landing.started = time.Now()
+							landing.handoffDone = true
+							l.win.Invalidate()
+							l.pace.frame(l.win)
+						})
+					})
+				})
 			}
 			// Keep the overlay's exact final frame until the strip confirms
 			// that its real card has rendered the matching resting pose. The
 			// two UI windows do not necessarily present on the same frame.
-			if p < 1 {
+			if p < 1 || !landing.handoffDone {
 				l.pace.frame(l.win)
 			} else if st.externalLayer {
 				// Reveal the real card and request its next frame. It will
 				// acknowledge from post() after building that visible frame.
+				logWindowDragState("flight/reveal-real-card", landing.hwnd, time.Now(), nil)
 				st.externalLayer = false
 				st.externalPresented = false
 				d.strip.win.Invalidate()
@@ -1178,6 +1272,27 @@ func (l *layer) view(c *ui.Context) {
 			f.own.show(l.rect, at, near*float64(op))
 		}
 		stills[i] = still{at, op, sh}
+	}
+	// Sample each flight at five progress milestones. This records the
+	// actual pose and opacity computed for the frame, without changing its
+	// animation or draw order. A delayed frame may cross several milestones;
+	// in that case each crossed milestone is recorded with the same actual
+	// frame progress so the log does not imply an unobserved intermediate pose.
+	if debugOn {
+		tracePoints := [...]float64{0, 0.25, 0.5, 0.75, 1}
+		for i := range l.list {
+			fl, shown := &l.list[i], stills[i]
+			for fl.traceStep < len(tracePoints) && p >= tracePoints[fl.traceStep] {
+				milestone := tracePoints[fl.traceStep]
+				w, h := 0, 0
+				if fl.still != nil {
+					w, h = fl.still.Size()
+				}
+				debugf("flight draw hwnd=%v draw_order=%d milestone=%.2f progress=%.3f at={x:%.1f y:%.1f w:%.1f h:%.1f} opacity=%.3f fade_in=%v fade_out=%v still_size=%dx%d",
+					fl.hwnd, i, milestone, p, shown.at.x, shown.at.y, shown.at.w, shown.at.h, shown.op, fl.fadeIn, fl.fadeOut, w, h)
+				fl.traceStep++
+			}
+		}
 	}
 	if !cut {
 		for i, s := range stills {

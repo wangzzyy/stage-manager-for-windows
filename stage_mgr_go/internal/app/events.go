@@ -29,6 +29,178 @@ func (a *App) hookEvents() {
 	)
 }
 
+// snapAssistStageApps appends a Snap Assist window's app to the stage it
+// complements. An empty stage is not a merge target; an app already on the
+// stage needs no switch.
+func snapAssistStageApps(current []string, app string) []string {
+	if len(current) == 0 || app == "" || slices.Contains(current, app) {
+		return nil
+	}
+	next := slices.Clone(current)
+	return append(next, app)
+}
+
+// snapAssistFollowedStageApps expands only a system-followed switch. An
+// explicit card pick must remain a replacement even if its HWND is still
+// waiting for Snap Assist geometry to settle.
+func snapAssistFollowedStageApps(current []string, app string, followed bool) []string {
+	if !followed {
+		return nil
+	}
+	return snapAssistStageApps(current, app)
+}
+
+// joinSnapAssistWindowToStage makes the second snapped window a member of
+// the first window's stage. The HWND keeps its own dragRestore snapshot, so
+// the merged card still restores every window's native placement separately.
+func (a *App) joinSnapAssistWindowToStage(h winapi.HWND) bool {
+	if a == nil || h == 0 {
+		return false
+	}
+	snapshot, ok := a.dragHints[h]
+	if !ok || snapshot.mode != windowDragSnapped {
+		debugf("Snap Assist join rejected hwnd=%x hint_present=%v mode=%d frame=%+v snap=%+v", h, ok, snapshot.mode, snapshot.frame, snapshot.snap)
+		return false
+	}
+	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+	if i < 0 {
+		debugf("Snap Assist join rejected hwnd=%x: HWND absent from refreshed catalog windows=%d", h, len(a.windows))
+		return false
+	}
+	w := a.windows[i]
+	d := a.displayOf(w)
+	if d == nil || !a.managed(d) {
+		debugf("Snap Assist join rejected hwnd=%x app=%q: display=%v managed=%v frame=%+v home=%+v", h, a.groupKey(w), d, d != nil && a.managed(d), w.Frame, a.home(w))
+		return false
+	}
+	current := a.heading(d)
+	next := snapAssistStageApps(current, a.groupKey(w))
+	if len(next) == 0 {
+		debugf("Snap Assist join no-op hwnd=%x app=%q current_stage=%v", h, a.groupKey(w), current)
+		return false
+	}
+	debugf("Snap Assist joins hwnd=%x app=%q to stage=%v", h, a.groupKey(w), next)
+	a.switchStage(d, next, h, true, false)
+	return true
+}
+
+// scheduleSnapAssistHint waits for the Shell's complementary Snap Layout to
+// settle. LOCATIONCHANGE can arrive for intermediate rectangles; capturing
+// the first one permanently poisons both the card origin and native restore.
+// snapAssistGeometryChanged distinguishes a Shell snap-cell move from
+// parking/unparking notifications. Both ordinary parking operations and
+// Snap Assist temporarily retain a parking record, but only Snap Assist
+// returns the HWND on-screen at geometry different from its saved home.
+func snapAssistGeometryChanged(current, home winapi.Rect) bool {
+	return !current.Empty() && !home.Empty() &&
+		!winapi.MostlyOffscreen(current) && current != home
+}
+
+const snapAssistCandidateLifetime = 2 * time.Second
+
+type snapAssistCandidate struct {
+	home    winapi.Rect
+	expires time.Time
+}
+
+func snapAssistCandidateMatches(candidate snapAssistCandidate, current winapi.Rect, now time.Time) bool {
+	return !now.After(candidate.expires) && snapAssistGeometryChanged(current, candidate.home)
+}
+
+// rememberSnapAssistCandidate records only a foreground-selected parked
+// window with no pre-existing native restore transaction. The selection
+// provenance survives UnparkUnder deleting the parking record; the later
+// LOCATIONCHANGE still has to prove a new on-desktop geometry.
+func (a *App) rememberSnapAssistCandidate(h winapi.HWND) {
+	if a == nil || a.park == nil || h == 0 ||
+		!a.park.HasParkingRecord(h) || a.park.HasRestoreState(h) {
+		return
+	}
+	home, ok := a.park.Home(h)
+	if !ok || home.Empty() {
+		return
+	}
+	if a.snapAssistCandidates == nil {
+		a.snapAssistCandidates = make(map[winapi.HWND]snapAssistCandidate)
+	}
+	a.snapAssistCandidates[h] = snapAssistCandidate{
+		home:    home,
+		expires: time.Now().Add(snapAssistCandidateLifetime),
+	}
+	debugf("Snap Assist candidate armed hwnd=%x home=%+v", h, home)
+}
+
+func (a *App) scheduleSnapAssistHint(h winapi.HWND) {
+	if a == nil || h == 0 {
+		return
+	}
+	// Capture the geometry from the LOCATIONCHANGE that proved Snap Assist
+	// returned this parked HWND to an on-desktop snap cell. The Shell can
+	// move the HWND again before the debounce expires; reading it only from
+	// the timer would then sample Stage Manager's off-screen parking position.
+	a.windows = a.cat.Windows()
+	if !a.rememberDragHint(h) {
+		debugf("Snap Assist sample rejected hwnd=%x listed=%v drag_active=%v current=%+v", h, a.isListed(h), a.drag != nil, winapi.WindowRect(h))
+		return
+	}
+	snapshot := a.dragHints[h]
+	debugf("Snap Assist sample captured hwnd=%x mode=%d frame=%+v snap=%+v home=%+v work=%+v monitor=%+v", h, snapshot.mode, snapshot.frame, snapshot.snap, snapshot.home, snapshot.monitor.Work, snapshot.monitor.Monitor)
+
+	if a.snapAssistTimers == nil {
+		a.snapAssistTimers = make(map[winapi.HWND]*time.Timer)
+	}
+	if timer := a.snapAssistTimers[h]; timer != nil {
+		timer.Stop()
+	}
+	var timer *time.Timer
+	timer = after(140*time.Millisecond, func() {
+		// A later LOCATIONCHANGE may have restarted the debounce while this
+		// callback was already queued. Only the newest sample may commit.
+		if a.snapAssistTimers[h] != timer {
+			return
+		}
+		if a.quitting || !winapi.IsWindow(h) {
+			delete(a.snapAssistTimers, h)
+			return
+		}
+		// Commit the geometry sampled at the qualifying on-desktop event;
+		// do not recapture the HWND after Stage Manager has parked it again.
+		if snapshot.mode == windowDragSnapped {
+			a.dragRestore[h] = snapshot
+			if a.park != nil {
+				a.park.SetRestoreState(h, snapshot.parkingState())
+			}
+		}
+		if a.settings.DWMContinuousCorrection {
+			a.parkingLayoutDirty = true
+		}
+		// Refresh the still after the Shell transition settles, then merge.
+		if a.media == nil {
+			delete(a.snapAssistTimers, h)
+			a.joinSnapAssistWindowToStage(h)
+			a.refreshSoon()
+			return
+		}
+		a.media.invalidate(h)
+		finish := func() {
+			if a.snapAssistTimers[h] == timer {
+				delete(a.snapAssistTimers, h)
+				a.redraw()
+				a.joinSnapAssistWindowToStage(h)
+				a.refreshSoon()
+			}
+		}
+		a.media.capture([]winapi.HWND{h}, false, false, 700*time.Millisecond, func() {
+			if a.media.pending[h] {
+				a.media.whenReady(h, finish)
+				return
+			}
+			finish()
+		})
+	})
+	a.snapAssistTimers[h] = timer
+}
+
 // syncWinTab takes Win+Tab from Task View for the overview while the
 // settings ask for it and a display has a strip to open it on, and gives
 // it back otherwise, and as Stage Manager quits. Task View spreads out
@@ -92,14 +264,24 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			return
 		}
 		delete(a.handoffHidden, h)
+		if timer := a.snapAssistTimers[h]; timer != nil {
+			timer.Stop()
+			delete(a.snapAssistTimers, h)
+		}
+		delete(a.dragRestore, h)
+		delete(a.dragHints, h)
+		delete(a.snapAssistCandidates, h)
+		delete(a.activeWindowHandoffs, h)
+		if a.park != nil {
+			a.park.ClearRestoreState(h)
+		}
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
 		if until, ok := a.handoffHidden[h]; ok {
 			if time.Now().Before(until) {
-				// WinEvent notifications can be queued and delivered after the
-				// matching SHOW. Keep suppressing both sides of this handoff
-				// pair for the whole grace period; consuming HIDE or SHOW once
-				// makes a late HIDE look like a genuine close.
+				// Keep suppressing any already-queued visibility notifications
+				// throughout the handoff grace period; a late HIDE must not
+				// make a cloaked window look like a genuine close.
 				return
 			}
 			delete(a.handoffHidden, h)
@@ -117,12 +299,65 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	case winapi.EventObjectLocationChange:
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
+		} else if winapi.Root(h) == h {
+			// Snap Assist's second window stays in its own stage/card. Its
+			// location events are debounced because the Shell can report an
+			// intermediate rectangle before the complementary snap cell lands.
+			if a.park != nil && a.park.HasParkingRecord(h) {
+				// Parking and ordinary unpark both raise LOCATIONCHANGE while
+				// the return record still exists. Only treat an on-desktop
+				// geometry change away from the saved home as Snap Assist;
+				// otherwise a parked card can leave a capture debounce pending
+				// and make the next explicit card pick wait for it.
+				if home, ok := a.park.Home(h); ok {
+					current := winapi.WindowRect(h)
+					changed := snapAssistGeometryChanged(current, home)
+					debugf("Snap Assist location candidate hwnd=%x current=%+v saved_home=%+v escaped=%v changed=%v", h, current, home, !a.park.IsParked(h), changed)
+					if changed {
+						a.scheduleSnapAssistHint(h)
+					}
+				}
+			} else {
+				captured, scheduled := false, false
+				if candidate, ok := a.snapAssistCandidates[h]; ok {
+					now := time.Now()
+					if now.After(candidate.expires) {
+						delete(a.snapAssistCandidates, h)
+					} else {
+						// Capture at this event, then require an actual snapped
+						// frame. An ordinary unpark at Home only refreshes hints.
+						captured = a.rememberDragHint(h)
+						if captured {
+							// The first successfully captured post-unpark
+							// location consumes the provenance. This prevents
+							// a later unrelated user snap from being mistaken
+							// for the original Snap Assist selection.
+							delete(a.snapAssistCandidates, h)
+							if a.dragHints[h].mode == windowDragSnapped &&
+								snapAssistCandidateMatches(candidate, winapi.WindowRect(h), now) {
+								debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, winapi.WindowRect(h), candidate.home)
+								a.scheduleSnapAssistHint(h)
+								scheduled = true
+							}
+						}
+					}
+				}
+				if !scheduled {
+					if !captured {
+						captured = a.rememberDragHint(h)
+					}
+					if captured {
+						a.refreshSoon()
+					}
+				}
+			}
 		}
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.settings.DWMContinuousCorrection {
+			_, snapAssistPending := a.snapAssistTimers[h]
 			sizeChanged := a.parkingSizeChanged(h)
 			displayChanged := (a.drag == nil || a.drag.h != h) && a.parkingDisplayChanged(h)
-			if sizeChanged || displayChanged {
+			if !snapAssistPending && (sizeChanged || displayChanged) {
 				a.parkingLayoutDirty = true
 				a.refreshSoon()
 			}
@@ -344,6 +579,10 @@ func (a *App) settleForeground() {
 	}
 	// The app comes with the apps of its set, as on macOS. The system
 	// already brought its window up: the stage it leaves fades under it.
+	// The foreground-selected window may be unparked by the switch handoff
+	// before Shell posts its final Snap Assist LOCATIONCHANGE. Preserve its
+	// selection provenance and original home across that record deletion.
+	a.rememberSnapAssistCandidate(w.HWND)
 	// A companion, as a TortoiseSVN dialog opened from the file manager,
 	// comes beside the stage instead and leaves it with its windows.
 	a.switchStage(d, d.model.Coming(a.groupKey(w), a.settings.Companion(w.Exe)), w.HWND, false, true)

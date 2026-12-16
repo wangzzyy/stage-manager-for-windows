@@ -269,8 +269,12 @@ func stageWindowLayout(card ui.Rect, bounds []winapi.Rect, onRight bool) []ui.Re
 		}
 	}
 	if onRight {
-		for i := range out {
-			out[i] = mirror(out[i], card)
+		// Keep the real desktop's left-to-right arrangement. Only translate
+		// the miniature group to the card's right edge; mirroring the windows
+		// would reverse complementary Snap Assist cells in the card preview.
+		offsetX += card.W - width*scale
+		for i, r := range bounds {
+			out[i].X = offsetX + float32(r.Left)*scale
 		}
 	}
 	return out

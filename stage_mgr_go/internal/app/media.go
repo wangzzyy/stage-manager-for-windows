@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"sync"
@@ -73,6 +74,8 @@ type media struct {
 	stills   map[winapi.HWND]*still
 	pending  map[winapi.HWND]bool
 	captureSeq map[winapi.HWND]uint64 // newer captures supersede older in-flight ones
+	readyWaiters map[winapi.HWND][]func()
+	skipActive func(winapi.HWND) bool
 	tried    map[winapi.HWND]time.Time
 	icons       map[string]*ui.Bitmap // by app
 	iconShadows map[string]*ui.Bitmap // alpha-shaped shadows, by app
@@ -92,6 +95,7 @@ func newMedia() *media {
 		stills:  map[winapi.HWND]*still{},
 		pending:    map[winapi.HWND]bool{},
 		captureSeq: map[winapi.HWND]uint64{},
+		readyWaiters: map[winapi.HWND][]func(){},
 		tried:      map[winapi.HWND]time.Time{},
 		icons:       map[string]*ui.Bitmap{},
 		iconShadows: map[string]*ui.Bitmap{},
@@ -114,7 +118,28 @@ func (m *media) apply(s settings.Settings) {
 	m.trim()
 }
 
+// invalidate marks an existing still stale without discarding the card's
+// last drawable image. The next card pick will request a fresh capture.
+func (m *media) invalidate(h winapi.HWND) {
+	if m == nil {
+		return
+	}
+	if st := m.stills[h]; st != nil {
+		st.at = time.Time{}
+	}
+}
+
 func (m *media) still(h winapi.HWND) *still { return m.stills[h] }
+
+// maximizedStillMatches prevents a recent normal-sized preview from being
+// reused as the full-screen flight image for a maximized window.
+func maximizedStillMatches(st *still, frame winapi.Rect) bool {
+	if st == nil || st.fly == nil || frame.Empty() {
+		return false
+	}
+	w, h := st.fly.Size()
+	return maximizedCaptureAbsInt(w-int(frame.W())) <= 3 && maximizedCaptureAbsInt(h-int(frame.H())) <= 3
+}
 
 // preview takes the stills of the windows of a card the pointer rests on,
 // at the size the windows show: a switch may follow, and a flight is only
@@ -151,17 +176,56 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
+	m.captureInternal(hs, full, preserveCard, timeout, done, false, 0, winapi.Rect{})
+}
+
+// captureActive is reserved for an explicit drag/card handoff. Background
+// previews use capture(), which excludes HWNDs in an active native move loop.
+func (m *media) captureActive(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
+	m.captureInternal(hs, full, preserveCard, timeout, done, true, 0, winapi.Rect{})
+}
+
+// captureAtHeight captures the full pre-drag frame at the snapshot's height,
+// even if Windows has already normalized the live HWND for its native drag.
+func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration) {
+	logWindowDragState(fmt.Sprintf("capture/pre-drag-request height=%d timeout=%s", height, timeout), h, time.Now(), nil)
+	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, height, winapi.Rect{})
+}
+
+// captureMaximizedFrame accepts only a full-size maximized frame. Two
+// consecutive PrintWindow results must have the expected dimensions and
+// near-identical sampled pixels; transitional drag-restored frames and
+// actively repainting content are rejected rather than replacing a good still.
+func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout time.Duration, done func()) {
+	logWindowDragState(fmt.Sprintf("capture/maximized-request frame=%+v timeout=%s", frame, timeout), h, time.Now(), nil)
+	m.captureInternal([]winapi.HWND{h}, true, true, timeout, done, true, int(frame.H()), frame)
+}
+
+func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect) {
 	if len(hs) == 0 {
 		if done != nil {
 			done()
 		}
 		return
 	}
+	if !allowActive && m.skipActive != nil {
+		filtered := make([]winapi.HWND, 0, len(hs))
+		for _, h := range hs {
+			if !m.skipActive(h) {
+				filtered = append(filtered, h)
+			}
+		}
+		hs = filtered
+		if len(hs) == 0 {
+			if done != nil {
+				done()
+			}
+			return
+		}
+	}
 	// Read here: the goroutines must not touch the media.
 	full = full || m.full
 	light := m.light
-	// Some apps flash when asked to draw themselves: a capture nobody
-	// expected is worth seeing in the log.
 	debugf("capture %x full=%v", hs, full)
 	var mu sync.Mutex
 	var got []shot
@@ -171,15 +235,24 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 		seq := m.captureSeq[h]
 		m.pending[h] = true
 		m.tried[h] = time.Now()
+		if heightOverride > 0 { logWindowDragState(fmt.Sprintf("capture/native-start seq=%d height=%d", seq, heightOverride), h, time.Now(), nil) }
+		height := cardStillHeight
+		if full {
+			height = stillHeight(h, light)
+			if heightOverride > 0 {
+				height = heightOverride
+			}
+		}
 		wg.Add(1)
-		go func() {
+		go func(h winapi.HWND, seq uint64, height int) {
 			defer wg.Done()
 			m.sem <- struct{}{}
-			height := cardStillHeight
-			if full {
-				height = stillHeight(h, light)
+			var img *image.RGBA
+			if expectedFrame.Empty() {
+				img = winapi.Capture(h, height)
+			} else {
+				img = captureStableMaximizedFrame(h, expectedFrame, height)
 			}
-			img := winapi.Capture(h, height)
 			<-m.sem
 			card := img
 			if img != nil && img.Rect.Dy() > cardStillHeight {
@@ -188,7 +261,7 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 			mu.Lock()
 			got = append(got, shot{h: h, seq: seq, img: img, card: card})
 			mu.Unlock()
-		}()
+		}(h, seq, height)
 	}
 	drain := func() []shot {
 		mu.Lock()
@@ -218,7 +291,74 @@ func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.
 	}()
 }
 
+// captureStableMaximizedFrame rejects screenshots taken while Windows is
+// still exposing the drag-restored normal rectangle or while the app is
+// repainting the maximized surface. It samples pixels instead of requiring
+// byte-for-byte equality, so small caret/blink changes do not invalidate it.
+func captureStableMaximizedFrame(h winapi.HWND, expected winapi.Rect, maxHeight int) *image.RGBA {
+	const attempts = 4
+	const tolerance int32 = 3
+	matchesSize := func(img *image.RGBA) bool {
+		if img == nil { return false }
+		b := img.Bounds()
+		return maximizedCaptureAbs32(int32(b.Dx())-expected.W()) <= tolerance &&
+			maximizedCaptureAbs32(int32(b.Dy())-min(expected.H(), int32(maxHeight))) <= tolerance
+	}
+	stable := func(a, b *image.RGBA) bool {
+		if !matchesSize(a) || !matchesSize(b) || len(a.Pix) != len(b.Pix) { return false }
+		changed, samples := 0, 0
+		step := max(4, len(a.Pix)/4096)
+		for i := 0; i+2 < len(a.Pix); i += step {
+			samples++
+			if maximizedCaptureAbsInt(int(a.Pix[i])-int(b.Pix[i])) > 12 ||
+				maximizedCaptureAbsInt(int(a.Pix[i+1])-int(b.Pix[i+1])) > 12 ||
+				maximizedCaptureAbsInt(int(a.Pix[i+2])-int(b.Pix[i+2])) > 12 {
+				changed++
+			}
+		}
+		return samples > 0 && float64(changed)/float64(samples) <= 0.025
+	}
+	var previous *image.RGBA
+	stablePairs := 0
+	for i := 0; i < attempts; i++ {
+		winapi.DwmFlush()
+		current := winapi.Capture(h, maxHeight)
+		if !matchesSize(current) {
+			previous = nil
+			stablePairs = 0
+			if i+1 < attempts {
+				time.Sleep(100 * time.Millisecond)
+			}
+			continue
+		}
+		if previous != nil && stable(previous, current) {
+			stablePairs++
+			if stablePairs >= 2 {
+				return current
+			}
+		} else {
+			stablePairs = 0
+		}
+		previous = current
+		if i+1 < attempts {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	logWindowDragState("capture/maximized-rejected-unstable", h, time.Now(), nil)
+	return nil
+}
+
+func maximizedCaptureAbs32(v int32) int32 { if v < 0 { return -v }; return v }
+func maximizedCaptureAbsInt(v int) int { if v < 0 { return -v }; return v }
+
 // take keeps captured pictures as bitmaps. Main thread.
+// preferExistingFlight keeps a higher-resolution flight image when a
+// lower-resolution maintenance capture arrives later.
+func preferExistingFlight(existingW, existingH, incomingW, incomingH int) bool {
+	return existingW > 0 && existingH > 0 && incomingW > 0 && incomingH > 0 &&
+		existingW*existingH > incomingW*incomingH
+}
+
 func (m *media) take(shots []shot, preserveCard bool) {
 	for _, s := range shots {
 		// A click may request a fresh still while a hover preview is still
@@ -228,6 +368,8 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		}
 		delete(m.pending, s.h)
 		if s.img == nil {
+			logWindowDragState("capture/result=nil", s.h, time.Now(), nil)
+			m.notifyReady(s.h)
 			continue
 		}
 		st := m.stills[s.h]
@@ -235,12 +377,26 @@ func (m *media) take(shots []shot, preserveCard bool) {
 			st = &still{}
 			m.stills[s.h] = st
 		}
-		m.flyBytes -= st.flyBytes
-		st.flyBytes = 0
-		// The flight's picture may be the card's one; a new one must not
-		// take the card's bitmap over.
-		if st.fly == st.card {
-			st.fly = nil
+		// A parked maximized HWND is periodically captured at card size.
+		// Those maintenance captures must not replace the full-resolution
+		// frame captured immediately before parking for its next return
+		// flight. Keep the flight image and its timestamp, while still
+		// allowing the card thumbnail below to refresh.
+		existingW, existingH := 0, 0
+		if st.fly != nil {
+			existingW, existingH = st.fly.Size()
+		}
+		incomingW, incomingH := s.img.Bounds().Dx(), s.img.Bounds().Dy()
+		keepMaximizedFlight := winapi.IsZoomed(s.h) &&
+			preferExistingFlight(existingW, existingH, incomingW, incomingH)
+		if !keepMaximizedFlight {
+			m.flyBytes -= st.flyBytes
+			st.flyBytes = 0
+			// The flight's picture may be the card's one; a new one must not
+			// take the card's bitmap over.
+			if st.fly == st.card {
+				st.fly = nil
+			}
 		}
 		// Hover previews may fail for Explorer even when its earlier drag
 		// capture produced a usable card image. Keep that known-good image;
@@ -248,18 +404,44 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		if !preserveCard || st.card == nil {
 			put(&st.card, s.card)
 		}
-		if s.card == s.img {
-			st.fly = st.card
-		} else {
-			put(&st.fly, s.img)
-			w, h := st.fly.Size()
-			st.flyBytes = w * h * 4
+		if !keepMaximizedFlight {
+			if s.card == s.img {
+				st.fly = st.card
+			} else {
+				put(&st.fly, s.img)
+				w, h := st.fly.Size()
+				st.flyBytes = w * h * 4
+			}
+			m.flyBytes += st.flyBytes
+			st.at = time.Now()
 		}
-		m.flyBytes += st.flyBytes
-		st.at = time.Now()
+		if w, h := s.img.Bounds().Dx(), s.img.Bounds().Dy(); w > 0 && h > 0 { logWindowDragState(fmt.Sprintf("capture/result size=%dx%d seq=%d", w, h, s.seq), s.h, time.Now(), nil) }
 		// Right away, so that a batch of captures never holds more than
 		// the budget at once.
 		m.trim()
+		m.notifyReady(s.h)
+	}
+}
+
+func (m *media) whenReady(h winapi.HWND, done func()) {
+	if st := m.stills[h]; st != nil && st.fly != nil && !m.pending[h] {
+		done()
+		return
+	}
+	if m.pending[h] {
+		m.readyWaiters[h] = append(m.readyWaiters[h], done)
+		return
+	}
+	done()
+}
+
+func (m *media) notifyReady(h winapi.HWND) {
+	waiters := m.readyWaiters[h]
+	delete(m.readyWaiters, h)
+	for _, done := range waiters {
+		if done != nil {
+			done()
+		}
 	}
 }
 
@@ -310,6 +492,7 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 			delete(m.stills, h)
 			delete(m.captureSeq, h)
 			delete(m.pending, h)
+			m.notifyReady(h)
 		}
 	}
 	for h := range m.tried {

@@ -278,8 +278,9 @@ func (d *Display) Move(app string, at int) {
 	d.sets = slices.Insert(d.sets, min(max(at, 0), len(d.sets)), s)
 }
 
-// Merge joins the set containing from into the set containing into.
-// The target keeps its slot and app order; the dragged set is appended.
+// Merge joins the dragged set into the target's slot. The dragged set's
+// apps precede the target's apps, so the merged set keeps the dragged set's
+// identity (its first app) while occupying the target's former position.
 func (d *Display) Merge(from, into string) bool {
 	i, j := d.setIndex(from), d.setIndex(into)
 	if i < 0 || j < 0 || i == j {

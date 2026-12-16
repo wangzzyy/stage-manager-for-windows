@@ -126,11 +126,12 @@ func TestMergePreviewKeepsReorderSlotsWithoutMovingUnrelatedCards(t *testing.T) 
 }
 
 func TestMergeReflowTargetIndexUsesPostMergeCardOrder(t *testing.T) {
-	// Original card 6 was merged into card 2. The surviving order is now
-	// 1, 2, 3, 4, 5, 7, 8, 9. Cards 7–9 must resolve to slots 5–7.
+	// Original card 6 was merged into card 2. The merged card keeps source
+	// identity 6 but occupies target slot 2, so the order is now
+	// 1, 6, 3, 4, 5, 7, 8, 9. Cards 7–9 must resolve to slots 5–7.
 	sets := []*set{
 		{key: "1"},
-		{key: "2"},
+		{key: "6"},
 		{key: "3"},
 		{key: "4"},
 		{key: "5"},
@@ -143,7 +144,7 @@ func TestMergeReflowTargetIndexUsesPostMergeCardOrder(t *testing.T) {
 		want int
 	}{
 		{key: "1", want: 0},
-		{key: "2", want: 1},
+		{key: "6", want: 1},
 		{key: "3", want: 2},
 		{key: "4", want: 3},
 		{key: "5", want: 4},

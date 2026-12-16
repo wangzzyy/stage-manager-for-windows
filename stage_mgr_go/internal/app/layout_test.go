@@ -472,7 +472,7 @@ func TestTurnedPoint(t *testing.T) {
 	}
 }
 
-func TestStageWindowLayoutRightIsMirrorOfLeft(t *testing.T) {
+func TestStageWindowLayoutRightPreservesSnapAssistOrientation(t *testing.T) {
 	card := ui.Rect{X: 30, Y: 40, W: 280, H: 180}
 	bounds := []winapi.Rect{
 		{Left: 100, Top: 100, Right: 500, Bottom: 400},
@@ -484,13 +484,29 @@ func TestStageWindowLayoutRightIsMirrorOfLeft(t *testing.T) {
 	if len(left) != len(right) {
 		t.Fatalf("left has %d windows, right has %d", len(left), len(right))
 	}
+	minLeft, maxRight := bounds[0].Left, bounds[0].Right
+	minTop, maxBottom := bounds[0].Top, bounds[0].Bottom
+	for _, r := range bounds[1:] {
+		minLeft, maxRight = min(minLeft, r.Left), max(maxRight, r.Right)
+		minTop, maxBottom = min(minTop, r.Top), max(maxBottom, r.Bottom)
+	}
+	width, height := float32(maxRight-minLeft), float32(maxBottom-minTop)
+	scale := min(card.W/width, card.H/height)
+	wantShift := card.W - width*scale
 	for i := range left {
-		wantX := card.X + card.W - (left[i].X-card.X) - left[i].W
-		if math.Abs(float64(right[i].X-wantX)) > 0.01 ||
+		if math.Abs(float64((right[i].X-left[i].X)-wantShift)) > 0.01 ||
 			math.Abs(float64(right[i].Y-left[i].Y)) > 0.01 ||
 			math.Abs(float64(right[i].W-left[i].W)) > 0.01 ||
 			math.Abs(float64(right[i].H-left[i].H)) > 0.01 {
-			t.Fatalf("right window %d %+v is not mirrored left window %+v; expected x=%v", i, right[i], left[i], wantX)
+			t.Fatalf("right window %d %+v changes the source layout from %+v; expected translation %+v", i, right[i], left[i], wantShift)
+		}
+	}
+	// The group moves as a whole; its internal left/right order is unchanged.
+	for i := range right {
+		for j := range right {
+			if (bounds[i].Left < bounds[j].Left) != (right[i].X < right[j].X) {
+				t.Fatalf("right card reversed horizontal order: source %d=%+v %d=%+v, card %d=%+v %d=%+v", i, bounds[i], j, bounds[j], i, right[i], j, right[j])
+			}
 		}
 	}
 }

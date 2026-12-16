@@ -8,6 +8,25 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestCardThumbnailSourceBoundsUsesLiveWindowCoordinates(t *testing.T) {
+	window := winapi.Rect{Left: -1920, Top: 40, Right: 0, Bottom: 1120}
+	frame := winapi.Rect{Left: -1912, Top: 48, Right: -8, Bottom: 1112}
+	got, ok := cardThumbnailSourceBounds(frame, window)
+	want := winapi.Rect{Left: 8, Top: 8, Right: 1912, Bottom: 1072}
+	if !ok || got != want {
+		t.Fatalf("cardThumbnailSourceBounds() = %+v, %v; want %+v, true", got, ok, want)
+	}
+}
+
+func TestCardThumbnailSourceBoundsFallsBackToWindowRect(t *testing.T) {
+	window := winapi.Rect{Left: -1280, Top: 0, Right: 0, Bottom: 800}
+	got, ok := cardThumbnailSourceBounds(winapi.Rect{}, window)
+	want := winapi.Rect{Right: 1280, Bottom: 800}
+	if !ok || got != want {
+		t.Fatalf("cardThumbnailSourceBounds() = %+v, %v; want %+v, true", got, ok, want)
+	}
+}
+
 func TestCardThumbnailBlendTargetPreservesTiltedAngleThreshold(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -178,6 +197,39 @@ func TestCardThumbnailRegistrationOrderTracksFrontToBackWindows(t *testing.T) {
 	}
 }
 
+func TestSameCardThumbnailOrderRequiresExactOrder(t *testing.T) {
+	if sameCardThumbnailOrder(
+		[]winapi.HWND{33, 22, 11},
+		[]winapi.HWND{11, 33, 22},
+	) {
+		t.Fatal("different registration order must trigger thumbnail re-registration")
+	}
+	if !sameCardThumbnailOrder(
+		[]winapi.HWND{33, 22, 11},
+		[]winapi.HWND{33, 22, 11},
+	) {
+		t.Fatal("identical registration order should be preserved")
+	}
+}
+
+func TestSameCardThumbnailOrderDetectsMembershipChanges(t *testing.T) {
+	tests := []struct {
+		name string
+		a, b []winapi.HWND
+	}{
+		{name: "added", a: []winapi.HWND{11, 22}, b: []winapi.HWND{11, 22, 33}},
+		{name: "removed", a: []winapi.HWND{11, 22}, b: []winapi.HWND{11}},
+		{name: "replaced", a: []winapi.HWND{11, 22}, b: []winapi.HWND{11, 33}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if sameCardThumbnailOrder(tt.a, tt.b) {
+				t.Fatalf("sameCardThumbnailOrder(%v, %v) = true, want false", tt.a, tt.b)
+			}
+		})
+	}
+}
+
 func TestCardThumbnailRegistrationOrderSkipsZeroAndDuplicates(t *testing.T) {
 	got := cardThumbnailRegistrationOrder([]winapi.HWND{11, 22, 11, 0, 33})
 	want := []winapi.HWND{33, 11, 22}
@@ -216,3 +268,50 @@ func TestClipCardThumbnailRejectsOutsideCard(t *testing.T) {
 	}
 }
 
+func TestPrepareCardThumbnailStackRegistersInOrder(t *testing.T) {
+	var registered []winapi.HWND
+	thumbs, ok := prepareCardThumbnailStack(
+		[]winapi.HWND{33, 22, 11},
+		func(h winapi.HWND) (winapi.Thumbnail, bool) {
+			registered = append(registered, h)
+			return winapi.Thumbnail(h), true
+		},
+		func(winapi.Thumbnail) {},
+	)
+	if !ok {
+		t.Fatal("prepareCardThumbnailStack unexpectedly failed")
+	}
+	want := []winapi.HWND{33, 22, 11}
+	if len(registered) != len(want) || len(thumbs) != len(want) {
+		t.Fatalf("registered=%v thumbs=%v, want %v", registered, thumbs, want)
+	}
+	for i := range want {
+		if registered[i] != want[i] || thumbs[want[i]] == nil {
+			t.Fatalf("registration transaction = %v, want %v with all handles", registered, want)
+		}
+	}
+}
+
+func TestPrepareCardThumbnailStackDiscardsPartialReplacement(t *testing.T) {
+	var registered, unregistered []winapi.HWND
+	thumbs, ok := prepareCardThumbnailStack(
+		[]winapi.HWND{33, 22, 11},
+		func(h winapi.HWND) (winapi.Thumbnail, bool) {
+			registered = append(registered, h)
+			if h == 11 {
+				return 0, false
+			}
+			return winapi.Thumbnail(h), true
+		},
+		func(th winapi.Thumbnail) {
+			unregistered = append(unregistered, winapi.HWND(th))
+		},
+	)
+	if ok || thumbs != nil {
+		t.Fatalf("partial replacement = (%v, %v), want (nil, false)", thumbs, ok)
+	}
+	if len(registered) != 3 || len(unregistered) != 2 ||
+		unregistered[0] != 33 || unregistered[1] != 22 {
+		t.Fatalf("registered=%v unregistered=%v, want partial registrations cleaned up", registered, unregistered)
+	}
+}

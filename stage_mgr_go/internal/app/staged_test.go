@@ -33,8 +33,6 @@ func keys(d *display) (out []string, staged []bool) {
 	return out, staged
 }
 
-// With every stage listed, the stage's own card is among the cards, marked,
-// and picking another app moves no card.
 func TestAllStagesListsTheStage(t *testing.T) {
 	a := &App{settings: settings.Default(), media: newMedia()}
 	a.settings.AllStages = true
@@ -580,5 +578,52 @@ func TestStagedCardShakesWhenThePointerComesOnIt(t *testing.T) {
 	}
 	if len(*got) != 0 {
 		t.Fatalf("requests %v", *got)
+	}
+}
+
+func TestSnapAssistJoinsComplementaryWindowToCurrentStage(t *testing.T) {
+	now := time.Now()
+	a := &App{settings: settings.Default(), media: newMedia()}
+	a.settings.AllStages = true
+	d := &display{cards: map[string]*cardState{}, landing: map[string]bool{}}
+	groups := groupsOfApps("right-window", "left-window", "other")
+	d.model.Init("right-window", now)
+
+	next := snapAssistStageApps(d.model.Stage(), "left-window")
+	if !slices.Equal(next, []string{"right-window", "left-window"}) {
+		t.Fatalf("Snap Assist next stage = %v", next)
+	}
+	d.model.Switch(next, now)
+	a.arrange(d, groups, now)
+
+	if got := d.model.Stage(); !slices.Equal(got, []string{"right-window", "left-window"}) {
+		t.Fatalf("stage after Snap Assist = %v", got)
+	}
+	if len(d.onStage) != 2 {
+		t.Fatalf("%d apps on merged stage, want 2", len(d.onStage))
+	}
+	if len(d.sets) == 0 || !d.sets[0].staged ||
+		!slices.Equal(d.sets[0].names(), []string{"right-window", "left-window"}) {
+		t.Fatalf("merged stage card = %+v", d.sets)
+	}
+}
+
+func TestSnapAssistStageAppsRequiresAnExistingStageAndAvoidsDuplicates(t *testing.T) {
+	if got := snapAssistStageApps(nil, "left-window"); got != nil {
+		t.Fatalf("empty stage unexpectedly produced %v", got)
+	}
+	if got := snapAssistStageApps([]string{"right-window"}, ""); got != nil {
+		t.Fatalf("empty app unexpectedly produced %v", got)
+	}
+	if got := snapAssistStageApps([]string{"right-window"}, "right-window"); got != nil {
+		t.Fatalf("duplicate app unexpectedly produced %v", got)
+	}
+	current := []string{"right-window"}
+	got := snapAssistStageApps(current, "left-window")
+	if !slices.Equal(got, []string{"right-window", "left-window"}) {
+		t.Fatalf("joined stage = %v", got)
+	}
+	if !slices.Equal(current, []string{"right-window"}) {
+		t.Fatalf("input stage mutated: %v", current)
 	}
 }

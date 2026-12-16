@@ -45,10 +45,25 @@ func (t Thumbnail) Show(dest, source Rect, opacity float64) {
 		t.Hide()
 		return
 	}
-	t.update(thumbnailProperties{
+	t.Refresh(dest, source, opacity, true)
+}
+
+// Refresh reapplies the current geometry and visibility to an existing DWM
+// registration. It is useful after the source HWND has been parked or changed
+// size: the registration remains stable while DWM is asked to sample its
+// current source bounds again.
+func (t Thumbnail) Refresh(dest, source Rect, opacity float64, visible bool) bool {
+	if dest.Empty() || source.Empty() {
+		return false
+	}
+	v := int32(0)
+	if visible && opacity > 0 {
+		v = 1
+	}
+	return t.update(thumbnailProperties{
 		Flags:       tnpRectDestination | tnpRectSource | tnpOpacity | tnpVisible,
 		Destination: dest, Source: source,
-		Opacity: byte(min(opacity, 1)*255 + 0.5), Visible: 1,
+		Opacity: byte(min(max(opacity, 0), 1)*255 + 0.5), Visible: v,
 	})
 }
 
@@ -56,6 +71,7 @@ func (t Thumbnail) Hide() { t.update(thumbnailProperties{Flags: tnpVisible}) }
 
 func (t Thumbnail) Unregister() { procDwmUnregisterThumbnail.Call(uintptr(t)) }
 
-func (t Thumbnail) update(p thumbnailProperties) {
-	procDwmUpdateThumbnailProperties.Call(uintptr(t), uintptr(unsafe.Pointer(&p)))
+func (t Thumbnail) update(p thumbnailProperties) bool {
+	hr, _, _ := procDwmUpdateThumbnailProperties.Call(uintptr(t), uintptr(unsafe.Pointer(&p)))
+	return hr == 0
 }

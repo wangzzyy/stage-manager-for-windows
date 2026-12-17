@@ -75,6 +75,7 @@ type media struct {
 	stills   map[winapi.HWND]*still
 	pending  map[winapi.HWND]bool
 	captureSeq map[winapi.HWND]uint64 // newer captures supersede older in-flight ones
+	captureSerial uint64 // globally unique, including after an HWND value is reused
 	readyWaiters map[winapi.HWND][]func()
 	skipActive func(winapi.HWND) bool
 	tried    map[winapi.HWND]time.Time
@@ -226,8 +227,9 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 	var got []shot
 	var wg sync.WaitGroup
 	for _, h := range hs {
-		m.captureSeq[h]++
-		seq := m.captureSeq[h]
+		m.captureSerial++
+		seq := m.captureSerial
+		m.captureSeq[h] = seq
 		m.pending[h] = true
 		m.tried[h] = time.Now()
 		if heightOverride > 0 { logWindowDragState(fmt.Sprintf("capture/native-start seq=%d height=%d", seq, heightOverride), h, time.Now(), nil) }

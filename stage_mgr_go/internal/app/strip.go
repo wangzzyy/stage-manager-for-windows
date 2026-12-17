@@ -890,7 +890,7 @@ func (s *strip) toLocal(p winapi.Point) (x,y float32) {
 // rectToLocal converts a screen rectangle to the strip's logical DIPs.
 func (s *strip) rectToLocal(r winapi.Rect) ui.Rect {
 	x,y:=s.toLocal(winapi.Point{X:r.Left,Y:r.Top})
-	return ui.Rect{X:x,Y:y,W:float32(float64(r.Width())/s.scale),H:float32(float64(r.Height())/s.scale)}
+	return ui.Rect{X:x,Y:y,W:float32(float64(r.Right-r.Left)/s.scale),H:float32(float64(r.Bottom-r.Top)/s.scale)}
 }
 
 // toPixels converts a point in the strip's logical DIPs to screen pixels.

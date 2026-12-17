@@ -10,8 +10,8 @@ import (
 func TestCancelCardDragWhenSourceOrTargetDisplayIsRetired(t *testing.T) {
 	for _, retired := range []string{"source", "target"} {
 		t.Run(retired, func(t *testing.T) {
-			from := newDisplay(testMonitor("source"))
-			to := newDisplay(testMonitor("target"))
+			from := newDisplay(winapi.Monitor{Device: "source"})
+			to := newDisplay(winapi.Monitor{Device: "target"})
 			from.cards = map[string]*cardState{
 				"app": {external: true, dragging: true, dx: 24, dy: -12, returning: false},
 			}
@@ -27,9 +27,7 @@ func TestCancelCardDragWhenSourceOrTargetDisplayIsRetired(t *testing.T) {
 			if a.cardDrag != nil {
 				t.Fatal("card drag survived retirement of one of its displays")
 			}
-			if a.cardDrag == nil && timer.Stop() {
-				// The timer was stopped by cancellation; Stop returning true
-				// here would mean the cancellation path did not stop it.
+			if timer.Stop() {
 				t.Fatal("hover timer was not stopped")
 			}
 			st := from.cards["app"]
@@ -40,6 +38,3 @@ func TestCancelCardDragWhenSourceOrTargetDisplayIsRetired(t *testing.T) {
 	}
 }
 
-func testMonitor(device string) winapi.Monitor {
-	return winapi.Monitor{Device: device}
-}

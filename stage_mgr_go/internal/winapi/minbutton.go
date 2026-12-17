@@ -20,7 +20,6 @@ const (
 	minBand = 64
 	minAsk = 50
 )
-var procSendMessageTimeoutW = syscall.NewLazyDLL("user32.dll").NewProc("SendMessageTimeoutW")
 
 type msllHookStruct struct { Pt Point; Data uint32; Flags uint32; Time uint32; Extra uintptr }
 var minButton struct {

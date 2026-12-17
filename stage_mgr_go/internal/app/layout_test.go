@@ -510,3 +510,27 @@ func TestStageWindowLayoutRightPreservesSnapAssistOrientation(t *testing.T) {
 		}
 	}
 }
+
+
+func TestStillRadius(t *testing.T) {
+	for _,tc:=range []struct{h,want float32}{{40,3},{100,4.5},{1000,8}} {
+		if got:=stillRadius(tc.h);got!=tc.want { t.Errorf("stillRadius(%v)=%v, want %v",tc.h,got,tc.want) }
+	}
+}
+
+func TestStripCoordinateConversions(t *testing.T) {
+	s:=strip{rect:winapi.Rect{Left:100,Top:200,Right:500,Bottom:600},scale:1.5,viewOffsetX:-10}
+	p:=s.toPixels(20,30)
+	if p!=(winapi.Point{X:115,Y:245}) { t.Fatalf("toPixels = %+v",p) }
+	x,y:=s.toLocal(p)
+	if x!=20||y!=30 { t.Fatalf("toLocal = %v,%v",x,y) }
+	r:=s.rectToLocal(winapi.Rect{Left:115,Top:245,Right:145,Bottom:275})
+	if r!=(ui.Rect{X:20,Y:30,W:20,H:20}) { t.Fatalf("rectToLocal = %+v",r) }
+}
+
+func TestInsideAndSettledNear(t *testing.T) {
+	r:=ui.Rect{X:10,Y:20,W:30,H:40}
+	if !inside(r,9,20,1) || inside(r,8.9,20,1) { t.Fatal("inside slop boundary is wrong") }
+	if !settledNear(0.5,0.49) || settledNear(0.5,0.4) { t.Fatal("settledNear threshold is wrong") }
+	if settledNear(1,0.99) || settledNear(0,0.01) { t.Fatal("settledNear must preserve endpoints") }
+}

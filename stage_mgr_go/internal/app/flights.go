@@ -199,40 +199,65 @@ func (f *flight) opacity(p, e float64) float32 {
 	return f.fromOp + (f.toOp-f.fromOp)*float32(e)
 }
 
+type tripPhase uint8
+
+const (
+	tripPending tripPhase = iota
+	tripHolding
+	tripFlying
+	tripArrived
+	tripLanded
+	tripStopped
+	tripDone
+)
+
+var tripNext = map[tripPhase]map[tripPhase]bool{
+	tripPending: {tripHolding:true,tripFlying:true},
+	tripHolding: {tripFlying:true},
+	tripFlying: {tripArrived:true,tripStopped:true,tripLanded:true},
+	tripArrived: {tripStopped:true,tripLanded:true},
+	tripLanded: {tripDone:true},
+	tripStopped: {tripDone:true},
+}
+
+func (p tripPhase) String() string {
+	return [...]string{"pending","holding","flying","arrived","landed","stopped","done"}[p]
+}
+func (p tripPhase) leadsTo(next tripPhase) bool { return tripNext[p][next] }
+func (p *tripPhase) to(next tripPhase) bool {
+	if !p.leadsTo(next) { return false }
+	*p=next
+	return true
+}
+func (p tripPhase) flown() bool {
+	return p==tripFlying || p==tripArrived || p==tripLanded || p==tripDone
+}
+func (p tripPhase) down() bool { return p==tripLanded || p==tripDone }
+
 // trip is the course of one switch's flights: they show at their start,
 // take off once they cover the real windows, and land.
 type trip struct {
-	hold    time.Duration // how long they show at their start
-	held    bool          // the flights were drawn at their start
-	flying  bool          // they took off
-	start   time.Time     // the frame they left in; zero until it is drawn
-	arrived bool          // they were drawn where they land
-	landed  bool          // the real windows and cards under them cast their own shadows
-	// Another switch took over mid-way: the flights hold at stoppedAt of
-	// the way until it flies them on.
-	stopped   bool
+	phase tripPhase
+	hold time.Duration
+	start time.Time
 	stoppedAt float64
-	span      time.Duration // App.flightSpan, or fadeTime with nothing but fades
-	// stats measures the frames drawn while flying, for the debug log.
+	span time.Duration
 	stats frameStats
-
-	// handoff runs only after a frame without flight shadows has been built,
-	// so the real windows can take over without briefly doubling their shadows.
 	handoff func()
-
 	takeOff, land, stop func()
 	cancel func()
 }
 
 // progress is how far into its flight time a trip is at now.
 func (t *trip) progress(now time.Time) float64 {
-	switch {
-	case t.stopped:
+	switch t.phase {
+	case tripStopped:
 		return t.stoppedAt
-	case !t.flying || t.start.IsZero():
+	case tripPending,tripHolding:
 		return 0
 	}
-	return min(float64(now.Sub(t.start))/float64(t.span), 1)
+	if t.start.IsZero() { return 0 }
+	return min(float64(now.Sub(t.start))/float64(t.span),1)
 }
 
 // aloft is where a flight stopped mid-way shows, the shadow it casts and
@@ -786,12 +811,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// at once rather than stop in the air.
 		t.hold = 0
 	}
-	finished := false
 	finish := func() {
-		if finished {
-			return
-		}
-		finished = true
+		if t.phase==tripDone { return }
+		t.phase=tripDone // also permits cancelling a trip dropped with its display
 		if l.trip == t {
 			if !l.dropped {
 				l.release()
@@ -804,7 +826,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	}
 	t.cancel = finish
 	t.takeOff = func() {
-		if t.flying || finished || l.dropped {
+		if !t.phase.leadsTo(tripFlying) || l.trip!=t || l.dropped {
 			return
 		}
 		takeOff()
@@ -815,7 +837,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 				fl.own.show(l.rect, fl.from, 1)
 			}
 		}
-		t.flying = true
+		t.phase.to(tripFlying)
 		l.win.Invalidate()
 		// A switch requested meanwhile takes over now that every window
 		// is on the layer; the next transaction reuses the in-air state.
@@ -827,11 +849,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// Before take-off the real windows are still where they were, and
 		// once landed they are home again: the switch after picks up as
 		// this one takes off or is done.
-		if !t.flying || t.landed || finished || l.dropped {
-			return
-		}
-		finished = true
-		t.stoppedAt, t.stopped = t.progress(time.Now()), true
+		at:=t.progress(time.Now())
+		if !t.phase.to(tripStopped) || l.dropped { return }
+		t.stoppedAt=at
 		l.badges = nil
 		l.win.Invalidate()
 		stop()
@@ -841,12 +861,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// duration of the capture wait.
 	}
 	t.land = func() {
-		if t.landed || finished || l.dropped {
-			return
-		}
+		if !t.phase.to(tripLanded) || l.dropped { return }
 		// First present a frame without flight shadows. Only then reveal the
 		// real windows, whose DWM shadows take over without being doubled.
-		t.landed = true
 		for _, fl := range list {
 			if fl.own != nil {
 				fl.own.hide()
@@ -867,8 +884,8 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	l.win.Invalidate()
 	// Should the layer not draw, the windows still change places.
 	after(takeOffDelay+t.span+flightTimeout, func() {
-		if !finished {
-			debugf("flights: timed out, held=%v flying=%v arrived=%v", t.held, t.flying, t.arrived)
+		if l.trip==t && t.phase!=tripDone && t.phase!=tripStopped {
+			debugf("flights: timed out, phase=%s",t.phase)
 			t.takeOff()
 			t.land()
 		}
@@ -879,7 +896,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 // meanwhile (App.queued) to fly its windows on from where they are. One on
 // another display runs its course.
 func (f *flights) interrupt(d *display) {
-	if l := f.layers[d.mon.Device]; l != nil && l.trip != nil {
+	if l := f.layers[d.mon.Device]; l != nil && l.trip != nil && l.trip.phase!=tripStopped && l.trip.phase!=tripDone {
 		l.trip.stop()
 	}
 }
@@ -888,7 +905,7 @@ func (f *flights) interrupt(d *display) {
 func (f *flights) airborne(d *display) map[winapi.HWND]aloft {
 	out := map[winapi.HWND]aloft{}
 	l := f.layers[d.mon.Device]
-	if l == nil || l.trip == nil || !l.trip.stopped {
+	if l == nil || l.trip == nil || l.trip.phase != tripStopped {
 		return out
 	}
 	p := l.trip.stoppedAt
@@ -1094,7 +1111,7 @@ func (l *layer) view(c *ui.Context) {
 	}
 	if debugOn {
 		t0 := time.Now()
-		if t := l.trip; t != nil && t.flying {
+		if t := l.trip; t != nil && t.phase.flown() && !t.phase.down() {
 			defer func() { t.stats.built(time.Since(t0)) }()
 		}
 		if len(l.drag) > 0 {
@@ -1244,31 +1261,24 @@ func (l *layer) view(c *ui.Context) {
 	t := l.trip
 	now := c.Now()
 	p := 0.0
-	switch {
-	case !t.held:
+	switch t.phase {
+	case tripPending:
 		// The flights show where they start; once they surely cover
 		// the real windows, those may go.
-		t.held = true
-		after(t.hold, t.takeOff)
-	case t.stopped:
-		p = t.stoppedAt
-	case t.flying:
+		t.phase.to(tripHolding)
+		after(t.hold,t.takeOff)
+	case tripStopped:
+		p=t.stoppedAt
+	case tripFlying,tripArrived,tripLanded:
 		// The clock starts with the first frame that moves, so a late
 		// frame cannot eat into the flight and make it jump.
-		if t.start.IsZero() {
-			t.start = now
-		}
-		p = t.progress(now)
-		if debugOn {
-			t.stats.frame(now, progress(p))
-		}
-		if p < 1 {
+		if t.phase==tripFlying&&t.start.IsZero(){t.start=now}
+		p=t.progress(now)
+		if debugOn { t.stats.frame(now,progress(p)) }
+		if p<1 {
 			l.pace.frame(l.win)
-		} else if !t.arrived {
-			t.arrived = true
-			if debugOn {
-				l.reportTrip(t)
-			}
+		} else if t.phase.to(tripArrived) {
+			if debugOn { l.reportTrip(t) }
 			post(t.land)
 		}
 	}
@@ -1285,7 +1295,7 @@ func (l *layer) view(c *ui.Context) {
 		at := f.at(e)
 		op := f.opacity(p, e)
 		var sh shade
-		casting := !t.landed && (t.flying || !f.holdsShadow)
+		casting := !t.phase.down() && (t.phase.flown() || !f.holdsShadow)
 		if casting {
 			sh = lerpShade(f.shade, f.toward(fg), float32(e))
 		}
@@ -1352,7 +1362,7 @@ func (l *layer) view(c *ui.Context) {
 	}
 	// post runs after this shadowless frame has been built, rather than
 	// when Invalidate merely requests it. The real windows can now appear.
-	if t.landed && t.handoff != nil {
+	if t.phase==tripLanded && t.handoff != nil {
 		handoff := t.handoff
 		t.handoff = nil
 		post(handoff)

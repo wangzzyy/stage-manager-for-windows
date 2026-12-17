@@ -768,7 +768,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				}
 			}
 			if !parked {
-				flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate)
 				winapi.Move(w.HWND,winapi.Point{X:home.Left,Y:home.Top})
 				if a.settings.HideInactive {
 					debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)

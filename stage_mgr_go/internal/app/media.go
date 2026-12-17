@@ -505,32 +505,34 @@ func (m *media) iconKey(w catalog.Window) string {
 
 func (m *media) icon(w catalog.Window) *ui.Bitmap {
 	key:=m.iconKey(w)
-	if b, ok := m.icons[key]; ok {
-		return b
-	}
+	if b,ok:=m.icons[key];ok { return b }
 	var img *image.NRGBA
-	if w.Exe != "" {
-		// The program's own icon, drawn from its largest image: the shell
-		// would put that of an app with no large one, as Q-Dir, small in
-		// the middle of a tile.
-		img = winapi.FileIcon(w.Exe, 256)
-		if img == nil {
-			if data, err := mygo.Shell.FileIcon(w.Exe, 256); err == nil {
-				if d, err := png.Decode(bytes.NewReader(data)); err == nil {
-					img = toNRGBA(d)
-				}
-			}
-		}
+	// Packaged apps keep their icons among package assets, not in the EXE.
+	// A suspended UWP frame may have no hosted process, so read its window ID.
+	id:=winapi.PackageAppID(w.PID)
+	if id==""&&w.Exe=="" { id=winapi.WindowAppID(w.HWND) }
+	if id!="" { img=shellIcon(`shell:AppsFolder\`+id) }
+	if img==nil&&w.Exe!="" {
+		img=winapi.FileIcon(w.Exe,256)
+		if img==nil { img=shellIcon(w.Exe) }
 	}
-	if img == nil {
-		img = winapi.WindowIcon(w.HWND)
-	}
+	if img==nil { img=winapi.WindowIcon(w.HWND) }
 	var b *ui.Bitmap
-	if img != nil {
-		trimmed := trimIcon(img)
-		b = ui.NewBitmap(trimmed)
-		m.iconShadows[key] = ui.NewBitmap(iconShadow(trimmed))
+	if img!=nil {
+		trimmed:=trimIcon(img)
+		b=ui.NewBitmap(trimmed)
+		m.iconShadows[key]=ui.NewBitmap(iconShadow(trimmed))
 	}
-	m.icons[key] = b
+	m.icons[key]=b
 	return b
+}
+
+// shellIcon returns the icon Explorer shows for a file or shell item at
+// 256 pixels, or nil.
+func shellIcon(path string) *image.NRGBA {
+	data,err:=mygo.Shell.FileIcon(path,256)
+	if err!=nil { return nil }
+	d,err:=png.Decode(bytes.NewReader(data))
+	if err!=nil { return nil }
+	return toNRGBA(d)
 }

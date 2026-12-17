@@ -24,6 +24,60 @@ func ProcessPath(pid uint32) string {
 	return syscall.UTF16ToString(buf[:n])
 }
 
+var (
+	procGetApplicationUserModelId = kernel32.NewProc("GetApplicationUserModelId")
+	procSHGetPropertyStoreForWindow = shell32.NewProc("SHGetPropertyStoreForWindow")
+	procPropVariantClear = ole32.NewProc("PropVariantClear")
+)
+
+// PackageAppID returns the AppUserModelID of a packaged app's process, or
+// "" when the process has no package identity or cannot be opened.
+func PackageAppID(pid uint32) string {
+	if procGetApplicationUserModelId.Find() != nil {
+		return ""
+	}
+	const processQueryLimitedInformation = 0x1000
+	h, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if h == 0 { return "" }
+	defer procCloseHandle.Call(h)
+	// APPLICATION_USER_MODEL_ID_MAX_LENGTH, terminator included.
+	buf:=make([]uint16,130)
+	n:=uint32(len(buf))
+	if r,_,_:=procGetApplicationUserModelId.Call(h,uintptr(unsafe.Pointer(&n)),uintptr(unsafe.Pointer(&buf[0])));r!=0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf)
+}
+
+// WindowAppID returns the AppUserModelID set on a window. ApplicationFrameHost
+// sets this on its frame even while a suspended app has no hosted process.
+// The calling thread must have COM initialized (the MyGo main thread does).
+func WindowAppID(h HWND) string {
+	iid:=syscall.GUID{Data1:0x886d8eeb,Data2:0x8cf2,Data3:0x4446,Data4:[8]byte{0x8d,0x02,0xcd,0xba,0x1d,0xbd,0xcf,0x99}}
+	var store *comObject
+	if hr,_,_:=procSHGetPropertyStoreForWindow.Call(uintptr(h),uintptr(unsafe.Pointer(&iid)),uintptr(unsafe.Pointer(&store)));int32(hr)<0||store==nil {
+		return ""
+	}
+	defer store.release()
+	// PKEY_AppUserModel_ID.
+	key:=struct{fmtid syscall.GUID;pid uint32}{
+		syscall.GUID{Data1:0x9f4c2855,Data2:0x9f79,Data3:0x4b39,Data4:[8]byte{0xa8,0xd0,0xe1,0xd4,0x2d,0xe1,0xd5,0xf3}},5,
+	}
+	var v struct{vt uint16;reserved [3]uint16;ptr *uint16;pad uintptr}
+	const propStoreGetValue,vtLPWSTR=5,31
+	if store.call(propStoreGetValue,uintptr(unsafe.Pointer(&key)),uintptr(unsafe.Pointer(&v)))<0 { return "" }
+	defer procPropVariantClear.Call(uintptr(unsafe.Pointer(&v)))
+	if v.vt!=vtLPWSTR||v.ptr==nil { return "" }
+	return windowsString(v.ptr)
+}
+
+// windowsString reads a NUL-terminated UTF-16 string owned by Windows.
+func windowsString(p *uint16) string {
+	n:=0
+	for *(*uint16)(unsafe.Add(unsafe.Pointer(p),2*n))!=0 { n++ }
+	return syscall.UTF16ToString(unsafe.Slice(p,n))
+}
+
 // CurrentThreadID returns the calling OS thread's ID.
 func CurrentThreadID() uint32 {
 	r, _, _ := procGetCurrentThreadId.Call()

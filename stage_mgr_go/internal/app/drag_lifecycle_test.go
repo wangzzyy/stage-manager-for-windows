@@ -3,6 +3,8 @@ package app
 import (
 	"testing"
 	"time"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
 func TestRetireDragDisplayClearsStaleReferences(t *testing.T) {
@@ -66,5 +68,38 @@ func TestClearLandingCardStateWhenDisplayIsRetired(t *testing.T) {
 	if st.externalLayer || st.externalPresented || st.externalAnimating ||
 		st.externalFrom != (pose{}) || !st.externalStarted.IsZero() {
 		t.Fatalf("retired landing left hidden-card state behind: %+v", st)
+	}
+}
+
+func TestForgetDestroyedWindowClearsDragTransaction(t *testing.T) {
+	h := winapi.HWND(123)
+	timer := time.NewTimer(time.Hour)
+	a := &App{
+		drag: &drag{h: h, dwell: timer},
+		dropHomes: map[winapi.HWND]winapi.Rect{h: {Left: 1, Top: 2, Right: 3, Bottom: 4}},
+		dragRestore: map[winapi.HWND]windowDragSnapshot{h: {mode: windowDragMaximized}},
+		dragHints: map[winapi.HWND]windowDragSnapshot{h: {mode: windowDragSnapped}},
+		snapAssistTimers: map[winapi.HWND]*time.Timer{h: time.NewTimer(time.Hour)},
+		snapAssistCandidates: map[winapi.HWND]snapAssistCandidate{h: {}},
+		handoffHidden: map[winapi.HWND]time.Time{h: time.Now()},
+		activeWindowHandoffs: map[winapi.HWND]time.Time{h: time.Now()},
+	}
+
+	a.forgetDestroyedWindow(h)
+
+	if a.drag != nil {
+		t.Fatal("destroyed HWND retained an active drag session")
+	}
+	if timer.Stop() {
+		t.Fatal("destroyed HWND drag dwell timer was not stopped")
+	}
+	if _, ok := a.dropHomes[h]; ok {
+		t.Fatal("destroyed HWND retained a drop home")
+	}
+	if _, ok := a.snapAssistTimers[h]; ok {
+		t.Fatal("destroyed HWND retained a Snap Assist timer")
+	}
+	if len(a.dragRestore)+len(a.dragHints)+len(a.snapAssistCandidates)+len(a.handoffHidden)+len(a.activeWindowHandoffs) != 0 {
+		t.Fatal("destroyed HWND retained keyed drag or handoff state")
 	}
 }

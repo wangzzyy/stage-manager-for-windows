@@ -453,9 +453,11 @@ func (f *flights) recoverDroppedLanding(landing *cardLanding, ok bool) {
 		restored = a.park.UnparkUnder(0, landing.hwnd)[landing.hwnd]
 	}
 	if state, exists := a.dragRestore[landing.hwnd]; exists {
+		// The native restore transaction knows how to adapt maximized,
+		// snapped and fullscreen placement to a surviving monitor. Do not
+		// move its HWND with an ordinary rectangle while that retry is owned.
 		a.restoreCardWindowMode(landing.hwnd, state, restored, 0)
-	}
-	if frame := winapi.FrameBounds(landing.hwnd); winapi.MostlyOffscreen(frame) {
+	} else if frame := winapi.FrameBounds(landing.hwnd); winapi.MostlyOffscreen(frame) {
 		bringOnScreen(landing.hwnd, frame)
 	}
 	delete(a.dropHomes, landing.hwnd)

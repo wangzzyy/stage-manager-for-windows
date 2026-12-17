@@ -941,6 +941,13 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					}
 					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
 					post(func() {
+						// Recheck on the UI thread: the window can be destroyed
+						// after the worker's check but before this callback runs.
+						if !winapi.IsWindow(w.HWND) {
+							a.forgetDestroyedWindow(w.HWND)
+							done(false)
+							return
+						}
 						if cloakedForHandoff {
 							winapi.SetCloaked(w.HWND, false)
 							delete(a.handoffHidden, w.HWND)

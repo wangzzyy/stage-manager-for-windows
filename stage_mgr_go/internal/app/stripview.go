@@ -1311,8 +1311,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			overlayOriginY, _ := s.cardViewpoint(overlayCard, restTilt, a.settings.Tilt)
 			overlayVertical := (0.5 - overlayOriginY) * overlayCard.H * (lift - 1)
 			for i, r := range row {
-				app := g.apps[i].front().App
-				icon := a.media.icons[app]
+				w := g.apps[i].front()
+				app := a.media.iconKey(w)
+				icon := a.media.icon(w)
 				if icon == nil {
 					continue
 				}
@@ -1351,8 +1352,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		overlay := ui.Box(c).Absolute().Left(0).Top(-verticalCompensation).Size(box.W, box.H).TransformOrigin(originX, originY).Scale(lift, lift).Perspective(perspective).Opacity(iconOp).PassThrough()
 		overlay.Children(func() {
 			for i := len(row) - 1; i >= 0; i-- {
-				app := g.apps[i].front().App
-				icon := a.media.icons[app]
+				w := g.apps[i].front()
+				app := a.media.iconKey(w)
+				icon := a.media.icon(w)
 				if icon == nil {
 					continue
 				}

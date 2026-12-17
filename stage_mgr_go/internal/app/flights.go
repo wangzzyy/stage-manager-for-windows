@@ -339,6 +339,7 @@ type cardLanding struct {
 	rollback      func()
 	handoffPosted bool
 	handoffDone   bool
+	cancelled     bool
 }
 
 type layer struct {
@@ -380,17 +381,85 @@ type flights struct {
 func newFlights(a *App) *flights { return &flights{a: a, layers: map[string]*layer{}} }
 
 func (f *flights) drop(device string) bool {
-	l:=f.layers[device]
-	if l==nil{return false}
-	delete(f.layers,device)
-	l.dropped=true
-	hadTrip:=l.trip!=nil
+	l := f.layers[device]
+	if l == nil {
+		return false
+	}
+	delete(f.layers, device)
+	l.dropped = true
+	hadTrip := l.trip != nil
 	l.release()
-	for _,fl:=range l.drag { if fl.own!=nil { fl.own.release() } }
-	if l.trip!=nil&&l.trip.cancel!=nil { l.trip.cancel() }
-	if l.win!=nil { l.win.Destroy() }
-	if l.under!=nil { l.under.Destroy() }
+	for _, fl := range l.drag {
+		if fl.own != nil {
+			fl.own.release()
+		}
+	}
+	if landing := l.landing; landing != nil {
+		landing.cancelled = true
+		l.landing = nil
+		clearLandingCardState(landing)
+		// Before the first overlay frame, the native handoff has not begun:
+		// it is safe to roll the model transaction back immediately. Once
+		// posted, its completion callback owns recovery of the real HWND.
+		if !landing.handoffPosted && landing.rollback != nil {
+			landing.rollback()
+		}
+	}
+	if l.trip != nil && l.trip.cancel != nil {
+		l.trip.cancel()
+	}
+	if l.win != nil {
+		l.win.Destroy()
+	}
+	if l.under != nil {
+		l.under.Destroy()
+	}
 	return hadTrip
+}
+
+// clearLandingCardState releases the hidden-card flags when its flight layer
+// is retired, so re-enabling that display cannot leave an invisible card.
+func clearLandingCardState(landing *cardLanding) {
+	if landing == nil || landing.d == nil || landing.d.cards == nil {
+		return
+	}
+	if st := landing.d.cards[landing.key]; st != nil {
+		st.externalLayer = false
+		st.externalPresented = false
+		st.externalAnimating = false
+		st.externalFrom = pose{}
+		st.externalStarted = time.Time{}
+	}
+}
+
+// recoverDroppedLanding returns a completed handoff to the desktop when its
+// destination display disappeared before the overlay could finish presenting.
+func (f *flights) recoverDroppedLanding(landing *cardLanding, ok bool) {
+	if landing == nil {
+		return
+	}
+	if !ok {
+		if landing.rollback != nil {
+			landing.rollback()
+		}
+		return
+	}
+	a := f.a
+	if a == nil || !winapi.IsWindow(landing.hwnd) {
+		return
+	}
+	restored := false
+	if a.park != nil && a.park.IsParked(landing.hwnd) {
+		restored = a.park.UnparkUnder(0, landing.hwnd)[landing.hwnd]
+	}
+	if state, exists := a.dragRestore[landing.hwnd]; exists {
+		a.restoreCardWindowMode(landing.hwnd, state, restored, 0)
+	}
+	if frame := winapi.FrameBounds(landing.hwnd); winapi.MostlyOffscreen(frame) {
+		bringOnScreen(landing.hwnd, frame)
+	}
+	delete(a.dropHomes, landing.hwnd)
+	a.refreshSoon()
 }
 
 func (f *flights) layer(d *display) *layer {
@@ -1185,6 +1254,11 @@ func (l *layer) view(c *ui.Context) {
 				post(func() {
 					handoff(func(ok bool) {
 						post(func() {
+							if landing.cancelled || l.dropped {
+								clearLandingCardState(landing)
+								l.owner.recoverDroppedLanding(landing, ok)
+								return
+							}
 							if l.landing != landing {
 								return
 							}

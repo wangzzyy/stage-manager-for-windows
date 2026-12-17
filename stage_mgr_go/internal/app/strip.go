@@ -771,8 +771,7 @@ func (s *strip) approach(cur winapi.Point) {
 	// taskbar, where the pointer comes to it too.
 	on := d.mon.Work.Contains(cur) || s.rect.Contains(cur) || s.joined && d.mon.Monitor.Contains(cur)
 	if s.visible && s.shown && s.a.ready && s.a.settings.ShowOverviewButton && !d.inOverview && d.viewW > 0 && on {
-		x := float32(float64(cur.X-s.rect.Left) / s.scale)
-		y := float32(float64(cur.Y-s.rect.Top) / s.scale)
+		x,y:=s.toLocal(cur)
 		r := footerButton(d.viewW, d.viewH, s.a.panel(), s.right())
 		if s.joined {
 			r = jointButton(d.viewW, d.viewH, s.a.panel())
@@ -782,9 +781,7 @@ func (s *strip) approach(cur winapi.Point) {
 	}
 	// Small steps on the way are left to the next; the ends are not, so
 	// that it shows in full and goes away entirely.
-	if near == s.near || near != 0 && near != 1 && math.Abs(float64(near-s.near)) < 0.03 {
-		return
-	}
+	if settledNear(near,s.near) { return }
 	s.near = near
 	s.win.Invalidate()
 }
@@ -852,16 +849,12 @@ func (s *strip) hardEdge(p winapi.Point) bool {
 // over reports whether a screen point is over a card, or the band of the
 // overview's button: the strip takes the pointer there.
 func (s *strip) over(p winapi.Point) bool {
-	x := float32(float64(p.X-s.rect.Left) / s.scale)
-	y := float32(float64(p.Y-s.rect.Top) / s.scale)
-	const slop = 6
-	for _, r := range s.hits {
-		if x >= r.X-slop && x < r.X+r.W+slop && y >= r.Y-slop && y < r.Y+r.H+slop {
-			return true
-		}
+	x,y:=s.toLocal(p)
+	const slop=6
+	for _,r:=range s.hits {
+		if inside(r,x,y,slop) { return true }
 	}
-	f := s.footerHit
-	return f.W > 0 && x >= f.X && x < f.X+f.W && y >= f.Y && y < f.Y+f.H
+	return inside(s.footerHit,x,y,0)
 }
 
 // cardBand is the band of the screen the cards take, in pixels: a window

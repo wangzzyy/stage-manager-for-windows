@@ -511,7 +511,7 @@ func (m *media) icon(w catalog.Window) *ui.Bitmap {
 	// A suspended UWP frame may have no hosted process, so read its window ID.
 	id:=""
 	if w.PID!=0 { id=winapi.PackageAppID(w.PID) }
-	if id==""&&w.Exe==""&&w.HWND!=0&&winapi.IsWindow(w.HWND) {
+	if id==""&&w.PID!=0&&w.Exe==""&&w.HWND!=0&&winapi.IsWindow(w.HWND) {
 		id=winapi.WindowAppID(w.HWND)
 	}
 	if id!="" { img=shellIcon(`shell:AppsFolder\`+id) }

@@ -34,8 +34,7 @@ func (a *App) hookEvents() {
 		[2]uint32{winapi.EventObjectLocationChange, winapi.EventObjectNameChange},
 		[2]uint32{winapi.EventObjectCloaked, winapi.EventObjectUncloaked},
 	)
-	a.syncWinDesktop()
-	a.syncMinButton()
+	a.syncHooks()
 }
 
 

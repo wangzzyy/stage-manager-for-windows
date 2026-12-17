@@ -18,7 +18,8 @@ import (
 // polling tick. The hooks deliver on the main thread.
 func (a *App) syncHooks() {
 	a.syncWinTab()
-	a.syncHooks()
+	a.syncWinDesktop()
+	a.syncMinButton()
 }
 
 func (a *App) hookEvents() {

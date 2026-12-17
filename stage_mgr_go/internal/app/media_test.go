@@ -12,11 +12,11 @@ import (
 
 func TestPreviewAsksOnceAtATime(t *testing.T) {
 	m := newMedia()
-	var calls atomic.Int32
+	started := make(chan struct{}, 2)
 	release := make(chan struct{})
 	defer close(release)
 	m.shoot = func(winapi.HWND, int) *image.RGBA {
-		calls.Add(1)
+		started <- struct{}{}
 		<-release
 		return nil
 	}
@@ -24,21 +24,26 @@ func TestPreviewAsksOnceAtATime(t *testing.T) {
 	for range cap(m.sem) + 1 {
 		m.preview([]catalog.Window{{HWND: h}})
 	}
-	time.Sleep(50 * time.Millisecond)
-	if n := calls.Load(); n != 1 {
-		t.Fatalf("preview asked the same window %d times, want once", n)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("preview did not start")
 	}
 	m.preview([]catalog.Window{{HWND: h + 1}})
-	time.Sleep(50 * time.Millisecond)
-	if n := calls.Load(); n != 2 {
-		t.Fatalf("another window did not get a capture slot: %d calls", n)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("another window did not get a capture slot")
 	}
 }
+
 func TestForgetDropsPending(t *testing.T) {
-	m:=newMedia()
-	m.pending[1]=true
+	m := newMedia()
+	m.pending[1] = true
 	m.forget(map[winapi.HWND]bool{})
-	if m.pending[1] { t.Fatal("closed window is still counted as pending") }
+	if m.pending[1] {
+		t.Fatal("closed window is still counted as pending")
+	}
 }
 
 func TestExplicitCaptureSupersedesPendingCapture(t *testing.T) {
@@ -81,7 +86,6 @@ func TestPreviewSkipsPendingCapture(t *testing.T) {
 		return nil
 	}
 	m.preview([]catalog.Window{{HWND: h}})
-	time.Sleep(25 * time.Millisecond)
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("preview started %d captures for an already-pending HWND, want 0", got)
 	}

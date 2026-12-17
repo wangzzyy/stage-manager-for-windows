@@ -585,14 +585,9 @@ func (o *overview) close(pick *ovTile) {
 	for i := range o.tiles {
 		t := &o.tiles[i]
 		// Captures may finish after begin()'s timeout. Rebind the tile to
-		// the latest still before it starts flying home, rather than keeping
-		// a nil or superseded bitmap pointer from the opening frame.
-		if st := a.media.still(t.w.HWND); st != nil {
-			t.still = st.fly
-			if t.still == nil {
-				t.still = st.card
-			}
-		}
+		// the latest still before it starts flying home; drawTile keeps
+		// checking for a newer accepted result during the return flight.
+		t.refreshStill(a.media)
 		t.from, t.fromOp, t.fromSh = t.at(e)
 	}
 	o.spreadFrom, o.spreadTo = o.spread(e), 0

@@ -379,7 +379,7 @@ func (a *App) openOverviewOn(d *display) {
 func (a *App) overviewStillTargets(ws []catalog.Window) []winapi.HWND {
 	var hs []winapi.HWND
 	for _, w := range ws {
-		if !winapi.IsWindow(w.HWND) || a.media.pending[w.HWND] {
+		if !winapi.IsWindow(w.HWND) {
 			continue
 		}
 		if a.settings.DWMContinuousCorrection {

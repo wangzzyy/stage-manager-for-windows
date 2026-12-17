@@ -558,7 +558,14 @@ func (o *overview) spread(e float64) float32 {
 // none, everything goes back as it was.
 func (o *overview) close(pick *ovTile) {
 	a, d := o.a, o.d
-	if d == nil || !o.phase.opened() || !o.phase.to(ovClosing) {
+	if d == nil || o.phase == ovHidden || o.phase.closing() {
+		return
+	}
+	if !o.phase.opened() {
+		o.abort()
+		return
+	}
+	if !o.phase.to(ovClosing) {
 		return
 	}
 	now := time.Now()

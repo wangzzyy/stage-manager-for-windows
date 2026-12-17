@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"slices"
 	"sync"
 	"time"
 
@@ -80,6 +81,7 @@ type media struct {
 	icons       map[string]*ui.Bitmap // by app
 	iconShadows map[string]*ui.Bitmap // alpha-shaped shadows, by app
 	sem         chan struct{}
+	shoot       func(h winapi.HWND, maxHeight int) *image.RGBA
 	flyBytes int // what all the flight pictures take, against budget
 	budget   int
 	// full takes every still at the size the window shows, so that windows
@@ -101,6 +103,7 @@ func newMedia() *media {
 		iconShadows: map[string]*ui.Bitmap{},
 		// A few at a time: each asks an app to draw itself.
 		sem: make(chan struct{}, 3),
+		shoot: winapi.Capture,
 	}
 	m.apply(settings.Default())
 	return m
@@ -148,9 +151,6 @@ func maximizedStillMatches(st *still, frame winapi.Rect) bool {
 func (m *media) preview(ws []catalog.Window) {
 	var hs []winapi.HWND
 	for _, w := range ws {
-		if m.pending[w.HWND] {
-			continue
-		}
 		if st := m.stills[w.HWND]; st != nil && st.fly != nil && st.fly != st.card {
 			continue
 		}
@@ -202,30 +202,19 @@ func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout 
 }
 
 func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect) {
-	if len(hs) == 0 {
-		if done != nil {
-			done()
-		}
-		return
+	if !allowActive {
+		hs = slices.DeleteFunc(slices.Clone(hs), func(h winapi.HWND) bool {
+			return m.pending[h] || winapi.IsHung(h) || (m.skipActive != nil && m.skipActive(h))
+		})
 	}
-	if !allowActive && m.skipActive != nil {
-		filtered := make([]winapi.HWND, 0, len(hs))
-		for _, h := range hs {
-			if !m.skipActive(h) {
-				filtered = append(filtered, h)
-			}
-		}
-		hs = filtered
-		if len(hs) == 0 {
-			if done != nil {
-				done()
-			}
-			return
-		}
+	if len(hs) == 0 {
+		if done != nil { done() }
+		return
 	}
 	// Read here: the goroutines must not touch the media.
 	full = full || m.full
-	light := m.light
+	light, shoot := m.light, m.shoot
+	if shoot == nil { shoot = winapi.Capture }
 	debugf("capture %x full=%v", hs, full)
 	var mu sync.Mutex
 	var got []shot
@@ -249,7 +238,7 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 			m.sem <- struct{}{}
 			var img *image.RGBA
 			if expectedFrame.Empty() {
-				img = winapi.Capture(h, height)
+				img = shoot(h, height)
 			} else {
 				img = captureStableMaximizedFrame(h, expectedFrame, height)
 			}
@@ -498,6 +487,11 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 	for h := range m.tried {
 		if !alive[h] {
 			delete(m.tried, h)
+		}
+	}
+	for h := range m.pending {
+		if !alive[h] {
+			delete(m.pending,h)
 		}
 	}
 }

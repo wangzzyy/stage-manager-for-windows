@@ -864,12 +864,12 @@ func (a *App) reorder(d *display, s *set, at int) {
 // takes its windows in. The card comes in from drop, where it was let go.
 func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 	defer a.cardLanded()
-	if !a.ready || a.quitting || !a.managed(to) {
+	if !a.ready || a.quitting || !a.live(to) || s == nil {
 		return
 	}
 	a.windows = a.cat.Windows()
 	from := a.displayOf(s.front())
-	if from == nil || from == to || from.landingOf(s) {
+	if from == nil || from == to || !a.live(from) || from.landingOf(s) {
 		return
 	}
 	// Apps on their way onto the stage stay there.

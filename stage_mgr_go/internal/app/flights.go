@@ -615,6 +615,8 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 	f.runWithAir(d, departing, arriving, from, f.airborne(d), fade, below, hole, takeOff, land, stop, done)
 }
 
+const iconFly = 96 // fallback icon still size in DIPs
+
 // runWithAir uses the flight poses captured when the previous switch was
 // interrupted. The old layer trip is cleared as soon as its stop callback
 // starts the queued switch, while that switch may still be waiting for
@@ -639,11 +641,16 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	var list []flight
 	for _, w := range slices.Backward(departing) {
 		st := f.a.media.still(w.HWND)
-		if st == nil {
-			continue
-		}
+		var still *ui.Bitmap
+		if st!=nil { still=st.fly } else { still=f.a.media.icon(w) }
+		if still==nil { continue }
 		casts := castsShadow(w.HWND)
-		fl := flight{still: st.fly, hwnd: w.HWND, from: poseOf(w.Frame), shade: ownShade(casts, winapi.HasActiveFrame(w.HWND)), casts: casts, holdsShadow: true, fromOp: 1, toOp: 1}
+		start:=poseOf(w.Frame)
+		if st==nil {
+			size:=min(float64(iconFly),start.w,start.h)
+			start=pose{x:start.x+(start.w-size)/2,y:start.y+(start.h-size)/2,w:size,h:size}
+		}
+		fl := flight{still: still, hwnd: w.HWND, from: start, shade: ownShade(casts, winapi.HasActiveFrame(w.HWND)), casts: casts, holdsShadow: true, fromOp: 1, toOp: 1}
 		// A window handed from a native move into its card flies from the
 		// actual drop point, not the stale catalog frame from before the drag.
 		if p, ok := d.dropPoses[w.HWND]; ok {
@@ -673,13 +680,18 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	fg := winapi.Foreground()
 	for _, w := range slices.Backward(arriving) {
 		st := f.a.media.still(w.HWND)
-		if st == nil {
-			continue
-		}
+		var still *ui.Bitmap
+		if st!=nil { still=st.fly } else { still=f.a.media.icon(w) }
+		if still==nil { continue }
 		home := poseOf(f.a.home(w))
 		start, ok := from[w.HWND]
+		if st==nil&&!ok {
+			size:=min(float64(iconFly),home.w,home.h)
+			start=pose{x:home.x+(home.w-size)/2,y:home.y+(home.h-size)/2,w:size,h:size}
+			ok=true
+		}
 		casts := castsShadow(w.HWND)
-		fl := flight{still: st.fly, hwnd: w.HWND, from: start, to: home, shade: arrivalShade(cardShadeAt(start), casts), lands: true, casts: casts, fromOp: 1, toOp: 1}
+		fl := flight{still: still, hwnd: w.HWND, from: start, to: home, shade: arrivalShade(cardShadeAt(start), casts), lands: true, casts: casts, fromOp: 1, toOp: 1}
 		if a, aloft := air[w.HWND]; aloft {
 			// Turned back on its way into its card.
 			fl.from, fl.shade, fl.fromOp = a.at, a.shade, a.op
@@ -1400,7 +1412,7 @@ func (l *layer) draw(c *ui.Context, key int, still *ui.Bitmap, at pose, op float
 	x := float32((at.x-float64(l.rect.Left))/l.scale) - ox
 	y := float32((at.y-float64(l.rect.Top))/l.scale) - oy
 	w, h := float32(at.w/l.scale), float32(at.h/l.scale)
-	radius := max(min(h*0.045, 8), 3)
+	radius := stillRadius(h)
 	img := sh.cast(ui.Image(c.Key(key), still).Absolute().Left(x).Top(y).Size(w, h).Fit(ui.FillBox).Radius(radius))
 	// Cards turn about their outer edge: a negative tilt is a card of a
 	// strip on the right, turned about its right edge.

@@ -39,7 +39,7 @@ func (a *App) hookEvents() {
 
 
 func (a *App) wantsWinDesktop() bool {
-	return a.settings.HideInactive && !a.quitting && slices.ContainsFunc(a.displays, a.managed)
+	return a.minimizeMode()!=minimizeOff && slices.ContainsFunc(a.displays,a.managed)
 }
 func (a *App) syncWinDesktop() {
 	want := a.wantsWinDesktop()
@@ -54,7 +54,7 @@ func (a *App) stagesToClear() []*display {
 	return out
 }
 func (a *App) clearStages() {
-	if !a.ready || a.quitting || !a.settings.HideInactive { return }
+	if !a.ready || a.minimizeMode()==minimizeOff { return }
 	for _, d := range a.stagesToClear() { a.switchStage(d, nil, 0, false, false) }
 }
 func minimizeNext(d *display, app string) []string {
@@ -62,44 +62,69 @@ func minimizeNext(d *display, app string) []string {
 	if prev := d.model.Previous(); prev != nil { return prev }
 	return []string{}
 }
+type minimizeMode uint8
+
+const (
+	minimizeOff minimizeMode = iota
+	minimizeNative
+	minimizeToStrip
+)
+
+func (a *App) minimizeMode() minimizeMode {
+	if a.quitting || !a.settings.HideInactive { return minimizeOff }
+	if a.settings.MinimizeToStrip { return minimizeToStrip }
+	return minimizeNative
+}
+
+type minimizeStep uint8
+
+const (
+	minimizeIconic minimizeStep = iota
+	minimizeRestoring
+	minimizeDone
+)
+
 type minimizeTarget struct {
 	d *display
 	app string
 	root winapi.HWND
-	native bool
+	mode minimizeMode
+	step minimizeStep
 	timer *time.Timer
 	watchdog *time.Timer
-	sawIconic bool
 }
 
 const minimizeSettle = 100 * time.Millisecond
 const minimizePoll = 16 * time.Millisecond
+
 func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
-	if iconic { t.sawIconic = true; return true, false }
-	return false, t.sawIconic
+	switch t.step {
+	case minimizeIconic:
+		if iconic { t.step=minimizeRestoring; return true,false }
+	case minimizeRestoring:
+		if !iconic { t.step=minimizeDone; return false,true }
+	}
+	return false,t.step==minimizeDone
 }
 func (a *App) onMinimizeStart(h winapi.HWND) {
-	if !a.ready || !a.settings.HideInactive || a.park.IsParked(h) || a.minimizing[h] != nil { return }
-	root := catalog.RootOwner(h)
-	for _, w := range a.windows {
-		if w.HWND != root { continue }
-		if d := a.displayOf(w); d != nil && a.managed(d) && d.model.OnStage(a.groupKey(w)) {
-			t := &minimizeTarget{d:d, app:a.groupKey(w), root:root, native:!a.settings.MinimizeToStrip}
-			a.minimizing[h] = t
-			t.watchdog = after(2*time.Second, func() {
-				if a.minimizing[h] == t {
-					if t.timer != nil { t.timer.Stop() }
-					delete(a.minimizing, h)
-					a.refreshSoon()
-				}
+	mode:=a.minimizeMode()
+	if !a.ready || mode==minimizeOff || a.park.IsParked(h) || a.minimizing[h]!=nil { return }
+	root:=catalog.RootOwner(h)
+	for _,w:=range a.windows {
+		if w.HWND!=root { continue }
+		if d:=a.stagedOn(w);d!=nil {
+			t:=&minimizeTarget{d:d,app:a.groupKey(w),root:root,mode:mode}
+			a.minimizing[h]=t
+			t.watchdog=after(2*time.Second,func(){
+				if a.minimizing[h]==t { a.endMinimize(h,t);a.refreshSoon() }
 			})
-			t.timer = after(0, func() { a.finishMinimize(h) })
+			t.timer=after(0,func(){a.finishMinimize(h)})
 		}
 		return
 	}
 }
 func (a *App) calmWanted(w catalog.Window) bool {
-	return a.settings.HideInactive && a.settings.MinimizeToStrip && a.stagedOn(w)!=nil
+	return a.minimizeMode()==minimizeToStrip && a.stagedOn(w)!=nil
 }
 
 func (t *minimizeTarget) stop() {
@@ -131,7 +156,7 @@ func (a *App) shareCalm() {
 	a.calmShared.Store(&m)
 }
 func (a *App) syncMinButton() {
-	want := a.wantsWinDesktop() && a.settings.MinimizeToStrip
+	want := a.minimizeMode()==minimizeToStrip && a.wantsWinDesktop()
 	if want == (a.unhookMinButton != nil) { return }
 	if !want {
 		a.unhookMinButton()
@@ -148,7 +173,7 @@ func (a *App) syncMinButton() {
 	a.unhookMinButton = unhook
 }
 func (a *App) minimizeClicked(h winapi.HWND) {
-	if a.ready && !a.quitting && a.settings.HideInactive && a.settings.MinimizeToStrip && len(a.minimizing)==0 {
+	if a.ready && a.minimizeMode()==minimizeToStrip && len(a.minimizing)==0 {
 		if w,ok:=a.listed(h);ok {
 			if d:=a.stagedOn(w);d!=nil {
 				debugf("minimize button %x: stage to the strip",h)
@@ -179,11 +204,11 @@ func (a *App) finishMinimize(h winapi.HWND) {
 	t:=a.minimizing[h]
 	if t==nil { return }
 	t.timer=nil
-	if a.quitting || !a.managed(t.d) || !slices.Contains(a.displays,t.d) || !winapi.IsWindow(h) || winapi.IsHung(h) {
-		t.watchdog.Stop(); delete(a.minimizing,h); a.refreshSoon(); return
+	if a.minimizeMode()!=t.mode || !a.live(t.d) || !winapi.IsWindow(h) || winapi.IsHung(h) {
+		a.endMinimize(h,t);a.refreshSoon();return
 	}
 	iconic:=winapi.IsIconic(h)
-	if t.native {
+	if t.mode==minimizeNative {
 		if !iconic { t.timer=after(minimizePoll,func(){a.finishMinimize(h)}); return }
 		t.watchdog.Stop()
 		t.timer=after(minimizeSettle,func(){a.settleMinimize(h)})
@@ -195,16 +220,22 @@ func (a *App) finishMinimize(h winapi.HWND) {
 		t.timer=after(minimizePoll,func(){a.finishMinimize(h)})
 		return
 	}
-	t.watchdog.Stop(); delete(a.minimizing,h); a.refreshSoon()
+	a.endMinimize(h,t);a.refreshSoon()
 	if next:=minimizeNext(t.d,t.app); next!=nil { a.minimizeTo(t.d,next) }
 }
+func (a *App) endMinimize(h winapi.HWND,t *minimizeTarget) {
+	if a.minimizing[h]!=t { return }
+	t.stop()
+	delete(a.minimizing,h)
+}
+
 func (a *App) settleMinimize(h winapi.HWND) {
 	t:=a.minimizing[h]
 	if t==nil { return }
 	t.timer=nil
-	delete(a.minimizing,h)
+	a.endMinimize(h,t)
 	a.refreshSoon()
-	if a.quitting || !a.managed(t.d) || !slices.Contains(a.displays,t.d) { return }
+	if a.minimizeMode()!=minimizeNative || !a.live(t.d) { return }
 	a.windows=a.cat.Windows()
 	var left []catalog.Window
 	for _,w:=range a.windows {

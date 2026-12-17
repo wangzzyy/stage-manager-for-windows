@@ -17,9 +17,11 @@ import (
 type Window struct {
 	HWND  winapi.HWND
 	Title string
-	// App identifies the application: windows of one app go on and off
-	// the stage together.
+	// App is the grouping identity used by the stage model.
 	App string
+	// Program is the underlying executable/application identity, shared by
+	// windows split into separate cards. It remains the icon/cache identity.
+	Program string
 	Exe string
 	PID uint32
 	// Rect is the window rectangle, invisible resize borders included,
@@ -197,7 +199,7 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 	if c.filter != nil && !c.filter[settings.ExeName(id.exe)] {
 		return Window{}, false
 	}
-	w.App, w.Exe, w.PID = id.key, id.exe, id.pid
+	w.App, w.Program, w.Exe, w.PID = id.key, id.key, id.exe, id.pid
 	return w, true
 }
 

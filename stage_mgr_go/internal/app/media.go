@@ -498,8 +498,14 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 
 // icon returns the icon of an app, loading it on first use. Main thread:
 // the shell draws icons there, in a few milliseconds each.
+func (m *media) iconKey(w catalog.Window) string {
+	if w.Program!="" { return w.Program }
+	return w.App
+}
+
 func (m *media) icon(w catalog.Window) *ui.Bitmap {
-	if b, ok := m.icons[w.App]; ok {
+	key:=m.iconKey(w)
+	if b, ok := m.icons[key]; ok {
 		return b
 	}
 	var img *image.NRGBA
@@ -523,8 +529,8 @@ func (m *media) icon(w catalog.Window) *ui.Bitmap {
 	if img != nil {
 		trimmed := trimIcon(img)
 		b = ui.NewBitmap(trimmed)
-		m.iconShadows[w.App] = ui.NewBitmap(iconShadow(trimmed))
+		m.iconShadows[key] = ui.NewBitmap(iconShadow(trimmed))
 	}
-	m.icons[w.App] = b
+	m.icons[key] = b
 	return b
 }

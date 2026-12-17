@@ -42,6 +42,7 @@ Only the app you're using stays on the desktop. Everything else shrinks into car
 - Drag a card up or down to reorder the strip, or into another monitor's strip to move the app there without opening it. Overlap the center of another card for half a second, then let go to combine the two app groups.
 - Fixed or floating strip, per monitor, with adjustable width, icons, spacing, card position and tilt; the cards can sit lower than the middle, nearer to hand.
 - Right-click a card to switch to it, join the stage, split a group (the stage's own card too), close its windows, always exclude its app, or exclude its windows for the current run only.
+- Keep windows of selected apps together even when separate-window mode is on (File Explorer by default). Add or remove an app from a card's right-click menu, or manage the list under Settings → Stage.
 - Companions: tools you open beside an app (say, a commit dialog) join the stage instead of taking it. Pick them in Settings.
 - Nothing gets lost: quitting, crashing or signing out puts every window back, and a taskbar thumbnail peek brings one home for a moment.
 - Interface in Simplified Chinese, Traditional Chinese, English and Japanese.

@@ -520,12 +520,14 @@ func TestStillRadius(t *testing.T) {
 
 func TestStripCoordinateConversions(t *testing.T) {
 	s:=strip{rect:winapi.Rect{Left:100,Top:200,Right:500,Bottom:600},scale:1.5,viewOffsetX:-10}
-	p:=s.toPixels(20,30)
-	if p!=(winapi.Point{X:115,Y:245}) { t.Fatalf("toPixels = %+v",p) }
-	x,y:=s.toLocal(p)
-	if x!=20||y!=30 { t.Fatalf("toLocal = %v,%v",x,y) }
-	r:=s.rectToLocal(winapi.Rect{Left:115,Top:245,Right:145,Bottom:275})
-	if r!=(ui.Rect{X:20,Y:30,W:20,H:20}) { t.Fatalf("rectToLocal = %+v",r) }
+	input:=ui.Rect{X:20,Y:30,W:20,H:20}
+	p:=s.toPixels(input)
+	back:=s.rectToLocal(p)
+	if back.X>input.X||back.Y>input.Y||back.X+back.W<input.X+input.W||back.Y+back.H<input.Y+input.H {
+		t.Fatalf("pixel rectangle %+v does not cover %+v: %+v",p,input,back)
+	}
+	x,y:=s.toLocal(winapi.Point{X:p.Left,Y:p.Top})
+	if x!=back.X||y!=back.Y { t.Fatalf("toLocal %v,%v differs from rectToLocal %+v",x,y,back) }
 }
 
 func TestInsideAndSettledNear(t *testing.T) {

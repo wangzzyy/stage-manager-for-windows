@@ -893,11 +893,13 @@ func (s *strip) rectToLocal(r winapi.Rect) ui.Rect {
 	return ui.Rect{X:x,Y:y,W:float32(float64(r.Right-r.Left)/s.scale),H:float32(float64(r.Bottom-r.Top)/s.scale)}
 }
 
-// toPixels converts a point in the strip's logical DIPs to screen pixels.
-func (s *strip) toPixels(x,y float32) winapi.Point {
-	return winapi.Point{
-		X:s.rect.Left+int32(math.Round(float64(x+s.viewOffsetX)*s.scale)),
-		Y:s.rect.Top+int32(math.Round(float64(y)*s.scale)),
+// toPixels converts a rectangle in the strip's logical DIPs to screen pixels,
+// rounding outward so the returned rectangle covers the whole input.
+func (s *strip) toPixels(r ui.Rect) winapi.Rect {
+	x,y,w,h:=s.toScreen(r)
+	return winapi.Rect{
+		Left:int32(math.Floor(x)),Top:int32(math.Floor(y)),
+		Right:int32(math.Ceil(x+w)),Bottom:int32(math.Ceil(y+h)),
 	}
 }
 

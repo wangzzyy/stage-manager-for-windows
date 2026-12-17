@@ -101,9 +101,7 @@ func (s *strip) frost(r winapi.Rect) {
 // shows on the screen, in pixels: with the corner button joined to it,
 // down to the display's bottom.
 func (s *strip) buttonScreen(r ui.Rect) winapi.Rect {
-	tl:=s.toPixels(r.X,r.Y)
-	br:=s.toPixels(r.X+r.W,r.Y+r.H)
-	b:=winapi.Rect{Left:tl.X,Top:tl.Y,Right:br.X,Bottom:br.Y}
+	b:=s.toPixels(r)
 	if s.joined {
 		b.Bottom = s.d.mon.Monitor.Bottom
 	}

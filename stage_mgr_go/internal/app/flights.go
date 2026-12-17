@@ -230,7 +230,9 @@ func (p *tripPhase) to(next tripPhase) bool {
 	return true
 }
 func (p tripPhase) flown() bool {
-	return p==tripFlying || p==tripArrived || p==tripLanded || p==tripDone
+	// A stopped trip is still in flight: main kept t.flying true while
+	// holding its poses for the queued switch, including its shadows.
+	return p == tripFlying || p == tripArrived || p == tripStopped || p == tripLanded || p == tripDone
 }
 func (p tripPhase) down() bool { return p==tripLanded || p==tripDone }
 

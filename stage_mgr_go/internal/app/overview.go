@@ -113,8 +113,9 @@ type ovTile struct {
 	w     catalog.Window
 	ov    *overview // the overview it shows in
 	name  string    // its app's
-	still *ui.Bitmap
-	icon  *ui.Bitmap
+	still   *ui.Bitmap
+	stillAt time.Time // capture time of the still currently bound to this tile
+	icon    *ui.Bitmap
 	// origin is where the window showed as the overview opened: on the
 	// desktop, where the overview parks it for as long as it shows (parks),
 	// or in its card.
@@ -138,6 +139,22 @@ type ovTile struct {
 // at is where t shows e of the way, eased, how opaque and with what shadow.
 func (t *ovTile) at(e float64) (pose, float32, shade) {
 	return lerpPose(t.from, t.to, e), t.fromOp + (t.toOp-t.fromOp)*float32(e), lerpShade(t.fromSh, t.toSh, float32(e))
+}
+
+// refreshStill rebinds a tile when a timed-out capture completes after the
+// opening callback. It runs on the UI thread, including during the return
+// flight, so a late but current frame can replace a missing or older still.
+func (t *ovTile) refreshStill(m *media) bool {
+	st := m.still(t.w.HWND)
+	if st == nil || !st.at.After(t.stillAt) {
+		return false
+	}
+	t.still = st.fly
+	if t.still == nil {
+		t.still = st.card
+	}
+	t.stillAt = st.at
+	return true
 }
 
 // overview spreads out every window of one display at once, side by side
@@ -446,12 +463,7 @@ func (o *overview) begin(ws []catalog.Window) {
 	o.tiles = make([]ovTile, len(ws))
 	for i, w := range ws {
 		t := ovTile{w: w, ov: o, name: a.cat.Name(w), icon: a.media.icon(w), originOp: 1}
-		if st := a.media.still(w.HWND); st != nil {
-			t.still = st.fly
-			if t.still == nil {
-				t.still = st.card
-			}
-		}
+		t.refreshStill(a.media)
 		if !a.hidden(w) {
 			t.origin, t.parks = poseOf(w.Frame), true
 			t.originSh = ownShade(castsShadow(w.HWND), w.HWND == fg && winapi.HasActiveFrame(w.HWND))
@@ -967,6 +979,9 @@ func overlaps(a, b pose) bool {
 // drawTile draws a window of the overview e of the way through its move,
 // spread out as far as spread says; live, it takes the pointer.
 func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32, live bool) {
+	// A capture may finish after the opening timeout or while this tile is
+	// already flying home. Rebind only to a strictly newer accepted still.
+	t.refreshStill(o.a.media)
 	at, op, sh := t.at(e)
 	x, y, w, h := o.local(at)
 	el := ui.Box(c.Key(t.w.HWND)).Absolute().Left(x).Top(y).Size(w, h)

@@ -143,6 +143,7 @@ func (sh shade) cast(el ui.Element) ui.Element {
 // flight carries one window's still between the strip and the stage.
 type flight struct {
 	still          *ui.Bitmap
+	stillAt        time.Time // capture time of the bitmap currently used by this flight
 	hwnd           winapi.HWND
 	from, to       pose
 	shade, toShade shade
@@ -172,6 +173,33 @@ type badge struct {
 	icon    *ui.Bitmap
 	at      pose
 	covered bool // a returning stage window will occupy this icon's area
+}
+
+func (f *flight) refreshStill(m *media) bool {
+	if f == nil || m == nil {
+		return false
+	}
+	st := m.still(f.hwnd)
+	if st == nil || !st.at.After(f.stillAt) {
+		return false
+	}
+	still := st.fly
+	if still == nil {
+		still = st.card
+	}
+	if still == nil {
+		return false
+	}
+	f.still = still
+	f.stillAt = st.at
+	return true
+}
+
+func flightStillTime(st *still) time.Time {
+	if st == nil {
+		return time.Time{}
+	}
+	return st.at
 }
 
 // toward is the shadow f casts where it lands, as things stand now, with
@@ -743,7 +771,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 			size:=min(float64(iconFly),start.w,start.h)
 			start=pose{x:start.x+(start.w-size)/2,y:start.y+(start.h-size)/2,w:size,h:size}
 		}
-		fl := flight{still: still, hwnd: w.HWND, from: start, shade: ownShade(casts, winapi.HasActiveFrame(w.HWND)), casts: casts, holdsShadow: true, fromOp: 1, toOp: 1}
+		fl := flight{still: still, stillAt: flightStillTime(st), hwnd: w.HWND, from: start, shade: ownShade(casts, winapi.HasActiveFrame(w.HWND)), casts: casts, holdsShadow: true, fromOp: 1, toOp: 1}
 		// A window handed from a native move into its card flies from the
 		// actual drop point, not the stale catalog frame from before the drag.
 		if p, ok := d.dropPoses[w.HWND]; ok {
@@ -784,7 +812,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 			ok=true
 		}
 		casts := castsShadow(w.HWND)
-		fl := flight{still: still, hwnd: w.HWND, from: start, to: home, shade: arrivalShade(cardShadeAt(start), casts), lands: true, casts: casts, fromOp: 1, toOp: 1}
+		fl := flight{still: still, stillAt: flightStillTime(st), hwnd: w.HWND, from: start, to: home, shade: arrivalShade(cardShadeAt(start), casts), lands: true, casts: casts, fromOp: 1, toOp: 1}
 		if a, aloft := air[w.HWND]; aloft {
 			// Turned back on its way into its card.
 			fl.from, fl.shade, fl.fromOp = a.at, a.shade, a.op
@@ -1187,6 +1215,13 @@ func (l *layer) view(c *ui.Context) {
 			l.frames.frame(c.Now(), "card dragged")
 			l.frames.burst("flight layer " + l.name)
 			defer func() { l.frames.built(time.Since(t0)) }()
+		}
+	}
+	// A bounded capture can finish after the switch timeout and after the
+	// flight has started. Rebind its bitmap when that newer result arrives.
+	if l.owner != nil && l.owner.a != nil {
+		for i := range l.list {
+			l.list[i].refreshStill(l.owner.a.media)
 		}
 	}
 	for i, f := range l.drag {

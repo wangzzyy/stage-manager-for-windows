@@ -1099,7 +1099,7 @@ func (l *layer) view(c *ui.Context) {
 	}
 	if debugOn {
 		t0 := time.Now()
-		if t := l.trip; t != nil && t.phase.flown() && !t.phase.down() {
+		if t := l.trip; t != nil && t.phase.flown() {
 			defer func() { t.stats.built(time.Since(t0)) }()
 		}
 		if len(l.drag) > 0 {

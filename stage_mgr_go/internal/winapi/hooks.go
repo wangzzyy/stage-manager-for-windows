@@ -55,7 +55,7 @@ func HookWinEvents(fn WinEventFunc, ranges ...[2]uint32) (unhook func()) {
 	hookMu.Unlock()
 	var hooks []uintptr
 	for _, r := range ranges {
-		h, _, _ := procSetWinEventHook.Call(uintptr(r[0]), uintptr(r[1]), 0, hookCallback, 0, 0,
+		h, _, e := procSetWinEventHook.Call(uintptr(r[0]), uintptr(r[1]), 0, hookCallback, 0, 0,
 			winEventOutOfContext|winEventSkipOwnProcess)
 		if h != 0 {
 			hooks = append(hooks, h)

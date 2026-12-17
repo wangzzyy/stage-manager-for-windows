@@ -601,7 +601,7 @@ func TestSplitWindowCard(t *testing.T) {
 	}
 	// This test uses a synthetic executable path; do not ask Explorer's
 	// shell icon resolver to look it up while the UI tester renders cards.
-	s.a.media.icons[`C:\\TOOLS\\MAIL.EXE`] = nil
+	s.a.media.icons[s.a.media.iconKey(g.front())] = nil
 	if key:=groupKeyFor(s.a.settings,g.front()); key!=g.front().App {
 		t.Fatalf("group key while split mode is off: %q",key)
 	}

@@ -12,11 +12,11 @@ import (
 
 func TestPreviewAsksOnceAtATime(t *testing.T) {
 	m := newMedia()
-	started := make(chan struct{}, 2)
+	started := make(chan winapi.HWND, cap(m.sem)+2)
 	release := make(chan struct{})
 	defer close(release)
-	m.shoot = func(winapi.HWND, int) *image.RGBA {
-		started <- struct{}{}
+	m.shoot = func(h winapi.HWND, _ int) *image.RGBA {
+		started <- h
 		<-release
 		return nil
 	}
@@ -25,13 +25,24 @@ func TestPreviewAsksOnceAtATime(t *testing.T) {
 		m.preview([]catalog.Window{{HWND: h}})
 	}
 	select {
-	case <-started:
+	case got := <-started:
+		if got != h {
+			t.Fatalf("first preview captured HWND %x, want %x", got, h)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("preview did not start")
 	}
+	select {
+	case got := <-started:
+		t.Fatalf("repeated preview started a duplicate capture for HWND %x", got)
+	default:
+	}
 	m.preview([]catalog.Window{{HWND: h + 1}})
 	select {
-	case <-started:
+	case got := <-started:
+		if got != h+1 {
+			t.Fatalf("second preview captured HWND %x, want %x", got, h+1)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("another window did not get a capture slot")
 	}

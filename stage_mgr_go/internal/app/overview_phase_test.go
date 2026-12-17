@@ -39,8 +39,8 @@ func TestOverviewTileRefreshesLateStill(t *testing.T) {
 	if !tile.refreshStill(m) {
 		t.Fatal("tile did not bind the available still")
 	}
-	if !tile.stillAt.Equal(first) {
-		t.Fatalf("bound still timestamp = %v, want %v", tile.stillAt, first)
+	if !tile.stillAt.Equal(first) || tile.still != firstBitmap {
+		t.Fatalf("first still binding = (%v, %p), want (%v, %p)", tile.stillAt, tile.still, first, firstBitmap)
 	}
 	if tile.refreshStill(m) {
 		t.Fatal("tile rebound an unchanged still")
@@ -51,7 +51,7 @@ func TestOverviewTileRefreshesLateStill(t *testing.T) {
 	if !tile.refreshStill(m) {
 		t.Fatal("tile did not rebind a late newer still")
 	}
-	if !tile.stillAt.Equal(later) {
-		t.Fatalf("late still timestamp = %v, want %v", tile.stillAt, later)
+	if !tile.stillAt.Equal(later) || tile.still != laterBitmap {
+		t.Fatalf("late still binding = (%v, %p), want (%v, %p)", tile.stillAt, tile.still, later, laterBitmap)
 	}
 }

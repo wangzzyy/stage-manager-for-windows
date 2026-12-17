@@ -744,7 +744,7 @@ func (a *App) raiseMergedWindows(d *display, source, target *set) {
 	// front-to-back, while preserving each card's internal order.
 	insertAfter := winapi.HwndTop
 	for _, h := range ordered {
-		if !winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0,
+		if !winapi.Position(h, insertAfter, 0, 0, 0, 0,
 			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate) {
 			debugf("merge z-order: SetWindowPos failed hwnd=%x insertAfter=%x", h, insertAfter)
 			continue
@@ -841,7 +841,7 @@ func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 			}
 			continue
 		}
-		winapi.SetWindowPos(w.HWND, 0, w.Rect.Left+dx, w.Rect.Top+dy, 0, 0,
+		winapi.Position(w.HWND, 0, w.Rect.Left+dx, w.Rect.Top+dy, 0, 0,
 			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 	}
 	a.park.Unpark(show...)

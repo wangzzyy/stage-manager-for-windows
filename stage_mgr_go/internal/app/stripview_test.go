@@ -599,6 +599,9 @@ func TestSplitWindowCard(t *testing.T) {
 		ws[0].Exe, ws[0].Program, ws[0].Title = `C:\Tools\mail.exe`, `C:\TOOLS\MAIL.EXE`, "Inbox"
 		ws[0].App = fmt.Sprintf("window:%x", ws[0].HWND)
 	}
+	// This test uses a synthetic executable path; do not ask Explorer's
+	// shell icon resolver to look it up while the UI tester renders cards.
+	s.a.media.icons[`C:\\TOOLS\\MAIL.EXE`] = nil
 	if key:=groupKeyFor(s.a.settings,g.front()); key!=g.front().App {
 		t.Fatalf("group key while split mode is off: %q",key)
 	}

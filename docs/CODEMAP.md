@@ -83,7 +83,7 @@ stage_mgr_go/
 
 ## 核心数据结构
 
-- `App`（`app.go`）：`settings` / `store`、`cat`（窗口目录）、`park`（停放）、`media`（静帧与图标）、`grouping` / `restage`（窗口分组设置与逐显示器重切换）、`displays`、`windows`（最近一次列出的窗口）、`busy` + `running` + `queued`（切换状态）、`drag` / `cardDrag`、`flights`、`tray`、`settingsUI`、`latest` + `checking` + `checkFailed` + `dotted`（更新检查，`update.go`）。
+- `App`（`app.go`）：`settings` / `store`、`cat`（窗口目录）、`park`（停放）、`media`（静帧与图标）、`grouping` / `restage`（窗口分组设置与逐显示器重切换）、`minimizing` / `unhookWinDesktop`（原生最小化交接与 Win+D/Win+M 钩子）、`displays`、`windows`（最近一次列出的窗口）、`busy` + `running` + `queued`（切换状态）、`drag` / `cardDrag`、`flights`、`tray`、`settingsUI`、`latest` + `checking` + `checkFailed` + `dotted`（更新检查，`update.go`）。
 - `display`（`app.go`）：一台显示器的 `mon`、纯逻辑模型 `model stage.Display`、`strip` 窗口、`sets`（卡片，顶在前）、`onStage`、`cards`（每张卡片的帧间状态）、`scroll`、`layout`、`landing`、`dropPoses`、以 `ov` 表示的概览。
 - `group`：一个应用在这台显示器上的窗口，按 z 序；开启 `SeparateWindows` 且应用不在 `KeepTogether` 例外名单时，每个顶层窗口各自成为一个 group，键为 `window:HWND`。`set`：一张卡片，可能包含多个一起上/下舞台的应用；`windows` 前面是每个应用的窗口，后面是其余窗口。
 - `cardState`（`stripview.go`）：卡片在帧间要记住的拖动偏移、松手去向、飞行起点（`poses`）、`tilt`/`lift`。
@@ -111,6 +111,10 @@ stage_mgr_go/
 3. `media.capture` 在 goroutine 给离场窗口拍静帧（带超时）。
 4. 更新 `d.model.Switch` → `arrange` → `flights.run`。
 5. `handover.takeOff`（停放离场/激活到场）→ `land`（放回到场窗口）→ `stop`/`done` → `runQueued` / `settleForeground`。
+
+### 最小化与清空舞台
+
+`EventSystemMinimizeStart` 在窗口变成 iconic 前缓存其 HWND 分组身份；短暂等待后以不激活方式还原，确认窗口完成原生最小化过渡，再通过 `switchStage` 收起整个舞台组合。等待期间 `refresh` 和前台跟随暂缓；2 秒 watchdog 防止异常窗口永久阻塞。`HookWinDesktop` 在独立低级键盘钩子线程截获 Win+D / Win+M，主线程执行 `clearStages`；空舞台不重复切换。只有 `HideInactive` 开启且至少有一个受管理显示器时才接管快捷键，关闭设置或退出时卸载。
 
 ### 拖动真实窗口
 

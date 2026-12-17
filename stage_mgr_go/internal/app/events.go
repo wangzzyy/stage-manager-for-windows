@@ -22,11 +22,94 @@ func (a *App) hookEvents() {
 	},
 		[2]uint32{winapi.EventSystemForeground, winapi.EventSystemForeground},
 		[2]uint32{winapi.EventSystemMoveSizeStart, winapi.EventSystemMoveSizeEnd},
+		[2]uint32{winapi.EventSystemMinimizeStart, winapi.EventSystemMinimizeStart},
 		[2]uint32{winapi.EventSystemMinimizeEnd, winapi.EventSystemMinimizeEnd},
 		[2]uint32{winapi.EventObjectCreate, winapi.EventObjectHide},
 		[2]uint32{winapi.EventObjectLocationChange, winapi.EventObjectNameChange},
 		[2]uint32{winapi.EventObjectCloaked, winapi.EventObjectUncloaked},
 	)
+	a.syncWinDesktop()
+}
+
+
+func (a *App) wantsWinDesktop() bool {
+	return a.settings.HideInactive && !a.quitting && slices.ContainsFunc(a.displays, a.managed)
+}
+func (a *App) syncWinDesktop() {
+	want := a.wantsWinDesktop()
+	if want == (a.unhookWinDesktop != nil) { return }
+	if !want { a.unhookWinDesktop(); a.unhookWinDesktop = nil; return }
+	unhook, err := winapi.HookWinDesktop(func() { post(a.clearStages) })
+	if err != nil { log.Println("stagebar: taking Win+D/Win+M:", err) } else { a.unhookWinDesktop = unhook }
+}
+func (a *App) stagesToClear() []*display {
+	var out []*display
+	for _, d := range a.displays { if a.managed(d) && len(a.heading(d)) > 0 { out = append(out, d) } }
+	return out
+}
+func (a *App) clearStages() {
+	if !a.ready || a.quitting || !a.settings.HideInactive { return }
+	for _, d := range a.stagesToClear() { a.switchStage(d, nil, 0, false, false) }
+}
+func minimizeNext(d *display, app string) []string {
+	if !d.model.OnStage(app) { return nil }
+	return []string{}
+}
+type minimizeTarget struct {
+	d *display
+	app string
+	timer *time.Timer
+	watchdog *time.Timer
+	sawIconic bool
+}
+func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
+	if iconic { t.sawIconic = true; return true, false }
+	return false, t.sawIconic
+}
+func (a *App) onMinimizeStart(h winapi.HWND) {
+	if !a.ready || !a.settings.HideInactive || a.park.IsParked(h) || a.minimizing[h] != nil { return }
+	root := catalog.RootOwner(h)
+	for _, w := range a.windows {
+		if w.HWND != root { continue }
+		if d := a.displayOf(w); d != nil && a.managed(d) && d.model.OnStage(a.groupKey(w)) {
+			t := &minimizeTarget{d:d, app:a.groupKey(w)}
+			a.minimizing[h] = t
+			t.watchdog = after(2*time.Second, func() {
+				if a.minimizing[h] == t {
+					if t.timer != nil { t.timer.Stop() }
+					delete(a.minimizing, h)
+					a.refreshSoon()
+				}
+			})
+			t.timer = after(30*time.Millisecond, func() { a.finishMinimize(h) })
+		}
+		return
+	}
+}
+func (a *App) finishMinimize(h winapi.HWND) {
+	t := a.minimizing[h]
+	if t == nil { return }
+	t.timer = nil
+	if a.quitting || !a.managed(t.d) || !slices.Contains(a.displays, t.d) || !winapi.IsWindow(h) || winapi.IsHung(h) {
+		t.watchdog.Stop()
+		delete(a.minimizing, h)
+		a.refreshSoon()
+		return
+	}
+	restore, done := t.observe(winapi.IsIconic(h))
+	if restore { winapi.ShowNoActivate(h) }
+	if !done || !winapi.IsWindowVisible(h) {
+		t.timer = after(50*time.Millisecond, func() { a.finishMinimize(h) })
+		return
+	}
+	t.watchdog.Stop()
+	delete(a.minimizing, h)
+	a.refreshSoon()
+	if next := minimizeNext(t.d, t.app); next != nil {
+		a.fg.h = 0
+		if a.fg.timer != nil { a.fg.timer.Stop(); a.fg.timer = nil }
+		a.switchStage(t.d, next, 0, false, false)
+	}
 }
 
 // snapAssistStageApps appends a Snap Assist window's app to the stage it
@@ -242,6 +325,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		return
 	}
 	switch event {
+	case winapi.EventSystemMinimizeStart:
+		a.onMinimizeStart(h)
+		return
+	case winapi.EventSystemMinimizeEnd:
+		a.refreshSoon()
+		return
 	case winapi.EventSystemForeground:
 		a.onForeground(h)
 		return
@@ -408,6 +497,7 @@ func (a *App) onForeground(h winapi.HWND) {
 	if !a.ready {
 		return
 	}
+	if len(a.minimizing) > 0 { return }
 	// Ignore excluded windows before changing foreground history or starting
 	// the debounce timer. Waiting until settleForeground is too late: another
 	// queued foreground/refresh event can otherwise act on the intermediate

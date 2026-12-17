@@ -156,6 +156,8 @@ type App struct {
 	media    *media
 	grouping settings.Settings
 	restage []*display
+	minimizing map[winapi.HWND]*minimizeTarget
+	unhookWinDesktop func()
 
 	displays []*display // primary first
 	windows  []catalog.Window
@@ -285,6 +287,7 @@ func Start(o Options) *App {
 		handoffHidden: map[winapi.HWND]time.Time{},
 		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
+		minimizing: map[winapi.HWND]*minimizeTarget{},
 		deferredFlightVisuals: map[*display][]deferredForegroundVisual{},
 		deferredSwitches:     map[*display]*switchRequest{},
 		deferredSwitchTimers: map[*display]*time.Timer{},
@@ -1041,7 +1044,7 @@ func (a *App) refresh() {
 	}
 	// While a peek shows, the parked windows are home on purpose and must
 	// not be taken for strays.
-	if !a.ready || a.busy || a.quitting || a.peek != 0 {
+	if !a.ready || a.busy || a.quitting || a.peek != 0 || len(a.minimizing) != 0 {
 		return
 	}
 	if a.regroupDue() { a.regroup() }
@@ -1442,6 +1445,7 @@ func (a *App) applySettings(s settings.Settings) {
 		a.showCorner()
 	}
 	a.syncDisplays()
+	a.syncWinDesktop()
 	// Hiding again starts the stages with what shows on the displays.
 	if !old.HideInactive && s.HideInactive && sameGrouping(old, s) {
 		a.ready = false
@@ -1459,6 +1463,12 @@ func (a *App) shutdown() {
 		return
 	}
 	a.quitting = true
+	for h, target := range a.minimizing {
+		if target.timer != nil { target.timer.Stop() }
+		if target.watchdog != nil { target.watchdog.Stop() }
+		delete(a.minimizing, h)
+	}
+	if a.unhookWinDesktop != nil { a.unhookWinDesktop(); a.unhookWinDesktop = nil }
 	if a.unhook != nil {
 		a.unhook()
 	}

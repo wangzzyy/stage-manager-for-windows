@@ -34,6 +34,56 @@ type drag struct {
 	legacyConverted bool
 }
 
+// retireDragDisplay clears session references to a display that no longer
+// exists. A live replacement is the monitor Windows moved the dragged HWND
+// onto; without one, the source becomes unset rather than retaining a stale
+// display pointer.
+func retireDragDisplay(g *drag, retired, replacement *display) {
+	if g == nil || retired == nil {
+		return
+	}
+	touched := g.home == retired || g.at == retired || g.over == retired
+	if !touched {
+		return
+	}
+	if g.dwell != nil {
+		g.dwell.Stop()
+		g.dwell = nil
+	}
+	if g.home == retired {
+		g.home = replacement
+		if replacement != nil && g.state != nil && g.state.stateful() {
+			adapted := g.state.onDisplay(replacement.mon)
+			g.state = &adapted
+			g.from = adapted.home
+		}
+	}
+	if g.at == retired {
+		g.at = replacement
+		g.since = time.Now()
+	}
+	if g.over == retired {
+		g.over = nil
+		g.stage = nil
+	}
+}
+
+// retireDragForDisplay rebases a native window drag after Windows has
+// reassigned its window from a disconnected monitor to a surviving one.
+func (a *App) retireDragForDisplay(retired *display) {
+	if a == nil || a.drag == nil || retired == nil {
+		return
+	}
+	var replacement *display
+	if winapi.IsWindow(a.drag.h) {
+		replacement = a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(a.drag.h)))
+	}
+	if replacement == retired {
+		replacement = nil
+	}
+	retireDragDisplay(a.drag, retired, replacement)
+}
+
 // startDrag follows window h, which the user began to move.
 func (a *App) startDrag(h winapi.HWND) {
 	started := time.Now()

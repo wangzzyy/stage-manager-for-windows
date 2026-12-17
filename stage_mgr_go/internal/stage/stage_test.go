@@ -585,3 +585,14 @@ func TestKeptMoveAndInsertCountTheStage(t *testing.T) {
 		t.Fatalf("strip %v", got)
 	}
 }
+
+func TestRekeySplitsAppIntoWindowIdentities(t *testing.T) {
+	var d Display
+	d.Init("code", t0)
+	d.Strip([]string{"code", "chrome", "mail"})
+	d.Switch([]string{"chrome"}, t0)
+	d.Rekey(func(app string) []string { if app == "chrome" { return []string{"chrome#1", "chrome#2"} }; return []string{app} }, t0)
+	if got := d.Stage(); !slices.Equal(got, []string{"chrome#1"}) { t.Fatalf("stage %v", got) }
+	got := d.Strip([]string{"chrome#1", "chrome#2", "code", "mail"})
+	if len(got) != 3 || !slices.Equal(got[0], []string{"chrome#2"}) { t.Fatalf("strip %v", got) }
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
@@ -1076,8 +1077,13 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		if len(g.apps) > 1 && m.Item(tr.SplitSet).Chosen() {
 			a.request(actSplit, d, g)
 		}
-		if !g.staged || len(g.apps) > 1 {
-			m.Separator()
+		if !g.staged || len(g.apps) > 1 { m.Separator() }
+		if a.settings.SeparateWindows {
+			keep := func(m *ui.Menu, label string, app *group) { if exe := app.front().Exe; exe != "" && m.Item(label).Checked(a.settings.KeptTogether(exe)).Chosen() { a.request(actKeepTogether, d, newSet([]*group{app})) } }
+			var apps []*group
+			for _, app := range g.apps { if exe := app.front().Exe; exe != "" && !slices.ContainsFunc(apps, func(other *group) bool { return strings.EqualFold(other.front().Exe, exe) }) { apps = append(apps, app) } }
+			if len(apps) == 1 { keep(m, tr.KeepTogetherLabel, apps[0]) } else if len(apps) > 1 { m.Submenu(tr.KeepTogetherLabel, func(m *ui.Menu) { for _, app := range apps { keep(m, app.name, app) } }) }
+			if len(apps) > 0 { m.Separator() }
 		}
 		label := tr.CloseWindow
 		if len(g.windows) > 1 {

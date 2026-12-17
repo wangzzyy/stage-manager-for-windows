@@ -90,6 +90,11 @@ var en = Strings{
 
 	HideInactive:     "Hide windows off the stage",
 	HideInactiveDesc: "Only the current app stays on the desktop; other apps go to the sidebar. When off, the sidebar just lists them.",
+	Grouping: "Grouping",
+	KeepTogether: "Apps that keep their windows together",
+	KeepTogetherTip: "With separate windows enabled, these apps still keep all their windows on one card, as File Explorer does.",
+	KeepTogetherEmpty: "No exceptions: every app's windows are separate.",
+	KeepTogetherLabel: "Keep this app's windows together",
 	SeparateWindows: "Keep windows of the same app separate",
 	SeparateWindowsDesc: "Give each top-level window its own card and stage identity. You can combine windows with other cards; owned dialogs still follow their owner.",
 	ClickDesktop:     "Click the desktop to clear the stage",

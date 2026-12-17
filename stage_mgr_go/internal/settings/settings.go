@@ -179,6 +179,7 @@ type Settings struct {
 	// from. An entry is an executable's name without ".exe", for every
 	// copy of it, or its full path, for that one.
 	Companions []string `json:"companions"`
+	KeepTogether []string `json:"keepTogether"`
 	// Excluded lists executables Stage Manager must leave alone.
 	Excluded []string `json:"excluded,omitempty"`
 	// Displays turns the strip off on some displays, by device name
@@ -271,6 +272,7 @@ func Default() Settings {
 		StagedGray:         0.6,
 		// TortoiseSVN's and TortoiseGit's dialogs all come from these.
 		Companions: []string{"tortoiseproc", "tortoisegitproc"},
+		KeepTogether: []string{"explorer"},
 	}
 }
 
@@ -365,6 +367,9 @@ func (s Settings) Normalize() Settings {
 		}
 	}
 	s.Companions = companions
+	var together []string
+	for _, e := range s.KeepTogether { if e = companion(e); e != "" && !slices.Contains(together, e) { together = append(together, e) } }
+	s.KeepTogether = together
 	var excluded []string
 	for _, e := range s.Excluded {
 		if e = companion(e); e != "" && !slices.Contains(excluded, e) { excluded = append(excluded, e) }
@@ -411,6 +416,17 @@ func (s Settings) WithCompanion(exe string, on bool) Settings {
 	return s.Normalize()
 }
 
+func (s Settings) KeptTogether(exe string) bool {
+	return exe != "" && slices.ContainsFunc(s.KeepTogether, func(e string) bool { return CompanionMatches(e, exe) })
+}
+func (s Settings) WithKeepTogether(exe string, on bool) Settings {
+	path, name := companion(exe), exeName(exe)
+	s.KeepTogether = slices.DeleteFunc(slices.Clone(s.KeepTogether), func(e string) bool { return e == path || e == name })
+	if on && name != "" { s.KeepTogether = append(s.KeepTogether, name) }
+	return s.Normalize()
+}
+func (s Settings) Splits(exe string) bool { return s.SeparateWindows && !s.KeptTogether(exe) }
+
 // ExcludedExe reports whether an executable is permanently excluded.
 func (s Settings) ExcludedExe(exe string) bool {
 	return exe != "" && slices.ContainsFunc(s.Excluded, func(e string) bool { return CompanionMatches(e, exe) })
@@ -456,6 +472,7 @@ func (s Settings) Clone() Settings {
 	s.Displays = maps.Clone(s.Displays)
 	s.Sides = maps.Clone(s.Sides)
 	s.Companions = slices.Clone(s.Companions)
+	s.KeepTogether = slices.Clone(s.KeepTogether)
 	s.Excluded = slices.Clone(s.Excluded)
 	return s
 }

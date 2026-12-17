@@ -154,6 +154,8 @@ type App struct {
 	cat      *catalog.Catalog
 	park     *parking.Service
 	media    *media
+	grouping settings.Settings
+	restage []*display
 
 	displays []*display // primary first
 	windows  []catalog.Window
@@ -294,6 +296,7 @@ func Start(o Options) *App {
 		return (a.drag != nil && a.drag.h == h) || handoffActive
 	}
 	a.settings = a.store.Load()
+	a.grouping = a.settings.Clone()
 	a.media.apply(a.settings)
 	// Windows a crashed run left off the desktop come back first.
 	logToFile(o.DataDir)
@@ -718,12 +721,11 @@ func (a *App) exclude(card *set, permanent bool) {
 // groupKey is the stage identity of a window. App remains the executable
 // identity for icons and companion matching; only the model's opaque key
 // changes when independent-window mode is enabled.
-func (a *App) groupKey(w catalog.Window) string {
-	if !a.settings.SeparateWindows {
-		return w.App
-	}
+func groupKeyFor(s settings.Settings, w catalog.Window) string {
+	if !s.Splits(w.Exe) { return w.App }
 	return fmt.Sprintf("window:%x", w.HWND)
 }
+func (a *App) groupKey(w catalog.Window) string { return groupKeyFor(a.settings, w) }
 
 // groupsOf groups a display's windows by app, or by top-level window when
 // SeparateWindows is enabled. Owned dialogs are already removed by Catalog
@@ -739,7 +741,7 @@ func (a *App) groupsOf(d *display) []*group {
 		g := by[key]
 		if g == nil {
 			name := a.cat.Name(w)
-			if a.settings.SeparateWindows {
+			if a.settings.Splits(w.Exe) {
 				name = w.Title
 			}
 			g = &group{app: key, name: name, z: len(out)}
@@ -1042,6 +1044,8 @@ func (a *App) refresh() {
 	if !a.ready || a.busy || a.quitting || a.peek != 0 {
 		return
 	}
+	if a.regroupDue() { a.regroup() }
+	if len(a.queued) == 0 && a.restageNext() { return }
 	a.reparkEscaped()
 	a.windows = a.cat.Windows()
 	a.refreshDragHints()
@@ -1169,6 +1173,45 @@ func (a *App) refill() {
 		a.switchStage(d, prev, 0, i < 0, false)
 		return
 	}
+}
+
+// regroupDue waits until no queued switch refers to old model identities.
+func (a *App) regroupDue() bool { return len(a.queued) == 0 && !sameGrouping(a.grouping, a.settings) }
+func sameGrouping(x, y settings.Settings) bool {
+	return x.SeparateWindows == y.SeparateWindows && (!x.SeparateWindows || slices.Equal(x.KeepTogether, y.KeepTogether))
+}
+func (a *App) regroup() {
+	old := a.grouping.Clone()
+	a.grouping = a.settings.Clone()
+	a.windows = a.cat.Windows()
+	now := time.Now()
+	for _, d := range a.displays {
+		if !a.managed(d) { continue }
+		var ws []catalog.Window
+		for _, w := range a.windows { if a.displayOf(w) == d && !a.excluded(w) { ws = append(ws, w) } }
+		d.model.Rekey(func(key string) []string {
+			var out []string
+			for _, w := range ws {
+				if groupKeyFor(old, w) == key {
+					next := groupKeyFor(a.settings, w)
+					if !slices.Contains(out, next) { out = append(out, next) }
+				}
+			}
+			if len(out) == 0 { return []string{key} }
+			return out
+		}, now)
+		if !slices.Contains(a.restage, d) { a.restage = append(a.restage, d) }
+	}
+}
+func (a *App) restageNext() bool {
+	for len(a.restage) > 0 {
+		d := a.restage[0]; a.restage = a.restage[1:]
+		if slices.Contains(a.displays, d) && a.managed(d) {
+			a.switchStage(d, d.model.Stage(), 0, false, false)
+			return true
+		}
+	}
+	return false
 }
 
 // refreshSoon coalesces the refreshes a burst of events asks for.
@@ -1319,18 +1362,10 @@ func (a *App) applySettings(s settings.Settings) {
 		debugf("parking restore-all reason=settings HideInactive true->false")
 		a.park.RestoreAll()
 	}
-	// Changing SeparateWindows changes the model's group identities and still
-	// requires a stage rebuild. Changing the parking mode alone does not:
-	// migrate parked windows directly between their two off-screen/edge spots.
-	if old.SeparateWindows != s.SeparateWindows {
-		debugf("parking restore-all reason=settings SeparateWindows %v->%v", old.SeparateWindows, s.SeparateWindows)
-		a.park.RestoreAll()
-		a.ready = false
-		after(300*time.Millisecond, a.initStage)
-	} else if old.DWMContinuousCorrection != s.DWMContinuousCorrection &&
-		old.HideInactive && s.HideInactive {
-		a.updateParkingLayout()
-	}
+	// Group identities are reconciled in place on the next refresh.
+	if old.DWMContinuousCorrection != s.DWMContinuousCorrection &&
+		old.HideInactive && s.HideInactive { a.updateParkingLayout() }
+	if !sameGrouping(old, s) { a.refreshSoon() }
 	if old.Tilt != s.Tilt && old.Tilt != 0 && s.Tilt != 0 {
 		// Preserve the original nonzero-tilt refresh behavior.
 		for _, d := range a.displays {
@@ -1408,7 +1443,7 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	a.syncDisplays()
 	// Hiding again starts the stages with what shows on the displays.
-	if !old.HideInactive && s.HideInactive && old.SeparateWindows == s.SeparateWindows {
+	if !old.HideInactive && s.HideInactive && sameGrouping(old, s) {
 		a.ready = false
 		after(300*time.Millisecond, a.initStage)
 	}

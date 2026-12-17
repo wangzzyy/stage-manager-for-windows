@@ -149,6 +149,7 @@ type Strings struct {
 
 	HideInactive, HideInactiveDesc                        string
 	SeparateWindows, SeparateWindowsDesc                 string
+	Grouping, KeepTogether, KeepTogetherTip, KeepTogetherEmpty, KeepTogetherLabel string
 	ClickDesktop, ClickDesktopDesc, ClickDesktopNeedsHide string
 	Animation, Quality, QualityDesc                       string
 	Low, LowDesc, Medium, MediumDesc, High, HighDesc      string

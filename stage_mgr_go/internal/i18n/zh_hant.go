@@ -91,6 +91,11 @@ var zhHant = Strings{
 
 	HideInactive:     "隱藏舞台以外的視窗",
 	HideInactiveDesc: "只有目前的應用程式留在桌面上，其他應用程式收進側邊欄。關閉後側邊欄只列出它們。",
+	Grouping: "視窗分組",
+	KeepTogether: "仍然合併視窗的應用程式",
+	KeepTogetherTip: "開啟個別視窗管理後，這些應用程式的視窗仍會合併為一張卡片，例如檔案總管。",
+	KeepTogetherEmpty: "沒有例外應用程式，每個應用程式的視窗都會個別顯示。",
+	KeepTogetherLabel: "合併此應用程式的視窗",
 	SeparateWindows: "分別管理同一個應用程式的視窗",
 	SeparateWindowsDesc: "每個頂層視窗各自成為一張卡片和一個舞台，可與其他卡片組合；屬於主視窗的對話框仍會跟隨主視窗。",
 	ClickDesktop:     "按一下桌面清空舞台",

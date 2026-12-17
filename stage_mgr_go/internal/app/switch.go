@@ -892,6 +892,7 @@ const (
 	// of its own, asks for these.
 	actFront   // to come in front of the others on the stage
 	actUnstage // for its app to leave the stage for the strip
+	actKeepTogether
 )
 
 // request carries out what a card asks for once the frame is built. Tests
@@ -916,8 +917,16 @@ func (a *App) request(act action, d *display, s *set) {
 			a.bringForward(s.front())
 		case actUnstage:
 			a.unstage(d, s)
+		case actKeepTogether:
+			a.toggleKeepTogether(s)
 		}
 	})
+}
+
+func (a *App) toggleKeepTogether(s *set) {
+	exe := s.front().Exe
+	a.applySettings(a.settings.WithKeepTogether(exe, !a.settings.KeptTogether(exe)))
+	if sw := a.settingsUI; sw != nil { sw.win.Update(sw.load) }
 }
 
 // captureStageZOrder remembers the live desktop stacking order for every

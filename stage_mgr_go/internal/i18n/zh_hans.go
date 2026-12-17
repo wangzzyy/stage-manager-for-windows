@@ -90,6 +90,11 @@ var zhHans = Strings{
 
 	HideInactive:     "隐藏舞台之外的窗口",
 	HideInactiveDesc: "只有当前应用留在桌面上，其他应用收进侧边栏。关闭后侧边栏只列出它们。",
+	Grouping: "窗口分组",
+	KeepTogether: "仍然合并窗口的应用",
+	KeepTogetherTip: "开启独立窗口后，这些应用的窗口仍合并为一张卡片，例如资源管理器。",
+	KeepTogetherEmpty: "没有例外应用，每个应用的窗口都独立显示。",
+	KeepTogetherLabel: "合并此应用的窗口",
 	SeparateWindows: "同一应用的窗口分别管理",
 	SeparateWindowsDesc: "每个顶层窗口单独成为一张卡片和一个舞台，可与其他卡片组合；归属窗口的弹窗仍跟随其主窗口。",
 	ClickDesktop:     "点击桌面清空舞台",

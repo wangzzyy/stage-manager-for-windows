@@ -787,8 +787,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// the worker. Never park, restore, or re-register state for a dead
 			// handle; fail the landing so its model transaction rolls back.
 			if !winapi.IsWindow(w.HWND) {
-				delete(a.handoffHidden, w.HWND)
-				delete(a.activeWindowHandoffs, w.HWND)
+				a.forgetDestroyedWindow(w.HWND)
 				done(false)
 				return
 			}
@@ -935,9 +934,8 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				if !winapi.CancelMoveSize(w.HWND) {
 					if !winapi.IsWindow(w.HWND) {
 						post(func() {
-							delete(a.handoffHidden, w.HWND)
-							delete(a.activeWindowHandoffs, w.HWND)
-						done(false)
+							a.forgetDestroyedWindow(w.HWND)
+							done(false)
 						})
 						return
 					}
@@ -960,8 +958,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				// Do not queue finish against a handle that no longer exists.
 				if !winapi.IsWindow(w.HWND) {
 					post(func() {
-						delete(a.handoffHidden, w.HWND)
-						delete(a.activeWindowHandoffs, w.HWND)
+						a.forgetDestroyedWindow(w.HWND)
 						done(false)
 					})
 					return
@@ -1017,7 +1014,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			if !winapi.IsWindow(w.HWND) {
 				if a.drag == session {
 					a.drag = nil
-					}
+				}
 			} else if session.nativeEnded {
 				if a.drag == session {
 					a.drag = nil

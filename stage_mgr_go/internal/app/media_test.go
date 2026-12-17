@@ -90,3 +90,21 @@ func TestPreviewSkipsPendingCapture(t *testing.T) {
 		t.Fatalf("preview started %d captures for an already-pending HWND, want 0", got)
 	}
 }
+
+func TestStaleCaptureDoesNotClearNewerPendingRequest(t *testing.T) {
+	m := newMedia()
+	const h = winapi.HWND(0x7ffffff0)
+	m.captureSeq[h] = 2
+	m.pending[h] = true
+	called := false
+	m.readyWaiters[h] = []func(){func() { called = true }}
+
+	m.take([]shot{{h: h, seq: 1}}, false)
+
+	if !m.pending[h] {
+		t.Fatal("stale capture cleared the newer request's pending state")
+	}
+	if called {
+		t.Fatal("stale capture notified waiters before the newer request completed")
+	}
+}

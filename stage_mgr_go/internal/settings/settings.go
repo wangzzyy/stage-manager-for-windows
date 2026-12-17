@@ -115,6 +115,8 @@ type Settings struct {
 	// ClickDesktopClears sends the stage to the strip when the wallpaper
 	// is clicked.
 	ClickDesktopClears bool `json:"clickDesktopClears"`
+	// MinimizeToStrip sends the stage to the strip when a staged window is minimized.
+	MinimizeToStrip bool `json:"minimizeToStrip"`
 	// IconScale sizes the app icons on the cards.
 	IconScale float64 `json:"iconScale"`
 	// Spacing is the gap between the cards of a strip, in DIPs at their

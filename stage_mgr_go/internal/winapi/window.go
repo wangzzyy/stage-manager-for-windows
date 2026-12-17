@@ -36,7 +36,8 @@ func (r Rect) Contains(p Point) bool {
 type Point struct{ X, Y int32 }
 
 const (
-	gaRoot     = 2
+	gaRoot      = 2
+	gaRootOwner = 3
 	gwOwner    = 4
 	gwHwndPrev = 3
 	gwlStyle   = -16

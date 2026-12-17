@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"time"
 
@@ -29,6 +30,7 @@ func (a *App) hookEvents() {
 		[2]uint32{winapi.EventObjectCloaked, winapi.EventObjectUncloaked},
 	)
 	a.syncWinDesktop()
+	a.syncMinButton()
 }
 
 
@@ -53,15 +55,21 @@ func (a *App) clearStages() {
 }
 func minimizeNext(d *display, app string) []string {
 	if !d.model.OnStage(app) { return nil }
+	if prev := d.model.Previous(); prev != nil { return prev }
 	return []string{}
 }
 type minimizeTarget struct {
 	d *display
 	app string
+	root winapi.HWND
+	native bool
 	timer *time.Timer
 	watchdog *time.Timer
 	sawIconic bool
 }
+
+const minimizeSettle = 100 * time.Millisecond
+const minimizePoll = 16 * time.Millisecond
 func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
 	if iconic { t.sawIconic = true; return true, false }
 	return false, t.sawIconic
@@ -72,7 +80,7 @@ func (a *App) onMinimizeStart(h winapi.HWND) {
 	for _, w := range a.windows {
 		if w.HWND != root { continue }
 		if d := a.displayOf(w); d != nil && a.managed(d) && d.model.OnStage(a.groupKey(w)) {
-			t := &minimizeTarget{d:d, app:a.groupKey(w)}
+			t := &minimizeTarget{d:d, app:a.groupKey(w), root:root, native:!a.settings.MinimizeToStrip}
 			a.minimizing[h] = t
 			t.watchdog = after(2*time.Second, func() {
 				if a.minimizing[h] == t {
@@ -81,35 +89,126 @@ func (a *App) onMinimizeStart(h winapi.HWND) {
 					a.refreshSoon()
 				}
 			})
-			t.timer = after(30*time.Millisecond, func() { a.finishMinimize(h) })
+			t.timer = after(0, func() { a.finishMinimize(h) })
 		}
 		return
 	}
 }
-func (a *App) finishMinimize(h winapi.HWND) {
-	t := a.minimizing[h]
-	if t == nil { return }
-	t.timer = nil
-	if a.quitting || !a.managed(t.d) || !slices.Contains(a.displays, t.d) || !winapi.IsWindow(h) || winapi.IsHung(h) {
-		t.watchdog.Stop()
-		delete(a.minimizing, h)
-		a.refreshSoon()
+func (a *App) calmWanted(w catalog.Window) bool {
+	if a.quitting || !a.settings.HideInactive || !a.settings.MinimizeToStrip { return false }
+	d := a.displayOf(w)
+	return d != nil && a.managed(d) && d.model.OnStage(a.groupKey(w))
+}
+func (a *App) syncCalm() {
+	if a.calm == nil { a.calm = map[winapi.HWND]bool{} }
+	want := map[winapi.HWND]bool{}
+	for _, w := range a.windows { if a.calmWanted(w) { want[w.HWND] = true } }
+	for h := range a.calm {
+		if !want[h] {
+			delete(a.calm,h)
+			if winapi.IsWindow(h) { winapi.SetTransitionsDisabled(h,false) }
+		}
+	}
+	for h := range want {
+		if !a.calm[h] { a.calm[h] = true; winapi.SetTransitionsDisabled(h,true) }
+	}
+	a.shareCalm()
+}
+func (a *App) shareCalm() {
+	m := maps.Clone(a.calm)
+	a.calmShared.Store(&m)
+}
+func (a *App) syncMinButton() {
+	want := a.wantsWinDesktop() && a.settings.MinimizeToStrip
+	if want == (a.unhookMinButton != nil) { return }
+	if !want {
+		a.unhookMinButton()
+		a.unhookMinButton = nil
+		a.aim = taskbarAim{}
 		return
 	}
-	restore, done := t.observe(winapi.IsIconic(h))
+	calm := func(h winapi.HWND) bool {
+		m := a.calmShared.Load()
+		return m != nil && (*m)[h]
+	}
+	unhook, err := winapi.HookMinButton(calm, func(h winapi.HWND) { post(func() { a.minimizeClicked(h) }) })
+	if err != nil { log.Println("stagebar: taking the minimize button:",err); return }
+	a.unhookMinButton = unhook
+}
+func (a *App) minimizeClicked(h winapi.HWND) {
+	if a.ready && !a.quitting && a.settings.HideInactive && a.settings.MinimizeToStrip && len(a.minimizing)==0 {
+		for _, w := range a.windows {
+			if w.HWND != h { continue }
+			if d:=a.displayOf(w); d!=nil && a.managed(d) && d.model.OnStage(a.groupKey(w)) {
+				debugf("minimize button %x: stage to the strip",h)
+				a.minimizeTo(d,minimizeNext(d,a.groupKey(w)))
+				return
+			}
+			break
+		}
+	}
+	debugf("minimize button %x: minimize",h)
+	winapi.Minimize(h)
+}
+func (a *App) liven(w catalog.Window) {
+	switch {
+	case !winapi.IsWindow(w.HWND):
+	case a.calmWanted(w):
+		a.calm[w.HWND] = true
+		a.shareCalm()
+	case !a.calm[w.HWND]:
+		winapi.SetTransitionsDisabled(w.HWND,false)
+	}
+}
+func (a *App) minimizeTo(d *display,next []string) {
+	a.fg.h = 0
+	if a.fg.timer != nil { a.fg.timer.Stop(); a.fg.timer = nil }
+	a.switchStage(d,next,0,len(next)>0,false)
+}
+func (a *App) finishMinimize(h winapi.HWND) {
+	t:=a.minimizing[h]
+	if t==nil { return }
+	t.timer=nil
+	if a.quitting || !a.managed(t.d) || !slices.Contains(a.displays,t.d) || !winapi.IsWindow(h) || winapi.IsHung(h) {
+		t.watchdog.Stop(); delete(a.minimizing,h); a.refreshSoon(); return
+	}
+	iconic:=winapi.IsIconic(h)
+	if t.native {
+		if !iconic { t.timer=after(minimizePoll,func(){a.finishMinimize(h)}); return }
+		t.watchdog.Stop()
+		t.timer=after(minimizeSettle,func(){a.settleMinimize(h)})
+		return
+	}
+	restore,done:=t.observe(iconic)
 	if restore { winapi.ShowNoActivate(h) }
 	if !done || !winapi.IsWindowVisible(h) {
-		t.timer = after(50*time.Millisecond, func() { a.finishMinimize(h) })
+		t.timer=after(minimizePoll,func(){a.finishMinimize(h)})
 		return
 	}
-	t.watchdog.Stop()
-	delete(a.minimizing, h)
+	t.watchdog.Stop(); delete(a.minimizing,h); a.refreshSoon()
+	if next:=minimizeNext(t.d,t.app); next!=nil { a.minimizeTo(t.d,next) }
+}
+func (a *App) settleMinimize(h winapi.HWND) {
+	t:=a.minimizing[h]
+	if t==nil { return }
+	t.timer=nil
+	delete(a.minimizing,h)
 	a.refreshSoon()
-	if next := minimizeNext(t.d, t.app); next != nil {
-		a.fg.h = 0
-		if a.fg.timer != nil { a.fg.timer.Stop(); a.fg.timer = nil }
-		a.switchStage(t.d, next, 0, false, false)
+	if a.quitting || !a.managed(t.d) || !slices.Contains(a.displays,t.d) { return }
+	a.windows=a.cat.Windows()
+	var left []catalog.Window
+	for _,w:=range a.windows {
+		if w.HWND!=t.root && !a.hidden(w) && !a.excluded(w) && a.displayOf(w)==t.d && t.d.model.OnStage(a.groupKey(w)) { left=append(left,w) }
 	}
+	if len(left)==0 {
+		prev:=t.d.model.Previous()
+		debugf("minimized %x, last on the stage: back to %v",h,prev)
+		if prev!=nil { a.minimizeTo(t.d,prev) }
+		return
+	}
+	fg:=catalog.RootOwner(winapi.Foreground())
+	debugf("minimized %x, %d left on the stage, foreground %x parked=%v",h,len(left),fg,a.park.IsParked(fg))
+	if a.park.IsParked(fg) { winapi.Activate(left[0].HWND) }
 }
 
 // snapAssistStageApps appends a Snap Assist window's app to the stage it

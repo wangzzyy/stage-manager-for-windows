@@ -264,7 +264,7 @@ func (s *strip) lineTile(c *ui.Context, w catalog.Window, name string, i, n int,
 		place := fmt.Sprintf("%d/%d", i+1, n)
 		placeW := float32(8 + 6*len(place))
 		row := r.W - 2*lineupInset - 2
-		titleW := row - placeW - 5 - 14 - 5
+		titleW := row - placeW - 5
 		if hovered {
 			titleW -= lineupCloseSize + 5
 		}
@@ -274,9 +274,6 @@ func (s *strip) lineTile(c *ui.Context, w catalog.Window, name string, i, n int,
 				Background(ui.RGBA(255, 255, 255, 0.14).Mix(accent, on)).Children(func() {
 				ui.Text(c, place).FontSize(10).Bold().TextColor(white).MaxLines(1)
 			})
-			if icon := a.media.icons[w.App]; icon != nil {
-				ui.Image(c, icon).Size(14, 14).Shrink(0)
-			}
 			text := lineupMuted.Mix(white, max(on, hot))
 			t := ui.Text(c, title).FontSize(11).TextColor(text).MaxLines(1).MaxWidth(max(titleW, 0)).Shrink(1)
 			if active {
@@ -301,6 +298,11 @@ func (s *strip) lineTile(c *ui.Context, w catalog.Window, name string, i, n int,
 				sz := min(pic.H*0.6, 28)
 				ui.Image(c, icon).Absolute().Left(pic.X+(pic.W-sz)/2).Top(pic.Y+(pic.H-sz)/2).Size(sz, sz).Opacity(0.8)
 			}
+		}
+		if icon := a.media.icons[w.App]; icon != nil {
+			x := float32(lineupInset)
+			if s.right() { x = r.W-lineupInset-lineupIcon }
+			ui.Image(c.Key("icon"),icon).Absolute().Left(x).Top(r.H-lineupInset-lineupIcon).Size(lineupIcon,lineupIcon)
 		}
 	})
 	return op, lifted

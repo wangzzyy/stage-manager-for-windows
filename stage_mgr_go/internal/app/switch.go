@@ -205,7 +205,7 @@ func (a *App) start(r *switchRequest) {
 			after(700*time.Millisecond, func() {
 				for _, w := range returning {
 					if winapi.IsWindow(w.HWND) {
-						winapi.SetTransitionsDisabled(w.HWND, false)
+						a.liven(w)
 					}
 				}
 			})
@@ -519,7 +519,7 @@ func (h *handover) land() {
 	after(700*time.Millisecond, func() {
 		for _, w := range returning {
 			if winapi.IsWindow(w.HWND) {
-				winapi.SetTransitionsDisabled(w.HWND, false)
+				h.a.liven(w)
 			}
 		}
 	})

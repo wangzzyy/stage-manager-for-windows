@@ -151,6 +151,7 @@ type Strings struct {
 	SeparateWindows, SeparateWindowsDesc                 string
 	Grouping, KeepTogether, KeepTogetherTip, KeepTogetherEmpty, KeepTogetherLabel string
 	ClickDesktop, ClickDesktopDesc, ClickDesktopNeedsHide string
+	MinimizeToStrip, MinimizeToStripDesc string
 	Animation, Quality, QualityDesc                       string
 	Low, LowDesc, Medium, MediumDesc, High, HighDesc      string
 	// LightFlights names flying windows at a lower resolution, which

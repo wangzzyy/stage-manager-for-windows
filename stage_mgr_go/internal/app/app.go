@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
@@ -157,6 +158,9 @@ type App struct {
 	grouping settings.Settings
 	restage []*display
 	minimizing map[winapi.HWND]*minimizeTarget
+	calm map[winapi.HWND]bool
+	calmShared atomic.Pointer[map[winapi.HWND]bool]
+	unhookMinButton func()
 	unhookWinDesktop func()
 
 	displays []*display // primary first
@@ -226,6 +230,7 @@ type App struct {
 	// it shows one, and taskbar where the pointer was last over a taskbar.
 	peek    winapi.HWND
 	taskbar taskbarPoint
+	aim taskbarAim
 	// hint is the window over a hot corner (corner.go); made the first
 	// time the pointer nears one.
 	hint *cornerHint
@@ -288,6 +293,7 @@ func Start(o Options) *App {
 		activeWindowHandoffs: map[winapi.HWND]time.Time{},
 		queued:    map[*display]*switchRequest{},
 		minimizing: map[winapi.HWND]*minimizeTarget{},
+		calm:       map[winapi.HWND]bool{},
 		deferredFlightVisuals: map[*display][]deferredForegroundVisual{},
 		deferredSwitches:     map[*display]*switchRequest{},
 		deferredSwitchTimers: map[*display]*time.Timer{},
@@ -1128,9 +1134,13 @@ func (a *App) refresh() {
 				a.media.icon(g.front())
 			}
 		}
+		for _, g := range d.onStage {
+			for _, w := range g.windows { a.media.icon(w) }
+		}
 		d.covered = a.covered(d)
 		debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
 	}
+	a.syncCalm()
 	if len(want) > 0 {
 		a.media.capture(want, false, false, 3*time.Second, a.redraw)
 	}
@@ -1446,6 +1456,8 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	a.syncDisplays()
 	a.syncWinDesktop()
+	a.syncMinButton()
+	a.syncCalm()
 	// Hiding again starts the stages with what shows on the displays.
 	if !old.HideInactive && s.HideInactive && sameGrouping(old, s) {
 		a.ready = false
@@ -1463,12 +1475,14 @@ func (a *App) shutdown() {
 		return
 	}
 	a.quitting = true
+	a.syncCalm()
 	for h, target := range a.minimizing {
 		if target.timer != nil { target.timer.Stop() }
 		if target.watchdog != nil { target.watchdog.Stop() }
 		delete(a.minimizing, h)
 	}
 	if a.unhookWinDesktop != nil { a.unhookWinDesktop(); a.unhookWinDesktop = nil }
+	a.syncMinButton()
 	if a.unhook != nil {
 		a.unhook()
 	}

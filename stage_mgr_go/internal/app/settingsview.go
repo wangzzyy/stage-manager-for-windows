@@ -923,9 +923,12 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 			desc = tr.ClickDesktopNeedsHide
 		}
 		f.child(c, sw.s.HideInactive, tr.ClickDesktop, desc, func(f form) {
-			if ui.Switch(c, &sw.s.ClickDesktopClears).Disabled(f.disabled).Changed() {
-				sw.apply()
-			}
+			if ui.Switch(c, &sw.s.ClickDesktopClears).Disabled(f.disabled).Changed() { sw.apply() }
+		})
+		desc = tr.MinimizeToStripDesc
+		if !sw.s.HideInactive { desc = tr.ClickDesktopNeedsHide }
+		f.child(c, sw.s.HideInactive, tr.MinimizeToStrip, desc, func(f form) {
+			if ui.Switch(c, &sw.s.MinimizeToStrip).Disabled(f.disabled).Changed() { sw.apply() }
 		})
 	})
 	f.section(c, tr.Grouping, func() {

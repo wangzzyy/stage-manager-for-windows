@@ -84,6 +84,17 @@ func (a *App) retireDragForDisplay(retired *display) {
 	retireDragDisplay(a.drag, retired, replacement)
 }
 
+// clearWindowHandoff removes temporary state only while token still owns the
+// HWND. A delayed callback from an older handoff must not clear a newer one
+// if Windows has reused the numeric handle in the meantime.
+func (a *App) clearWindowHandoff(h winapi.HWND, token time.Time) {
+	if a == nil || a.activeWindowHandoffs[h] != token {
+		return
+	}
+	delete(a.activeWindowHandoffs, h)
+	delete(a.handoffHidden, h)
+}
+
 // startDrag follows window h, which the user began to move.
 func (a *App) startDrag(h winapi.HWND) {
 	started := time.Now()
@@ -871,10 +882,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				a.dragRestore[w.HWND] = *state
 			}
 			after(1200*time.Millisecond, func() {
-				if a.activeWindowHandoffs[w.HWND] == handoffToken {
-					delete(a.activeWindowHandoffs, w.HWND)
-				}
-				delete(a.handoffHidden, w.HWND)
+				a.clearWindowHandoff(w.HWND, handoffToken)
 			})
 			if cancelMove && session != nil {
 				session.handoffPending = false

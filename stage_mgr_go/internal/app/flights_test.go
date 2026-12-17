@@ -93,6 +93,6 @@ func TestTripPhaseTransitions(t *testing.T) {
 	for _, next := range []tripPhase{tripHolding,tripFlying,tripStopped} {
 		if !stopped.to(next) { t.Fatalf("stopped path transition to %s rejected",next) }
 	}
-	if stopped.flown() || stopped.down() { t.Fatal("stopped trip should be held in mid-flight") }
+	if !stopped.flown() || stopped.down() { t.Fatal("stopped trip must retain its in-flight shadow state") }
 	if !stopped.to(tripDone) { t.Fatal("cancelled stopped trip did not finish") }
 }

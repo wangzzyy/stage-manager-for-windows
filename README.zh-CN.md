@@ -18,6 +18,10 @@
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4" alt="Windows 10/11">
 </p>
 
+<p align="center">
+  <a href="https://github.com/user-attachments/assets/d7c72abf-a951-44b9-9254-7b855a17b556">▶ 演示视频</a>
+</p>
+
 
 <p align="center">
   <img src="docs/screenshot.png" width="100%" alt="一个应用在屏幕中央，其余收在左侧">

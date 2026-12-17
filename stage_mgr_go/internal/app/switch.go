@@ -516,13 +516,7 @@ func (h *handover) takeOff() {
 	if len(h.deferredPark) > 0 {
 		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })
 	}
-	after(700*time.Millisecond, func() {
-		for _, w := range returning {
-			if winapi.IsWindow(w.HWND) {
-				h.a.liven(w)
-			}
-		}
-	})
+	h.a.livenLater(returning)
 }
 
 // parkDeferredForeground parks the former foreground window only after

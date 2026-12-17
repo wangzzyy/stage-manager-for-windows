@@ -705,9 +705,7 @@ func (o *overview) land() {
 		ok := winapi.Activate(focus)
 		debugf("overview: activate %x ok=%v", focus, ok)
 	}
-	after(700*time.Millisecond, func() {
-		for _, w := range came { a.liven(w) }
-	})
+	a.livenLater(came)
 	gen := o.gen
 	after(landingDelay, func() {
 		if o.gen != gen {

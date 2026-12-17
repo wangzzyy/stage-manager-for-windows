@@ -16,6 +16,11 @@ import (
 // hookEvents listens to the system's window events, so that the stage
 // follows Alt+Tab, taskbar clicks and new windows at once rather than on a
 // polling tick. The hooks deliver on the main thread.
+func (a *App) syncHooks() {
+	a.syncWinTab()
+	a.syncHooks()
+}
+
 func (a *App) hookEvents() {
 	a.unhook = winapi.HookWinEvents(func(event uint32, h winapi.HWND) {
 		defer tookLong(time.Now(), func() string { return fmt.Sprintf("win event %#x for %x", event, h) })
@@ -95,9 +100,17 @@ func (a *App) onMinimizeStart(h winapi.HWND) {
 	}
 }
 func (a *App) calmWanted(w catalog.Window) bool {
-	if a.quitting || !a.settings.HideInactive || !a.settings.MinimizeToStrip { return false }
-	d := a.displayOf(w)
-	return d != nil && a.managed(d) && d.model.OnStage(a.groupKey(w))
+	return a.settings.HideInactive && a.settings.MinimizeToStrip && a.stagedOn(w)!=nil
+}
+
+func (t *minimizeTarget) stop() {
+	if t.timer!=nil { t.timer.Stop();t.timer=nil }
+	if t.watchdog!=nil { t.watchdog.Stop();t.watchdog=nil }
+}
+
+func (a *App) livenLater(ws []catalog.Window) {
+	if len(ws)==0{return}
+	after(700*time.Millisecond,func(){for _,w:=range ws{a.liven(w)}})
 }
 func (a *App) syncCalm() {
 	if a.calm == nil { a.calm = map[winapi.HWND]bool{} }
@@ -137,14 +150,12 @@ func (a *App) syncMinButton() {
 }
 func (a *App) minimizeClicked(h winapi.HWND) {
 	if a.ready && !a.quitting && a.settings.HideInactive && a.settings.MinimizeToStrip && len(a.minimizing)==0 {
-		for _, w := range a.windows {
-			if w.HWND != h { continue }
-			if d:=a.displayOf(w); d!=nil && a.managed(d) && d.model.OnStage(a.groupKey(w)) {
+		if w,ok:=a.listed(h);ok {
+			if d:=a.stagedOn(w);d!=nil {
 				debugf("minimize button %x: stage to the strip",h)
 				a.minimizeTo(d,minimizeNext(d,a.groupKey(w)))
 				return
 			}
-			break
 		}
 	}
 	debugf("minimize button %x: minimize",h)
@@ -198,7 +209,7 @@ func (a *App) settleMinimize(h winapi.HWND) {
 	a.windows=a.cat.Windows()
 	var left []catalog.Window
 	for _,w:=range a.windows {
-		if w.HWND!=t.root && !a.hidden(w) && !a.excluded(w) && a.displayOf(w)==t.d && t.d.model.OnStage(a.groupKey(w)) { left=append(left,w) }
+		if w.HWND!=t.root && !a.hidden(w) && !a.excluded(w) && a.stagedOn(w)==t.d { left=append(left,w) }
 	}
 	if len(left)==0 {
 		prev:=t.d.model.Previous()

@@ -797,6 +797,11 @@ func showing(a *App, g *group) bool {
 	return slices.ContainsFunc(g.windows, func(w catalog.Window) bool { return !a.hidden(w) })
 }
 
+// newDisplay creates the per-display state maps used by strips and flights.
+func newDisplay(m winapi.Monitor) *display {
+	return &display{mon:m,cards:map[string]*cardState{},landing:map[string]bool{},dropPoses:map[winapi.HWND]pose{}}
+}
+
 // syncDisplays matches the displays and their strips to the monitors.
 func (a *App) syncDisplays() {
 	mons := winapi.Monitors()
@@ -804,32 +809,32 @@ func (a *App) syncDisplays() {
 	for _, m := range mons {
 		d := a.displayByDevice(m.Device)
 		if d == nil {
-			d = &display{cards: map[string]*cardState{}, landing: map[string]bool{}, dropPoses: map[winapi.HWND]pose{}}
+			d = newDisplay(m)
 		}
 		d.mon = m
 		next = append(next, d)
 	}
+	var removed []*display
 	for _, d := range a.displays {
-		if !slices.Contains(next, d) && d.strip != nil {
-			// The display is gone: its windows come back, onto the
-			// displays that remain.
+		if slices.Contains(next,d) { continue }
+		removed=append(removed,d)
+		if d.strip!=nil {
+			// The display is gone: its windows come back onto displays that remain.
 			a.release(d)
 			d.strip.close()
-			d.strip = nil
-			// So does its overview: a flyout of a display that no longer
-			// exists would stay a window for the rest of the run, and one
-			// more with every replug. Destroyed, it takes no timer with
-			// it: those it left check the window before they draw on it.
-			if o := d.ov; o != nil {
-				if o.phase != ovHidden {
-					o.abort()
-				}
-				o.win.Destroy()
-				d.ov = nil
-			}
+			d.strip=nil
 		}
 	}
-	a.displays = next
+	a.displays=next
+	for _,d:=range removed {
+		a.retireDisplayWork(d)
+		if o:=d.ov;o!=nil {
+			if o.phase!=ovHidden { o.abort() }
+			o.win.Destroy()
+			d.ov=nil
+		}
+	}
+
 	if a.settings.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true
 	}
@@ -856,16 +861,42 @@ func (a *App) syncDisplays() {
 			a.release(d)
 			d.strip.close()
 			d.strip = nil
+			a.retireDisplayWork(d)
 		}
 	}
 	// App bars change the work areas.
 	for _, d := range a.displays {
 		d.mon = winapi.MonitorInfo(d.mon.Handle)
 	}
-	a.syncWinTab()
+	a.syncHooks()
 }
 
 // frontApp returns the front-most app showing on a display, or "".
+func (a *App) restoreDeferredFlightVisuals(d *display) {
+	if visuals:=a.deferredFlightVisuals[d];len(visuals)>0 {
+		h:=handover{a:a,d:d,deferredVisuals:slices.Clone(visuals)}
+		h.restoreDeferredForegroundVisuals()
+		delete(a.deferredFlightVisuals,d)
+	}
+}
+
+// retireDisplayWork drops queued and flying work for a display no longer
+// managed. A dropped trip calls its completion; otherwise finish it here.
+func (a *App) retireDisplayWork(d *display) {
+	delete(a.queued,d)
+	if timer:=a.deferredSwitchTimers[d];timer!=nil { timer.Stop();delete(a.deferredSwitchTimers,d) }
+	delete(a.deferredSwitches,d)
+	hadTrip:=a.flights.drop(d.mon.Device)
+	if !hadTrip {
+		a.restoreDeferredFlightVisuals(d)
+		if a.running!=nil&&a.running.d==d {
+			a.running=nil
+			a.busy=false
+			a.ended(d)
+		}
+	}
+}
+
 func (a *App) frontApp(d *display) string {
 	a.windows = a.cat.Windows()
 	for _, g := range a.groupsOf(d) {
@@ -953,8 +984,7 @@ func (a *App) rescueLost(now time.Time) {
 func bringOnScreen(h winapi.HWND, frame winapi.Rect) bool {
 	to, r := winapi.FitOnScreen(frame), winapi.WindowRect(h)
 	debugf("rescue %x %q from %v to %v", h, winapi.Title(h), frame, to)
-	return winapi.SetWindowPos(h, 0, r.Left+to.Left-frame.Left, r.Top+to.Top-frame.Top, 0, 0,
-		winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+	return winapi.MoveAsync(h, winapi.Point{X:r.Left+to.Left-frame.Left,Y:r.Top+to.Top-frame.Top})
 }
 
 func (a *App) displaysChanged() {
@@ -1224,7 +1254,7 @@ func (a *App) regroup() {
 func (a *App) restageNext() bool {
 	for len(a.restage) > 0 {
 		d := a.restage[0]; a.restage = a.restage[1:]
-		if slices.Contains(a.displays, d) && a.managed(d) {
+		if a.live(d) {
 			a.switchStage(d, d.model.Stage(), 0, false, false)
 			return true
 		}
@@ -1378,8 +1408,7 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	if old.HideInactive && !s.HideInactive {
 		debugf("parking restore-all reason=settings HideInactive true->false")
-		a.park.Close()
-	a.park.RestoreAll()
+		a.park.RestoreAll()
 	}
 	// Group identities are reconciled in place on the next refresh.
 	if old.DWMContinuousCorrection != s.DWMContinuousCorrection &&
@@ -1461,8 +1490,7 @@ func (a *App) applySettings(s settings.Settings) {
 		a.showCorner()
 	}
 	a.syncDisplays()
-	a.syncWinDesktop()
-	a.syncMinButton()
+	a.syncHooks()
 	a.syncCalm()
 	// Hiding again starts the stages with what shows on the displays.
 	if !old.HideInactive && s.HideInactive && sameGrouping(old, s) {
@@ -1471,6 +1499,8 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	a.refresh()
 }
+
+const quitSettle = 600 * time.Millisecond
 
 // shutdown puts every window back and gives the work area back. It runs
 // as the app quits and as the session ends, and only once; MyGo closes
@@ -1482,9 +1512,9 @@ func (a *App) shutdown() {
 	}
 	a.quitting = true
 	a.syncCalm()
+	a.syncHooks()
 	for h, target := range a.minimizing {
-		if target.timer != nil { target.timer.Stop() }
-		if target.watchdog != nil { target.watchdog.Stop() }
+		target.stop()
 		delete(a.minimizing, h)
 	}
 	if a.unhookWinDesktop != nil { a.unhookWinDesktop(); a.unhookWinDesktop = nil }
@@ -1497,9 +1527,10 @@ func (a *App) shutdown() {
 	}
 	a.syncWinTab()
 	debugf("parking restore-all reason=app shutdown")
+	a.park.Close()
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
-	a.park.Settle(600 * time.Millisecond)
+	a.park.Settle(quitSettle)
 	for _, d := range a.displays {
 		if d.strip != nil {
 			d.strip.bar.Remove()

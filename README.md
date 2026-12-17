@@ -29,7 +29,7 @@
 
 ## What it does
 
-Only the app you're using stays on the desktop. Everything else shrinks into cards along the left edge. Click a card to switch to it.
+Only the app you're using stays on the desktop. Everything else shrinks into cards along the screen edge, left or right as set for each display. Click a card to switch to it.
 
 ## Features
 

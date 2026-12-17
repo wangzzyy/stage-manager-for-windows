@@ -1,6 +1,12 @@
 package app
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+)
 
 func TestOverviewPhaseTransitions(t *testing.T) {
 	var p overviewPhase
@@ -16,4 +22,32 @@ func TestOverviewPhaseCapabilities(t *testing.T) {
 	if !ovOpening.moving() || !ovClosing.moving() || ovOpen.moving() { t.Fatal("moving phase classification is wrong") }
 	if !ovClosing.closing() || !ovLanding.closing() || !ovLanded.closing() { t.Fatal("closing phase classification is wrong") }
 	if !ovHolding.live() || !ovOpening.live() || !ovOpen.live() || ovClosing.live() { t.Fatal("interactive phase classification is wrong") }
+}
+
+
+func TestOverviewTileRefreshesLateStill(t *testing.T) {
+	m := newMedia()
+	const h = winapi.HWND(0x7ffffff0)
+	first := time.Unix(100, 0)
+	later := first.Add(time.Second)
+	m.stills[h] = &still{at: first}
+	tile := ovTile{w: catalog.Window{HWND: h}, stillAt: time.Time{}}
+
+	if !tile.refreshStill(m) {
+		t.Fatal("tile did not bind the available still")
+	}
+	if !tile.stillAt.Equal(first) {
+		t.Fatalf("bound still timestamp = %v, want %v", tile.stillAt, first)
+	}
+	if tile.refreshStill(m) {
+		t.Fatal("tile rebound an unchanged still")
+	}
+
+	m.stills[h] = &still{at: later}
+	if !tile.refreshStill(m) {
+		t.Fatal("tile did not rebind a late newer still")
+	}
+	if !tile.stillAt.Equal(later) {
+		t.Fatalf("late still timestamp = %v, want %v", tile.stillAt, later)
+	}
 }

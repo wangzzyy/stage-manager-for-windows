@@ -221,6 +221,7 @@ type trip struct {
 	handoff func()
 
 	takeOff, land, stop func()
+	cancel func()
 }
 
 // progress is how far into its flight time a trip is at now.
@@ -338,6 +339,7 @@ type layer struct {
 	// name is its display's, and frames measures the frames of a card
 	// dragged on it, for the debug log.
 	name   string
+	dropped bool
 	frames frameStats
 	pace   pacer
 }
@@ -349,6 +351,20 @@ type flights struct {
 }
 
 func newFlights(a *App) *flights { return &flights{a: a, layers: map[string]*layer{}} }
+
+func (f *flights) drop(device string) bool {
+	l:=f.layers[device]
+	if l==nil{return false}
+	delete(f.layers,device)
+	l.dropped=true
+	hadTrip:=l.trip!=nil
+	l.release()
+	for _,fl:=range l.drag { if fl.own!=nil { fl.own.release() } }
+	if l.trip!=nil&&l.trip.cancel!=nil { l.trip.cancel() }
+	if l.win!=nil { l.win.Destroy() }
+	if l.under!=nil { l.under.Destroy() }
+	return hadTrip
+}
 
 func (f *flights) layer(d *display) *layer {
 	l := f.layers[d.mon.Device]
@@ -765,15 +781,18 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		}
 		finished = true
 		if l.trip == t {
-			l.release()
+			if !l.dropped {
+				l.release()
+				l.win.Invalidate()
+				f.hideLater(l)
+			}
 			l.trip, l.list, l.badges = nil, nil, nil
-			l.win.Invalidate()
-			f.hideLater(l)
 		}
 		done()
 	}
+	t.cancel = finish
 	t.takeOff = func() {
-		if t.flying || finished {
+		if t.flying || finished || l.dropped {
 			return
 		}
 		takeOff()
@@ -796,7 +815,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// Before take-off the real windows are still where they were, and
 		// once landed they are home again: the switch after picks up as
 		// this one takes off or is done.
-		if !t.flying || t.landed || finished {
+		if !t.flying || t.landed || finished || l.dropped {
 			return
 		}
 		finished = true
@@ -810,7 +829,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// duration of the capture wait.
 	}
 	t.land = func() {
-		if t.landed || finished {
+		if t.landed || finished || l.dropped {
 			return
 		}
 		// First present a frame without flight shadows. Only then reveal the
@@ -822,6 +841,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 			}
 		}
 		t.handoff = func() {
+			if l.dropped { return }
 			land()
 			l.win.Invalidate()
 			after(landingDelay, finish)
@@ -911,7 +931,7 @@ const layerLinger = 2 * time.Second
 // the card may come back over its display.
 func (f *flights) hideLater(l *layer) {
 	after(layerLinger, func() {
-		if l.list != nil || l.drag != nil || l.landing != nil || !l.shown {
+		if l.dropped || l.list != nil || l.drag != nil || l.landing != nil || !l.shown {
 			return
 		}
 		if f.a.cardDrag != nil {

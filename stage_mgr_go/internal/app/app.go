@@ -344,7 +344,12 @@ func Start(o Options) *App {
 
 // managed reports whether Stage Manager arranges the windows of a display.
 func (a *App) managed(d *display) bool {
-	return a.settings.DisplayEnabled(d.mon.Device)
+	return d != nil && a.settings.DisplayEnabled(d.mon.Device)
+}
+
+// live reports whether asynchronous work may still act on this display.
+func (a *App) live(d *display) bool {
+	return !a.quitting && d != nil && slices.Contains(a.displays,d) && a.managed(d)
 }
 
 // right reports whether a display's strip keeps to its right edge rather

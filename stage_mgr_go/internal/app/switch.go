@@ -40,7 +40,7 @@ func (a *App) start(r *switchRequest) {
 			r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
 			d.model.Stage(), a.heading(d), a.busy, a.running, runningNext, previousQueued)
 	}
-	if !a.managed(d) {
+	if !a.live(d) {
 		debugf("switch request ignored id=%p: display is not managed", r)
 		return
 	}
@@ -463,7 +463,7 @@ func (h *handover) takeOff() {
 
 // land brings the arriving windows home under the flights, and shows the
 // cards the departing ones flew into under theirs.
-func (h *handover) land() {
+	if !h.a.live(h.d) { return }
 	clear(h.d.landing)
 	h.a.redraw()
 	var parked []winapi.HWND

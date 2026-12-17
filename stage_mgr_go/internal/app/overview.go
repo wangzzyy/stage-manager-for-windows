@@ -374,7 +374,7 @@ func (a *App) overviewStillTargets(ws []catalog.Window) []winapi.HWND {
 // off from.
 func (o *overview) begin(ws []catalog.Window) {
 	a, d := o.a, o.d
-	if a.quitting || !slices.Contains(a.displays, d) || d.strip == nil {
+	if !a.live(d) || d.strip == nil {
 		o.phase, o.d = ovHidden, nil
 		a.overviewDone(d)
 		return

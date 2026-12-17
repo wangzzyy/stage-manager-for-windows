@@ -1104,7 +1104,7 @@ func (sw *settingsWindow) aboutPane(c *ui.Context, f form, tr *i18n.Strings) {
 		})
 		ui.Text(c, tr.Privacy).FontSize(12).TextColor(t.TextMuted).Margin(16, 0, 0, 0)
 		ui.Row(c).Gap(6).Children(func() {
-			ui.Text(c, "© 2026 Renkai ·").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tr.Copyright).FontSize(12).TextColor(t.TextMuted)
 			ui.Link(c, tr.License, repo+"/blob/main/LICENSE").FontSize(12)
 		})
 	})

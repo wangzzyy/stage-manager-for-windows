@@ -191,7 +191,11 @@ type Strings struct {
 	// menu; Download opens its page, beside LatestVersion on the about pane. CheckUpdates
 	// names looking for one, which CheckUpdatesDesc explains.
 	NewVersion string // %s: the newer version
-	Download   string
+	// NewVersionMenu is the tray-menu wording, including its trailing ellipsis.
+	NewVersionMenu string
+	Download       string
+	// Copyright is the final line in the about pane.
+	Copyright string
 	// UpdateUnknown says the last check could not reach GitHub, and
 	// SeeReleases links to its releases to look by hand.
 	UpdateUnknown, SeeReleases     string

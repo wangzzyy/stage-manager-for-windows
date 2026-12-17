@@ -39,10 +39,22 @@ func TestPreviewAsksOnceAtATime(t *testing.T) {
 
 func TestForgetDropsPending(t *testing.T) {
 	m := newMedia()
-	m.pending[1] = true
+	const h = winapi.HWND(1)
+	m.pending[h] = true
+	m.captureSeq[h] = 1
+	notified := false
+	m.readyWaiters[h] = []func(){func() { notified = true }}
+
 	m.forget(map[winapi.HWND]bool{})
-	if m.pending[1] {
+
+	if m.pending[h] {
 		t.Fatal("closed window is still counted as pending")
+	}
+	if _, ok := m.captureSeq[h]; ok {
+		t.Fatal("closed window still has a capture generation")
+	}
+	if !notified {
+		t.Fatal("waiters for a closed window were not released")
 	}
 }
 

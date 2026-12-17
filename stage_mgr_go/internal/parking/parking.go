@@ -662,7 +662,6 @@ func fit(h winapi.HWND) {
 // place moves a window home to p, or a minimized one to come back there.
 func place(h winapi.HWND, p winapi.Point) bool {
 	if winapi.IsIconic(h) {
-		if !winapi.Responsive(h, 100*time.Millisecond) { return false }
 		return winapi.MoveRestored(h, p)
 	}
 	if !land(h, p) { return false }
@@ -708,7 +707,7 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 			return
 		}
 		for _, h := range slices.Backward(hs) {
-			if !winapi.Responsive(h, 100*time.Millisecond) || !winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags) {
+			if winapi.IsHung(h) || !winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags) {
 				winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 			}
 		}

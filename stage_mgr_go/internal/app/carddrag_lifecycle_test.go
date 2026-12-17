@@ -38,3 +38,22 @@ func TestCancelCardDragWhenSourceOrTargetDisplayIsRetired(t *testing.T) {
 	}
 }
 
+
+func TestLiveCardSetRejectsRetiredDisplayAndStaleKey(t *testing.T) {
+	d := newDisplay(winapi.Monitor{Device: "display"})
+	card := &set{key: "app"}
+	d.sets = []*set{card}
+	a := &App{displays: []*display{d}}
+
+	if got := a.liveCardSet(d, "app"); got != card {
+		t.Fatal("live card was not resolved")
+	}
+	if got := a.liveCardSet(d, "missing"); got != nil {
+		t.Fatal("missing card was resolved")
+	}
+
+	a.displays = nil
+	if got := a.liveCardSet(d, "app"); got != nil {
+		t.Fatal("card operation was allowed on a retired display")
+	}
+}

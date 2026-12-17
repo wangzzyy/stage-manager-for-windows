@@ -1038,16 +1038,14 @@ func (a *App) sendDraggedToStripPreRewrite(d *display, w catalog.Window, next []
 		}
 		if cancelMove && !liveWindow.Empty() {
 			if now := winapi.WindowRect(w.HWND); now != liveWindow {
-				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
-					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				winapi.Move(w.HWND,winapi.Point{X:liveWindow.Left,Y:liveWindow.Top})
 			}
 		}
 		if cancelMove && !liveFrame.Empty() && d != nil {
 			fit := winapi.FitInto(liveFrame, d.mon.Handle)
 			dx, dy := fit.Left-liveFrame.Left, fit.Top-liveFrame.Top
 			if dx != 0 || dy != 0 {
-				winapi.SetWindowPos(w.HWND, 0, liveWindow.Left+dx, liveWindow.Top+dy, 0, 0,
-					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				winapi.Move(w.HWND,winapi.Point{X:liveWindow.Left+dx,Y:liveWindow.Top+dy})
 				winapi.DwmFlush()
 				if d.strip != nil {
 					d.strip.dropCardThumbnails(a.groupKey(w))
@@ -1062,8 +1060,7 @@ func (a *App) sendDraggedToStripPreRewrite(d *display, w catalog.Window, next []
 			}
 		}
 		if !parked {
-			winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
-				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+			winapi.Move(w.HWND,winapi.Point{X:home.Left,Y:home.Top})
 			if a.settings.HideInactive {
 				debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
 			}

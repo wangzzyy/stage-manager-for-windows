@@ -1,10 +1,11 @@
 package app
 
 import (
-	"time"
+	"image"
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
@@ -104,7 +105,8 @@ func TestFlightRefreshesLateStill(t *testing.T) {
 	const h = winapi.HWND(0x7ffffff0)
 	first := time.Unix(100, 0)
 	later := first.Add(time.Second)
-	m.stills[h] = &still{at: first}
+	firstBitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 20, 20)))
+	m.stills[h] = &still{at: first, fly: firstBitmap}
 	fl := flight{hwnd: h}
 
 	if !fl.refreshStill(m) {
@@ -117,7 +119,8 @@ func TestFlightRefreshesLateStill(t *testing.T) {
 		t.Fatal("flight rebound an unchanged still")
 	}
 
-	m.stills[h] = &still{at: later}
+	laterBitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 30, 30)))
+	m.stills[h] = &still{at: later, fly: laterBitmap}
 	if !fl.refreshStill(m) {
 		t.Fatal("flight did not rebind a late newer still")
 	}

@@ -1373,7 +1373,8 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	if old.HideInactive && !s.HideInactive {
 		debugf("parking restore-all reason=settings HideInactive true->false")
-		a.park.RestoreAll()
+		a.park.Close()
+	a.park.RestoreAll()
 	}
 	// Group identities are reconciled in place on the next refresh.
 	if old.DWMContinuousCorrection != s.DWMContinuousCorrection &&

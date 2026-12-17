@@ -848,6 +848,9 @@ func (a *App) syncDisplays() {
 	}
 	a.displays=next
 	for _,d:=range removed {
+		a.retireDragForDisplay(d)
+	}
+	for _,d:=range removed {
 		a.retireDisplayWork(d)
 		if o:=d.ov;o!=nil {
 			if o.phase!=ovHidden { o.abort() }

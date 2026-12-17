@@ -108,3 +108,28 @@ func TestStaleCaptureDoesNotClearNewerPendingRequest(t *testing.T) {
 		t.Fatal("stale capture notified waiters before the newer request completed")
 	}
 }
+
+func TestReusedHandleCannotAcceptForgottenCapture(t *testing.T) {
+	m := newMedia()
+	const h = winapi.HWND(0x7ffffff0)
+	m.stills[h] = &still{}
+	m.captureSeq[h] = 1
+	m.captureSerial = 1
+	m.pending[h] = true
+
+	m.forget(map[winapi.HWND]bool{})
+
+	// The numeric HWND is reused, but its new request must get a token
+	// different from the in-flight capture that belonged to the old window.
+	m.captureSerial++
+	m.captureSeq[h] = m.captureSerial
+	m.pending[h] = true
+	m.take([]shot{{h: h, seq: 1}}, false)
+
+	if !m.pending[h] {
+		t.Fatal("old window capture was accepted for the reused HWND")
+	}
+	if got := m.captureSeq[h]; got != 2 {
+		t.Fatalf("new capture token = %d, want 2", got)
+	}
+}

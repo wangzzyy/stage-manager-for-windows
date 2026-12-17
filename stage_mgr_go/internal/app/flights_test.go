@@ -1,6 +1,7 @@
 package app
 
 import (
+	"time"
 	"math"
 	"slices"
 	"testing"
@@ -95,4 +96,32 @@ func TestTripPhaseTransitions(t *testing.T) {
 	}
 	if !stopped.flown() || stopped.down() { t.Fatal("stopped trip must retain its in-flight shadow state") }
 	if !stopped.to(tripDone) { t.Fatal("cancelled stopped trip did not finish") }
+}
+
+
+func TestFlightRefreshesLateStill(t *testing.T) {
+	m := newMedia()
+	const h = winapi.HWND(0x7ffffff0)
+	first := time.Unix(100, 0)
+	later := first.Add(time.Second)
+	m.stills[h] = &still{at: first}
+	fl := flight{hwnd: h}
+
+	if !fl.refreshStill(m) {
+		t.Fatal("flight did not bind the available still")
+	}
+	if !fl.stillAt.Equal(first) {
+		t.Fatalf("bound still timestamp = %v, want %v", fl.stillAt, first)
+	}
+	if fl.refreshStill(m) {
+		t.Fatal("flight rebound an unchanged still")
+	}
+
+	m.stills[h] = &still{at: later}
+	if !fl.refreshStill(m) {
+		t.Fatal("flight did not rebind a late newer still")
+	}
+	if !fl.stillAt.Equal(later) {
+		t.Fatalf("late still timestamp = %v, want %v", fl.stillAt, later)
+	}
 }

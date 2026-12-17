@@ -548,8 +548,11 @@ func (s *strip) dropThumbs() {
 // overLineup reports whether a screen point is over the list of the
 // stage's windows.
 func (s *strip) overLineup(p winapi.Point) bool {
-	x,y:=s.toLocal(p)
-	return inside(s.lineupHit,x,y,0)
+	// Keep main's hit-test coordinates: this area tracks the strip window,
+	// not its animated horizontal slide offset.
+	x := float32(float64(p.X-s.rect.Left) / s.scale)
+	y := float32(float64(p.Y-s.rect.Top) / s.scale)
+	return inside(s.lineupHit, x, y, 0)
 }
 
 // bringForward brings a window of the stage in front of the others there.

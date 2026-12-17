@@ -114,7 +114,7 @@ stage_mgr_go/
 
 ### 最小化与清空舞台
 
-`EventSystemMinimizeStart` 在窗口变成 iconic 前缓存其 HWND 分组身份；短暂等待后以不激活方式还原，确认窗口完成原生最小化过渡，再通过 `switchStage` 收起整个舞台组合。等待期间 `refresh` 和前台跟随暂缓；2 秒 watchdog 防止异常窗口永久阻塞。`HookWinDesktop` 在独立低级键盘钩子线程截获 Win+D / Win+M，主线程执行 `clearStages`；空舞台不重复切换。只有 `HideInactive` 开启且至少有一个受管理显示器时才接管快捷键，关闭设置或退出时卸载。
+`EventSystemMinimizeStart` 在窗口变成 iconic 前缓存其 HWND 分组身份。默认模式让 Windows 原生最小化到任务栏；完成后若舞台上没有其他窗口，则切回上一个舞台，否则保持舞台并在前台落到已停放窗口时激活剩余窗口。开启 `MinimizeToStrip` 后，窗口先完成原生 iconic 过渡，再收起舞台组合并切回上一个舞台；`syncCalm` 预先关闭台前窗口的 DWM 最小化动画，避免缩小动画与卡片飞行动画叠加。标题栏和任务栏按钮由独立 `HookMinButton` 鼠标钩子拦截；`aimTaskbar` 在后台用 UI Automation 更新单窗口任务栏按钮目标。等待期间 `refresh` 和前台跟随暂缓；2 秒 watchdog 防止异常窗口永久阻塞。`HookWinDesktop` 在独立低级键盘钩子线程截获 Win+D / Win+M，主线程执行 `clearStages`；空舞台不重复切换。只有 `HideInactive` 开启且至少有一个受管理显示器时才接管快捷键，关闭设置或退出时卸载。
 
 ### 拖动真实窗口
 

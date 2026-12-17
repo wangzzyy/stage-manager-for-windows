@@ -461,6 +461,34 @@ func (a *App) winTab() {
 	a.openOverviews(a.displays, time.Now())
 }
 
+// forgetDestroyedWindow releases every HWND-keyed drag transaction when
+// Windows reports that the native window no longer exists. In particular,
+// a stale drag session must not influence the next window's move events.
+func (a *App) forgetDestroyedWindow(h winapi.HWND) {
+	if a == nil || h == 0 {
+		return
+	}
+	if a.drag != nil && a.drag.h == h {
+		if a.drag.dwell != nil {
+			a.drag.dwell.Stop()
+		}
+		a.drag = nil
+	}
+	delete(a.dropHomes, h)
+	delete(a.handoffHidden, h)
+	if timer := a.snapAssistTimers[h]; timer != nil {
+		timer.Stop()
+		delete(a.snapAssistTimers, h)
+	}
+	delete(a.dragRestore, h)
+	delete(a.dragHints, h)
+	delete(a.snapAssistCandidates, h)
+	delete(a.activeWindowHandoffs, h)
+	if a.park != nil {
+		a.park.ClearRestoreState(h)
+	}
+}
+
 func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	if a.quitting {
 		return
@@ -493,18 +521,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.peekEnd()
 			return
 		}
-		delete(a.handoffHidden, h)
-		if timer := a.snapAssistTimers[h]; timer != nil {
-			timer.Stop()
-			delete(a.snapAssistTimers, h)
-		}
-		delete(a.dragRestore, h)
-		delete(a.dragHints, h)
-		delete(a.snapAssistCandidates, h)
-		delete(a.activeWindowHandoffs, h)
-		if a.park != nil {
-			a.park.ClearRestoreState(h)
-		}
+		a.forgetDestroyedWindow(h)
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
 		if until, ok := a.handoffHidden[h]; ok {

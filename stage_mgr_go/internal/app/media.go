@@ -499,7 +499,9 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 	}
 	for h := range m.pending {
 		if !alive[h] {
-			delete(m.pending,h)
+			delete(m.pending, h)
+			delete(m.captureSeq, h)
+			m.notifyReady(h)
 		}
 	}
 }

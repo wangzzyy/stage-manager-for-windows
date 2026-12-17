@@ -838,6 +838,8 @@ func (a *App) syncDisplays() {
 		if slices.Contains(next,d) { continue }
 		removed=append(removed,d)
 		if d.strip!=nil {
+			// Cancel pointer state before destroying either strip involved in a drag.
+			a.cancelCardDragForDisplay(d)
 			// The display is gone: its windows come back onto displays that remain.
 			a.release(d)
 			d.strip.close()
@@ -871,7 +873,8 @@ func (a *App) syncDisplays() {
 				a.flights.standBy(d)
 			}
 			d.strip.place()
-		} else if d.strip != nil {
+		} else if d.strip!=nil {
+			a.cancelCardDragForDisplay(d)
 			// Its overview, if it shows, goes first: the windows it covers
 			// come back before the strip that shows them is gone.
 			if o := d.ov; o != nil && o.phase != ovHidden {

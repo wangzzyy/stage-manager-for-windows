@@ -112,8 +112,8 @@ func TestFlightRefreshesLateStill(t *testing.T) {
 	if !fl.refreshStill(m) {
 		t.Fatal("flight did not bind the available still")
 	}
-	if !fl.stillAt.Equal(first) {
-		t.Fatalf("bound still timestamp = %v, want %v", fl.stillAt, first)
+	if !fl.stillAt.Equal(first) || fl.still != firstBitmap {
+		t.Fatalf("first still binding = (%v, %p), want (%v, %p)", fl.stillAt, fl.still, first, firstBitmap)
 	}
 	if fl.refreshStill(m) {
 		t.Fatal("flight rebound an unchanged still")
@@ -124,7 +124,7 @@ func TestFlightRefreshesLateStill(t *testing.T) {
 	if !fl.refreshStill(m) {
 		t.Fatal("flight did not rebind a late newer still")
 	}
-	if !fl.stillAt.Equal(later) {
-		t.Fatalf("late still timestamp = %v, want %v", fl.stillAt, later)
+	if !fl.stillAt.Equal(later) || fl.still != laterBitmap {
+		t.Fatalf("late still binding = (%v, %p), want (%v, %p)", fl.stillAt, fl.still, later, laterBitmap)
 	}
 }

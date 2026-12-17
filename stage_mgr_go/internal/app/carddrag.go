@@ -140,8 +140,7 @@ func (a *App) cardDropAt(from *display, st *cardState, p winapi.Point) (*display
 		return nil, 0
 	}
 	s := d.strip
-	_,y:=s.toLocal(p)
-	return d, d.layout.slotAt(y)
+	return d, d.layout.slotAt(float32(float64(p.Y-s.rect.Top) / s.scale))
 }
 
 // aimCard works out where card g of display d's strip, dragged as st
@@ -745,7 +744,7 @@ func (a *App) raiseMergedWindows(d *display, source, target *set) {
 	// front-to-back, while preserving each card's internal order.
 	insertAfter := winapi.HwndTop
 	for _, h := range ordered {
-		if !winapi.Position(h, insertAfter, 0, 0, 0, 0,
+		if !winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0,
 			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate) {
 			debugf("merge z-order: SetWindowPos failed hwnd=%x insertAfter=%x", h, insertAfter)
 			continue
@@ -842,7 +841,8 @@ func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 			}
 			continue
 		}
-		winapi.Move(w.HWND,winapi.Point{X:w.Rect.Left+dx,Y:w.Rect.Top+dy})
+		winapi.SetWindowPos(w.HWND, 0, w.Rect.Left+dx, w.Rect.Top+dy, 0, 0,
+			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 	}
 	a.park.Unpark(show...)
 	a.windows = a.cat.Windows()

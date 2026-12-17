@@ -1476,24 +1476,18 @@ func spotFor(home winapi.Rect) winapi.Point {
 
 // move takes a window to p, keeping its place in the z-order.
 func move(h winapi.HWND, p winapi.Point) bool {
-	flags := uint32(moveFlags)
-	if winapi.Responsive(h, 100*time.Millisecond) { flags &^= winapi.SwpAsyncWindowPos }
-	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, flags)
+	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, moveFlags)
 }
 
 func moveImmediate(h winapi.HWND, p winapi.Point) bool {
 	flags := uint32(moveFlags &^ winapi.SwpAsyncWindowPos)
-	if !winapi.Responsive(h, 100*time.Millisecond) { flags |= winapi.SwpAsyncWindowPos }
 	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, flags)
 }
 
 // land is move for a window coming back onto the desktop (homeFlags).
 func land(h winapi.HWND, p winapi.Point) bool {
-	flags := uint32(homeFlags)
-	if !winapi.Responsive(h, 100*time.Millisecond) { flags |= winapi.SwpAsyncWindowPos }
-	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, flags)
+	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, homeFlags)
 }
-
 func (s *Service) save() {
 	if len(s.parked) == 0 && len(s.escaped) == 0 && len(s.restoreOnly) == 0 {
 		_ = os.Remove(s.journal)

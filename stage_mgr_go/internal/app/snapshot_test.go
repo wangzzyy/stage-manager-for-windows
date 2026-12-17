@@ -229,7 +229,7 @@ func TestSnapshots(t *testing.T) {
 	d.onStage, a.fg.prev = nil, 0
 	s.line = lineup{}
 	// The overview of that display, spread out, the pointer on a window.
-	o := &overview{a: a, d: d, rect: d.mon.Work, scale: 1, phase: ovOpen, held: true, flying: true, spreadFrom: 1, spreadTo: 1}
+	o := &overview{a: a, d: d, rect: d.mon.Work, scale: 1, phase: ovOpen, spreadFrom: 1, spreadTo: 1}
 	var ws []catalog.Window
 	var items []overviewItem
 	for _, g := range groups {

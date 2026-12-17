@@ -103,3 +103,26 @@ func TestForgetDestroyedWindowClearsDragTransaction(t *testing.T) {
 		t.Fatal("destroyed HWND retained keyed drag or handoff state")
 	}
 }
+
+func TestOldHandoffTimerCannotClearNewTransaction(t *testing.T) {
+	h := winapi.HWND(123)
+	oldToken := time.Now().Add(-time.Minute)
+	newToken := time.Now()
+	a := &App{
+		activeWindowHandoffs: map[winapi.HWND]time.Time{h: newToken},
+		handoffHidden:        map[winapi.HWND]time.Time{h: newToken},
+	}
+
+	a.clearWindowHandoff(h, oldToken)
+	if a.activeWindowHandoffs[h] != newToken || a.handoffHidden[h] != newToken {
+		t.Fatal("stale handoff cleanup changed the newer transaction")
+	}
+
+	a.clearWindowHandoff(h, newToken)
+	if _, ok := a.activeWindowHandoffs[h]; ok {
+		t.Fatal("current handoff token was not cleared")
+	}
+	if _, ok := a.handoffHidden[h]; ok {
+		t.Fatal("current handoff hidden marker was not cleared")
+	}
+}

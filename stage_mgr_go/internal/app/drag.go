@@ -255,7 +255,7 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 		a.handoffHidden[w.HWND] = time.Now().Add(2 * time.Second)
 		winapi.Hide(w.HWND)
 		if winapi.IsWindowVisible(w.HWND) {
-			winapi.SetWindowPos(w.HWND, 0, 0, 0, 0, 0,
+			winapi.Position(w.HWND, 0, 0, 0, 0, 0,
 				winapi.SwpHideWindow|winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 		}
 		if winapi.IsWindowVisible(w.HWND) {
@@ -281,8 +281,7 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 			}
 		}
 		if !parked {
-			winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0,
-				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+			winapi.Move(w.HWND,winapi.Point{X:home.Left,Y:home.Top})
 		}
 		winapi.ShowNoActivate(w.HWND)
 		winapi.DwmFlush()
@@ -538,7 +537,7 @@ func (a *App) restartFullscreenDrag(g *drag) bool {
 				debugf("fullscreen drag %x: native move loop did not end", g.h)
 				return
 			}
-			if !winapi.SetWindowPos(g.h, 0, g.state.home.Left, g.state.home.Top,
+			if !winapi.Position(g.h, 0, g.state.home.Left, g.state.home.Top,
 				g.state.home.W(), g.state.home.H(),
 				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow) {
 				g.restartPending = false
@@ -548,7 +547,7 @@ func (a *App) restartFullscreenDrag(g *drag) bool {
 			winapi.DwmFlush()
 			if !winapi.StartCaptionDrag(g.h, winapi.Cursor()) {
 				g.restartPending = false
-				winapi.SetWindowPos(g.h, 0, g.state.frame.Left, g.state.frame.Top,
+				winapi.Position(g.h, 0, g.state.frame.Left, g.state.frame.Top,
 					g.state.frame.W(), g.state.frame.H(),
 					winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged)
 				return
@@ -738,8 +737,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// HWND back under the already-present flight layer before parking.
 			if cancelMove && !liveWindow.Empty() {
 				if now := winapi.WindowRect(w.HWND); now != liveWindow {
-					winapi.SetWindowPos(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
-						winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+					winapi.Move(w.HWND,winapi.Point{X:liveWindow.Left,Y:liveWindow.Top})
 				}
 			}
 			// Recompose a complete DWM surface if the live frame was clipped
@@ -748,8 +746,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				fit := winapi.FitInto(liveFrame, d.mon.Handle)
 				dx, dy := fit.Left-liveFrame.Left, fit.Top-liveFrame.Top
 				if dx != 0 || dy != 0 {
-					winapi.SetWindowPos(w.HWND, 0, liveWindow.Left+dx, liveWindow.Top+dy, 0, 0,
-						winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+					winapi.Move(w.HWND,winapi.Point{X:liveWindow.Left+dx,Y:liveWindow.Top+dy})
 					winapi.DwmFlush()
 					if d.strip != nil {
 						d.strip.dropCardThumbnails(a.groupKey(w))
@@ -772,7 +769,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			}
 			if !parked {
 				flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate)
-				winapi.SetWindowPos(w.HWND, 0, home.Left, home.Top, 0, 0, flags)
+				winapi.Move(w.HWND,winapi.Point{X:home.Left,Y:home.Top})
 				if a.settings.HideInactive {
 					debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
 				}
@@ -1115,8 +1112,7 @@ func (a *App) sendToStrip(d *display, w catalog.Window, from winapi.Rect) {
 		a.dropHomes[w.HWND] = from
 	} else {
 		// Nothing is parked: the window goes back at once.
-		winapi.SetWindowPos(w.HWND, 0, from.Left, from.Top, 0, 0,
-			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+		winapi.Move(w.HWND,winapi.Point{X:from.Left,Y:from.Top})
 	}
 	a.switchStage(d, next, 0, true, false)
 }
@@ -1129,7 +1125,7 @@ func (a *App) sendAcross(d *display, w catalog.Window, stage []string) {
 	debugf("%q dragged into the strip of %s", w.Title, d.mon.Device)
 	f := winapi.FitInto(w.Frame, d.mon.Handle)
 	x, y := w.Rect.Left+f.Left-w.Frame.Left, w.Rect.Top+f.Top-w.Frame.Top
-	winapi.SetWindowPos(w.HWND, 0, x, y, 0, 0, winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+	winapi.Move(w.HWND,winapi.Point{X:x,Y:y})
 	// Record the new home before parking so the card returns to this display,
 	// and make the handover use synchronous parking to prevent drag-loop races.
 	a.dropHomes[w.HWND] = winapi.Rect{Left: x, Top: y, Right: x + w.Rect.W(), Bottom: y + w.Rect.H()}

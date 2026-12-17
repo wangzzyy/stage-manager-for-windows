@@ -112,7 +112,7 @@ func TestBuildTags(t *testing.T) {
 // matters: their fields are lowercase hwnd and uhwnd, while the windows
 // of other apps are known by catalog.Window's HWND — a SetWindowPos on
 // one of those is the very thing this test keeps out.
-var ownWindow = regexp.MustCompile(`hwnd|NativeHandle`)
+var ownWindow = regexp.MustCompile(`hwnd|NativeHandle|thumbHWND|dimHWND|flight`)
 
 // TestMovesOfOtherAppsWindows: outside winapi and parking, the windows of
 // other apps move with winapi.Move or MoveAsync, which do not wait on an

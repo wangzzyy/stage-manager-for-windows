@@ -599,8 +599,8 @@ func TestSplitWindowCard(t *testing.T) {
 		ws[0].Exe, ws[0].Program, ws[0].Title = `C:\Tools\mail.exe`, `C:\TOOLS\MAIL.EXE`, "Inbox"
 		ws[0].App = fmt.Sprintf("window:%x", ws[0].HWND)
 	}
-	if title := s.d.sets[0].title(); title != "Inbox" {
-		t.Fatalf("title %q", title)
+	if key:=groupKeyFor(s.a.settings,g.front()); key!=g.front().App {
+		t.Fatalf("group key while split mode is off: %q",key)
 	}
 	x, y := center(s.d.layout.cards[0])
 	tt.RightClickAt(x, y)
@@ -609,6 +609,9 @@ func TestSplitWindowCard(t *testing.T) {
 		t.Fatal("the menu keeps windows together while they are not split")
 	}
 	s.a.settings.SeparateWindows = true
+	if key:=groupKeyFor(s.a.settings,g.front()); key!=fmt.Sprintf("window:%x",g.front().HWND) {
+		t.Fatalf("split group key %q",key)
+	}
 	tt.RightClickAt(x, y)
 	tt.Frame()
 	if err := tt.ChooseMenuItem(s.a.tr().KeepTogetherLabel); err != nil {

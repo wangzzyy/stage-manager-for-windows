@@ -409,11 +409,19 @@ const moveAsk = 100 * time.Millisecond
 // Move moves a window without resizing or activating it. If it does not
 // answer promptly, use asynchronous positioning instead of blocking.
 func Move(h HWND, at Point) bool {
-	const flags = SwpNoSize | SwpNoZOrder | SwpNoActivate
-	if !Responsive(h, moveAsk) {
-		return MoveAsync(h, at)
+	return Position(h, 0, at.X, at.Y, 0, 0, SwpNoSize|SwpNoZOrder|SwpNoActivate)
+}
+
+// Position changes a window's position, size or Z-order. It probes the
+// target thread first and sends the request asynchronously when the app
+// does not answer, so a hung application cannot hold the caller forever.
+// Windows has no timed SetWindowPos: an app that stops after answering the
+// probe can still delay the synchronous request.
+func Position(h, insertAfter HWND, x, y, w, ht int32, flags uint32) bool {
+	if flags&SwpAsyncWindowPos == 0 && !Responsive(h, moveAsk) {
+		flags |= SwpAsyncWindowPos
 	}
-	return SetWindowPos(h, 0, at.X, at.Y, 0, 0, flags)
+	return SetWindowPos(h, insertAfter, x, y, w, ht, flags)
 }
 
 // MoveAsync asks Windows to position a window on its owning thread.

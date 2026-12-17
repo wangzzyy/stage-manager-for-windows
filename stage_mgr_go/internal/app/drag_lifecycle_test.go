@@ -49,3 +49,22 @@ func TestRetireUnrelatedDragDisplayLeavesSessionAlone(t *testing.T) {
 		t.Fatal("test timer unexpectedly stopped")
 	}
 }
+
+
+func TestClearLandingCardStateWhenDisplayIsRetired(t *testing.T) {
+	d := &display{cards: map[string]*cardState{
+		"app": {
+			externalLayer: true,
+			externalPresented: true,
+			externalAnimating: true,
+			externalFrom: pose{x: 10, y: 20, w: 300, h: 200},
+			externalStarted: time.Now(),
+		},
+	}}
+	clearLandingCardState(&cardLanding{d: d, key: "app"})
+	st := d.cards["app"]
+	if st.externalLayer || st.externalPresented || st.externalAnimating ||
+		st.externalFrom != (pose{}) || !st.externalStarted.IsZero() {
+		t.Fatalf("retired landing left hidden-card state behind: %+v", st)
+	}
+}

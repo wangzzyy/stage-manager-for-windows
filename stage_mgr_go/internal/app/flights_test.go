@@ -80,3 +80,19 @@ func TestLerpPoseKeepsSharedPivotInScreenCoordinates(t *testing.T) {
 		t.Fatalf("lerpPose vertical pivot = %v, want %v", pivotY, wantY)
 	}
 }
+
+
+func TestTripPhaseTransitions(t *testing.T) {
+	var p tripPhase
+	for _, next := range []tripPhase{tripHolding, tripFlying, tripArrived, tripLanded, tripDone} {
+		if !p.to(next) { t.Fatalf("transition to %s rejected from %s",next,p) }
+	}
+	if p.to(tripFlying) { t.Fatal("completed trip transitioned back to flying") }
+
+	var stopped tripPhase
+	for _, next := range []tripPhase{tripHolding,tripFlying,tripStopped} {
+		if !stopped.to(next) { t.Fatalf("stopped path transition to %s rejected",next) }
+	}
+	if stopped.flown() || stopped.down() { t.Fatal("stopped trip should be held in mid-flight") }
+	if !stopped.to(tripDone) { t.Fatal("cancelled stopped trip did not finish") }
+}

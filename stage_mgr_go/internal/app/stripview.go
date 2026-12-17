@@ -301,23 +301,11 @@ func (s *strip) view(c *ui.Context) {
 	gap, p, at := float32(a.settings.Spacing), a.panel(), float32(a.settings.CardsAt)
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
-	line := layoutLineup(len(staged), w, h, right)
-	// A merged card keeps its absorbed layout slots while it moves between
-	// the strip and the stage. Counting only d.sets makes those slots vanish
-	// while the merged card is on the stage, then reappear when another card
-	// replaces it; that changes the scale and vertical origin of every card.
-	mergeSlots := mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
-	layoutCount := len(d.sets) + mergeSlots
-	l := layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
-	if len(l.cards) > len(d.sets) {
-		l.cards = l.cards[:len(d.sets)]
-	}
+	line := s.lineupFor(w,h)
+	l := s.cardLayout(w,h)
 	if d.scroll > l.maxScroll(h) {
 		d.scroll = l.maxScroll(h)
-		l = layoutStrip(layoutCount, w, h, d.scroll, gap, p, line.extent, at, right)
-		if len(l.cards) > len(d.sets) {
-			l.cards = l.cards[:len(d.sets)]
-		}
+		l = s.cardLayout(w,h)
 	}
 	d.layout = l
 	slots, n, order := s.room()

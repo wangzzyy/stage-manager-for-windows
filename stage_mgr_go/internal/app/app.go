@@ -352,6 +352,25 @@ func (a *App) live(d *display) bool {
 	return !a.quitting && d != nil && slices.Contains(a.displays,d) && a.managed(d)
 }
 
+// listed returns the last catalog snapshot for a window handle.
+func (a *App) listed(h winapi.HWND) (catalog.Window, bool) {
+	i := slices.IndexFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+	if i < 0 {
+		return catalog.Window{}, false
+	}
+	return a.windows[i], true
+}
+
+// stagedOn returns the live display whose stage contains this window.
+func (a *App) stagedOn(w catalog.Window) *display {
+	d := a.displayOf(w)
+	if a.live(d) && d.model.OnStage(a.groupKey(w)) {
+		return d
+	}
+	return nil
+}
+
+
 // right reports whether a display's strip keeps to its right edge rather
 // than the left one, where macOS keeps it.
 func (a *App) right(d *display) bool {

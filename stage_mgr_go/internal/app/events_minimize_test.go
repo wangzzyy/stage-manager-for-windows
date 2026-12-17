@@ -14,7 +14,7 @@ func TestMinimizeBringsBackPreviousStage(t *testing.T) {
 }
 func TestMinimizeLeftToWindowsKeepsAnimation(t *testing.T) {
 	var m stage.Display;m.Init("editor",time.Now())
-	a:=&App{displays:[]*display{{mon:winapi.Monitor{Device:"on"},model:m}}}
+	a:=&App{displays:[]*display{{mon:winapi.Monitor{H:winapi.MonitorFromRect(winapi.Rect{}),Device:"on"},model:m}}}
 	a.settings.HideInactive=true
 	if a.calmWanted(catalog.Window{App:"editor"}){t.Fatal("native taskbar minimize should keep its animation")}
 	a.settings.MinimizeToStrip=true

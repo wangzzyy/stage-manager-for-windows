@@ -393,7 +393,33 @@ type windowPlacement struct {
 	MinPosition    Point
 	MaxPosition    Point
 	NormalPosition Rect
-	Device         Rect
+}
+
+// Responsive reports whether a window answers a message within timeout.
+// Do not send synchronous messages to an unresponsive application.
+func Responsive(h HWND, timeout time.Duration) bool {
+	var result uintptr
+	r, _, _ := procSendMessageTimeoutW.Call(uintptr(h), 0, 0, 0, 0x0002,
+		uintptr(timeout.Milliseconds()), uintptr(unsafe.Pointer(&result)))
+	return r != 0
+}
+
+const moveAsk = 100 * time.Millisecond
+
+// Move moves a window without resizing or activating it. If it does not
+// answer promptly, use asynchronous positioning instead of blocking.
+func Move(h HWND, at Point) bool {
+	const flags = SwpNoSize | SwpNoZOrder | SwpNoActivate
+	if !Responsive(h, moveAsk) {
+		return MoveAsync(h, at)
+	}
+	return SetWindowPos(h, 0, at.X, at.Y, 0, 0, flags)
+}
+
+// MoveAsync asks Windows to position a window on its owning thread.
+func MoveAsync(h HWND, at Point) bool {
+	const flags = SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpAsyncWindowPos
+	return SetWindowPos(h, 0, at.X, at.Y, 0, 0, flags)
 }
 
 // RestoredRect returns where a minimized window goes back to, in screen

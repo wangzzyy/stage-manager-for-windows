@@ -237,7 +237,9 @@ func iconImage(hicon uintptr) *image.NRGBA {
 	defer procDeleteDC.Call(dc)
 	bi := bitmapInfoHeader{Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 	buf := make([]byte, w*h*4)
-	procGetDIBits.Call(dc, ii.HbmColor, 0, uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&bi)), 0)
+	if n, _, _ := procGetDIBits.Call(dc, ii.HbmColor, 0, uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&bi)), 0); n == 0 {
+		return nil
+	}
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	hasAlpha := false
 	for i := 0; i < w*h; i++ {

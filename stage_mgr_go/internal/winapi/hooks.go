@@ -3,6 +3,7 @@
 package winapi
 
 import (
+	"log"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -58,6 +59,8 @@ func HookWinEvents(fn WinEventFunc, ranges ...[2]uint32) (unhook func()) {
 			winEventOutOfContext|winEventSkipOwnProcess)
 		if h != 0 {
 			hooks = append(hooks, h)
+		} else {
+			log.Printf("stagebar: SetWinEventHook %x-%x: %v", r[0], r[1], e)
 		}
 	}
 	return func() {

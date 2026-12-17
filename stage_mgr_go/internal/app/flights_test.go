@@ -80,3 +80,4 @@ func TestLerpPoseKeepsSharedPivotInScreenCoordinates(t *testing.T) {
 		t.Fatalf("lerpPose vertical pivot = %v, want %v", pivotY, wantY)
 	}
 }
+

@@ -237,7 +237,10 @@ func (a *App) start(r *switchRequest) {
 		if a.settings.DWMContinuousCorrection {
 			// Match the incoming-flight path: refresh every valid departing
 			// window before its still is used to fly into its card.
-			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+			if winapi.IsWindow(w.HWND) {
+				// This is an explicit switch capture, not a background refresh:
+				// supersede any hover preview so the leaving flight uses the
+				// newest frame requested for the transition.
 				hs = append(hs, w.HWND)
 			}
 			continue

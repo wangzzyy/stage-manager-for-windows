@@ -536,14 +536,7 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 		want[w.HWND] = true
 	}
 	right := s.right()
-	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
-	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
-	// Match strip.view: the layout includes absorbed logical slots, but
-	// only live sets have cards to address. Without this, flight endpoints
-	// use a denser layout than the visible cards and visibly jump at landing.
-	if len(l.cards) > len(d.sets) {
-		l.cards = l.cards[:len(d.sets)]
-	}
+	l:=s.restingLayout()
 	rest, _ := cardTilts(f.a.settings.Tilt)
 	for i, set := range d.sets {
 		st := d.cards[set.key]
@@ -593,14 +586,7 @@ func (f *flights) landingIcons(d *display) []badge {
 		return nil
 	}
 	right := s.right()
-	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
-	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
-	// Match strip.view: the layout includes absorbed logical slots, but
-	// only live sets have cards to address. Without this, flight endpoints
-	// use a denser layout than the visible cards and visibly jump at landing.
-	if len(l.cards) > len(d.sets) {
-		l.cards = l.cards[:len(d.sets)]
-	}
+	l:=s.restingLayout()
 	var out []badge
 	for i, set := range d.sets {
 		if !d.landingOf(set) {

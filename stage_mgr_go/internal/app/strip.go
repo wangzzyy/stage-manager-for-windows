@@ -887,6 +887,27 @@ func (s *strip) toScreen(r ui.Rect) (x, y, w, h float64) {
 		float64(r.W) * s.scale, float64(r.H) * s.scale
 }
 
+// toLocal converts a screen point to the strip's logical DIPs, undoing its
+// current slide as well as the display's scale.
+func (s *strip) toLocal(p winapi.Point) (x,y float32) {
+	return float32(float64(p.X-s.rect.Left)/s.scale)-s.viewOffsetX,
+		float32(float64(p.Y-s.rect.Top)/s.scale)
+}
+
+// rectToLocal converts a screen rectangle to the strip's logical DIPs.
+func (s *strip) rectToLocal(r winapi.Rect) ui.Rect {
+	x,y:=s.toLocal(winapi.Point{X:r.Left,Y:r.Top})
+	return ui.Rect{X:x,Y:y,W:float32(float64(r.Width())/s.scale),H:float32(float64(r.Height())/s.scale)}
+}
+
+// toPixels converts a point in the strip's logical DIPs to screen pixels.
+func (s *strip) toPixels(x,y float32) winapi.Point {
+	return winapi.Point{
+		X:s.rect.Left+int32(math.Round(float64(x+s.viewOffsetX)*s.scale)),
+		Y:s.rect.Top+int32(math.Round(float64(y)*s.scale)),
+	}
+}
+
 func (s *strip) close() {
 	if s.unhookTaskbar != nil {
 		s.unhookTaskbar()

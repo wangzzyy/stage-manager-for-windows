@@ -270,6 +270,20 @@ func mergeLayoutSlotCount(sets []*set, stage []string, cards map[string]*cardSta
 	return total
 }
 
+// cardLayout is the strip's resting card layout, including logical slots
+// retained by in-flight merges but excluding cards that are not live.
+func (s *strip) cardLayout(w,h float32) stripLayout {
+	d:=s.d
+	count:=len(d.sets)+mergeLayoutSlotCount(d.sets,d.model.Stage(),d.cards)
+	l:=layoutStrip(count,w,h,d.scroll,float32(s.a.settings.Spacing),s.a.panel(),s.lineupFor(w,h).extent,float32(s.a.settings.CardsAt),s.right())
+	if len(l.cards)>len(d.sets){l.cards=l.cards[:len(d.sets)]}
+	return l
+}
+
+func (s *strip) restingLayout() stripLayout {
+	return s.cardLayout(s.d.viewW,s.d.viewH)
+}
+
 // view draws a strip: the cards of the apps off the stage, over nothing.
 func (s *strip) view(c *ui.Context) {
 	a, d := s.a, s.d
@@ -505,9 +519,7 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 func (s *strip) jointFooter(c *ui.Context, el ui.Element, band, r ui.Rect, op, hot, lit float32, accent, edge ui.Color) {
 	bg := panelFill(float32(s.a.settings.PanelOpacity), hot).Mix(accent, lit)
 	below := s.cornerHeight()
-	g := min(18, (r.H+below)*0.42, r.W*0.6)
-	gh := g * 0.78
-	y := jointGlyph(r.H, below, gh)
+	g,gh,y:=jointGlyphBox(r.H,below,r.W)
 	x0, y0 := r.X-band.X, r.Y-band.Y
 	el.Children(func() {
 		// The glass is the whole button's: the panel shows its top.
@@ -559,7 +571,7 @@ func (a *App) showPanel() {
 
 // overviewGlyph draws the mark of the overview: four windows side by side.
 func overviewGlyph(c *ui.Context, size float32, color ui.Color) {
-	h, g := size*0.78, size*0.14
+	h, g := size*glyphAspect, size*0.14
 	cw, ch := (size-g)/2, (h-g)/2
 	ui.Box(c).Size(size, h).Children(func() {
 		for i := 0; i < 4; i++ {
@@ -1532,13 +1544,20 @@ func (s *strip) dragPoses(g *set, box ui.Rect, ox, oy, lift, tilt float32) map[w
 // grayOver keys the gray copy of a window's still, drawn over it.
 type grayOver struct{ h winapi.HWND }
 
+// frosted is the softly translucent pane used when a window has no still.
+func frosted(c *ui.Context,key any) ui.Element {
+	return ui.Column(c.Key(key)).
+		Background(ui.RGBA(250,250,252,0.2)).
+		Border(1,ui.RGBA(255,255,255,0.3))
+}
+
 // windowStill draws the i-th window of a card: its still, or while it has
 // none, a frosted pane with its app's icon. Gray, from 0 to 1, is how far
 // the still goes gray: the built-in grayscale is all or nothing, so a gray
 // copy of it is drawn over it, that much opaque.
 func (s *strip) windowStill(c *ui.Context, g *set, i int, r ui.Rect, gray float32, preserveAspect bool) {
 	w := g.windows[i]
-	radius := max(r.H*0.045, 3)
+	radius := stillRadius(r.H)
 	if st := s.a.media.still(w.HWND); st != nil {
 		x, y, width, height := r.X, r.Y, r.W, r.H
 		if preserveAspect {
@@ -1549,8 +1568,7 @@ func (s *strip) windowStill(c *ui.Context, g *set, i int, r ui.Rect, gray float3
 				y += (r.H - height) / 2
 			}
 		}
-		img := ui.Image(c.Key(w.HWND), st.card).Absolute().Left(x).Top(y).Size(width, height).
-			Radius(radius).Shadow(0, r.H*0.05, r.H*0.16, 0, shadowSoft)
+		img := cardShade(r.H).cast(ui.Image(c.Key(w.HWND), st.card).Absolute().Left(x).Top(y).Size(width, height).Radius(radius))
 		if !preserveAspect {
 			img.Fit(ui.FillBox)
 		}
@@ -1563,11 +1581,9 @@ func (s *strip) windowStill(c *ui.Context, g *set, i int, r ui.Rect, gray float3
 		}
 		return
 	}
-	pane := ui.Column(c.Key(w.HWND)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius).
-		Background(ui.RGBA(250, 250, 252, 0.2)).Border(1, ui.RGBA(255, 255, 255, 0.3)).
-		Shadow(0, r.H*0.05, r.H*0.16, 0, shadowSoft).Center().Gap(4).Padding(6)
+	pane := cardShade(r.H).cast(frosted(c,w.HWND)).Absolute().Left(r.X).Top(r.Y).Size(r.W,r.H).Radius(radius).Center().Gap(4).Padding(6)
 	pane.Children(func() {
-		if icon := s.a.media.icons[w.App]; icon != nil && i < len(g.apps) {
+		if icon := s.a.media.icon(w); icon != nil && i < len(g.apps) {
 			sz := min(r.H*0.38, 48)
 			ui.Image(c, icon).Size(sz, sz).Opacity(0.85)
 		}

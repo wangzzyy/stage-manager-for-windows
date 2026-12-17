@@ -151,6 +151,12 @@ func maximizedStillMatches(st *still, frame winapi.Rect) bool {
 func (m *media) preview(ws []catalog.Window) {
 	var hs []winapi.HWND
 	for _, w := range ws {
+		// Hover can fire repeatedly while a capture is in flight. Keep this
+		// de-duplication local to previews: explicit captures must be allowed
+		// to supersede an older request for the same HWND.
+		if m.pending[w.HWND] {
+			continue
+		}
 		if st := m.stills[w.HWND]; st != nil && st.fly != nil && st.fly != st.card {
 			continue
 		}
@@ -204,7 +210,7 @@ func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout 
 func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect) {
 	if !allowActive {
 		hs = slices.DeleteFunc(slices.Clone(hs), func(h winapi.HWND) bool {
-			return m.pending[h] || winapi.IsHung(h) || (m.skipActive != nil && m.skipActive(h))
+			return winapi.IsHung(h) || (m.skipActive != nil && m.skipActive(h))
 		})
 	}
 	if len(hs) == 0 {

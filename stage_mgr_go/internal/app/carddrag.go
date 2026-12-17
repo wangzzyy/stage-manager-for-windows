@@ -367,6 +367,39 @@ func (a *App) cardLanded() {
 	}
 }
 
+// cancelCardDragForDisplay abandons a pointer drag if either strip it
+// depends on is being closed. Otherwise the surviving strip can retain a
+// phantom incoming slot, and flight layers can keep drawing the dragged card.
+func (a *App) cancelCardDragForDisplay(d *display) {
+	c := a.cardDrag
+	if c == nil || (c.from != d && c.to != d) {
+		return
+	}
+	if c.hoverTimer != nil {
+		c.hoverTimer.Stop()
+		c.hoverTimer = nil
+	}
+	if c.from != nil {
+		if c.from.cards != nil {
+			if st := c.from.cards[c.key]; st != nil {
+				st.external = false
+				st.dragging = false
+				st.returning = true
+				st.dx, st.dy = 0, 0
+				st.poses = nil
+			}
+		}
+		if c.from.strip != nil {
+			c.from.strip.setDragging(false)
+			c.from.strip.win.Invalidate()
+		}
+		if a.flights != nil {
+			a.flights.endDrag(c.from, 0)
+		}
+	}
+	a.setCardDrag(nil)
+}
+
 // drag follows card g of the strip as it is held, moved by dx and dy.
 func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 	a := s.a

@@ -448,6 +448,15 @@ func (f *flights) recoverDroppedLanding(landing *cardLanding, ok bool) {
 	if a == nil || !winapi.IsWindow(landing.hwnd) {
 		return
 	}
+	// A successful in-drag handoff may still own its native drag session
+	// until Windows posts MOVE-SIZE-END. The destination no longer exists,
+	// so retire that session before asking the restore path to run.
+	if g := a.drag; g != nil && g.h == landing.hwnd && g.toStrip {
+		if g.dwell != nil {
+			g.dwell.Stop()
+		}
+		a.drag = nil
+	}
 	restored := false
 	if a.park != nil && a.park.IsParked(landing.hwnd) {
 		restored = a.park.UnparkUnder(0, landing.hwnd)[landing.hwnd]

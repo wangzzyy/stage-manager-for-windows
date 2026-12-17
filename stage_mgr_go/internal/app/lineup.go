@@ -299,7 +299,7 @@ func (s *strip) lineTile(c *ui.Context, w catalog.Window, name string, i, n int,
 				ui.Image(c, icon).Absolute().Left(pic.X+(pic.W-sz)/2).Top(pic.Y+(pic.H-sz)/2).Size(sz, sz).Opacity(0.8)
 			}
 		}
-		if icon := a.media.icons[w.App]; icon != nil {
+		if icon := a.media.icon(w); icon != nil {
 			x := float32(lineupInset)
 			if s.right() { x = r.W-lineupInset-lineupIcon }
 			ui.Image(c.Key("icon"),icon).Absolute().Left(x).Top(r.H-lineupInset-lineupIcon).Size(lineupIcon,lineupIcon)

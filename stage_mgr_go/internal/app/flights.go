@@ -669,7 +669,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		}
 		if target, ok := to[w.HWND]; ok {
 			fl.to = target
-		} else if p, ok := to[front[w.App]]; ok {
+		} else if p, ok := to[front[f.a.groupKey(w)]]; ok {
 			fl.to, fl.toOp = p, 0
 		} else {
 			fl.to, fl.toOp = f.collapse(d, fl.from), 0

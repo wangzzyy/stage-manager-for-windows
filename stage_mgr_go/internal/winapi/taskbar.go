@@ -62,7 +62,6 @@ func TaskbarButtons(tray HWND) ([]TaskbarButton, error) {
 		elemFindAll                = 6
 		elemCurrentName            = 23
 		elemCurrentAutomationID    = 29
-		elemCurrentClassName       = 30
 		elemCurrentBoundingRect    = 43
 		arrayLength                = 3
 		arrayGetElement            = 4

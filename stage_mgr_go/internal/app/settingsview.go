@@ -149,7 +149,7 @@ const minSettingsHeight = 420
 var qualities = []settings.Quality{settings.Low, settings.Medium, settings.High}
 
 // repo is where the project lives, for the links of the about pane.
-const repo = "https://github.com/e1roy/stage-manager-for-windows"
+const repo = update.Repo
 
 func (sw *settingsWindow) apply() {
 	sw.a.applySettings(sw.s)

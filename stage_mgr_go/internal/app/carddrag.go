@@ -63,6 +63,16 @@ func findSet(sets []*set, key string) *set {
 	return nil
 }
 
+// liveCardSet resolves a queued card operation against the current display
+// model. A pointer drag can be released just before its display is retired;
+// queued work must not mutate that retired display or an obsolete card set.
+func (a *App) liveCardSet(d *display, key string) *set {
+	if !a.live(d) {
+		return nil
+	}
+	return findSet(d.sets, key)
+}
+
 // A card dragged out of a strip goes, once let go, where it was aimed at
 // as it was last dragged: back to its place, to another place in its strip,
 // onto the stage, or into the strip of another display. The strips that
@@ -596,8 +606,11 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	if !a.ready || a.quitting || d == nil || source == nil || source.key == target {
 		return
 	}
-	targetSet := findSet(d.sets, target)
-	if targetSet == nil {
+	// requestMerge is queued after mouse release. Resolve both cards again
+	// because a refresh or monitor retirement may have replaced the sets.
+	source = a.liveCardSet(d, source.key)
+	targetSet := a.liveCardSet(d, target)
+	if source == nil || targetSet == nil {
 		return
 	}
 	if targetSet.staged {
@@ -827,6 +840,15 @@ func (a *App) requestReorder(d *display, s *set, at int) {
 // already shows it.
 func (a *App) reorder(d *display, s *set, at int) {
 	defer a.cardLanded()
+	if s == nil {
+		return
+	}
+	// A queued release can outlive the display or the card snapshot it came
+	// from. Only reorder a card that is still present on a live display.
+	s = a.liveCardSet(d, s.key)
+	if s == nil {
+		return
+	}
 	debugf("reorder %q to slot %d on %s", s.title(), at, d.mon.Device)
 	now := time.Now()
 	d.model.Move(s.key, at)

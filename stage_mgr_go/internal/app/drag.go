@@ -783,6 +783,15 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	alphaHidden := false
 	handoff := func(done func(bool)) {
 		finish := func(liveWindow, liveFrame winapi.Rect) {
+			// The HWND may be destroyed while CancelMoveSize is running on
+			// the worker. Never park, restore, or re-register state for a dead
+			// handle; fail the landing so its model transaction rolls back.
+			if !winapi.IsWindow(w.HWND) {
+				delete(a.handoffHidden, w.HWND)
+				delete(a.activeWindowHandoffs, w.HWND)
+				done(false)
+				return
+			}
 			logWindowDragState("handoff/cancel-complete-before-park", w.HWND, started, state)
 			// WM_CANCELMODE may restore the drag-start rectangle. Put the
 			// HWND back under the already-present flight layer before parking.
@@ -870,7 +879,11 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			})
 			if cancelMove && session != nil {
 				session.handoffPending = false
-				if session.nativeEnded && a.drag == session {
+				if !winapi.IsWindow(w.HWND) {
+					if a.drag == session {
+						a.drag = nil
+					}
+				} else if session.nativeEnded && a.drag == session {
 					a.drag = nil
 				}
 			}
@@ -920,6 +933,14 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// frame until this worker returns and the HWND is safely parked.
 			go func() {
 				if !winapi.CancelMoveSize(w.HWND) {
+					if !winapi.IsWindow(w.HWND) {
+						post(func() {
+							delete(a.handoffHidden, w.HWND)
+							delete(a.activeWindowHandoffs, w.HWND)
+						done(false)
+						})
+						return
+					}
 					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
 					post(func() {
 						if cloakedForHandoff {
@@ -931,6 +952,16 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 							winapi.RestoreTemporaryWindowAlpha(w.HWND)
 							alphaHidden = false
 						}
+						done(false)
+					})
+					return
+				}
+				// The HWND can disappear while the native modal loop unwinds.
+				// Do not queue finish against a handle that no longer exists.
+				if !winapi.IsWindow(w.HWND) {
+					post(func() {
+						delete(a.handoffHidden, w.HWND)
+						delete(a.activeWindowHandoffs, w.HWND)
 						done(false)
 					})
 					return
@@ -981,7 +1012,13 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		if session != nil {
 			session.toStrip = false
 			session.handoffPending = false
-			if session.nativeEnded {
+			// A failed handoff normally resumes the user's native drag. If
+			// its HWND was destroyed meanwhile, the session must stay retired.
+			if !winapi.IsWindow(w.HWND) {
+				if a.drag == session {
+					a.drag = nil
+					}
+			} else if session.nativeEnded {
 				if a.drag == session {
 					a.drag = nil
 				}

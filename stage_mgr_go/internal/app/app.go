@@ -1307,6 +1307,12 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 			continue
 		}
 		for _, w := range g.windows {
+			// A card handoff owns the HWND until its overlay has covered the
+			// source and the parking transaction has completed. Do not let a
+			// background refresh park it ahead of that visual handoff.
+			if a.activeWindowHandoffs[w.HWND] != (time.Time{}) {
+				continue
+			}
 			if !a.hidden(w) && !w.Foreground && now.Sub(a.seen[w.HWND]) > 1500*time.Millisecond {
 				strays = append(strays, w.HWND)
 			}
@@ -1319,6 +1325,10 @@ func (a *App) parkStrays(d *display, groups []*group, now time.Time) {
 		a.park.BeginEdgeZOrderBatch()
 		defer a.park.EndEdgeZOrderBatch()
 		for _, h := range strays {
+			// The handoff may have started while this capture was pending.
+			if a.activeWindowHandoffs[h] != (time.Time{}) {
+				continue
+			}
 			if fg := catalog.RootOwner(winapi.Foreground()); fg != h {
 				a.parkWindow(h, false)
 			}
@@ -1335,6 +1345,12 @@ func (a *App) reparkEscaped() {
 	a.park.BeginEdgeZOrderBatch()
 	defer a.park.EndEdgeZOrderBatch()
 	for _, h := range escaped {
+		// A minimize-to-card handoff may temporarily expose an HWND while its
+		// overlay is being prepared. Keep the escaped parking record intact;
+		// the next refresh can reconsider it after the handoff releases it.
+		if a.activeWindowHandoffs[h] != (time.Time{}) {
+			continue
+		}
 		// Snap Assist has brought this HWND back to its complementary snap
 		// cell, but its debounced geometry/still transaction has not committed
 		// the new stage membership yet. Do not race it back into parking.

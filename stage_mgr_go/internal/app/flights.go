@@ -1298,6 +1298,10 @@ func (l *layer) view(c *ui.Context) {
 				landing.handoffPosted = true
 				handoff := landing.handoff
 				post(func() {
+					// A completed UI frame is not necessarily on screen yet. Flush
+					// the flight layer through DWM before hiding/parking the source
+					// HWND, so the handoff never exposes a blank compositor frame.
+					winapi.DwmFlush()
 					handoff(func(ok bool) {
 						post(func() {
 							if landing.cancelled || l.dropped {

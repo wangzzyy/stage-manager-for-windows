@@ -193,7 +193,8 @@ func (a *App) minimizeClicked(h winapi.HWND) {
 				}
 				origin := winapi.FrameBounds(w.HWND)
 				debugf("minimize button %x: direct window-to-card handoff", h)
-				a.sendDraggedToStrip(d, w, minimizeNext(d, a.groupKey(w)), home, origin, false, &snapshot, nil)
+				next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
+				a.sendDraggedToStrip(d, w, next, home, origin, false, &snapshot, nil)
 				return
 			}
 		}

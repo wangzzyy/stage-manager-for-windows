@@ -876,11 +876,6 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 				sw.apply()
 			}
 		})
-		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
-			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
-				sw.apply()
-			}
-		})
 		desc := tr.ClickDesktopDesc
 		if !sw.s.HideInactive {
 			desc = tr.ClickDesktopNeedsHide
@@ -895,10 +890,15 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 		})
 	})
 	f.section(c, tr.Grouping, func() {
-		sw.apps(c, f, tr, appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
-			add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
-			remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }})
+		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
+			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
+				sw.apply()
+			}
+		})
 	})
+	sw.apps(c, f, tr, appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
+		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
+		remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }})
 	f.section(c, tr.Animation, func() {
 		f.row(c, tr.FlightSpeed, tr.FlightSpeedDesc, func() {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }

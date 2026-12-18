@@ -14,13 +14,45 @@ const (
 	wmLButtonDown = 0x0201
 	wmLButtonUp = 0x0202
 	wmNcHitTest = 0x0084
+	wmGetTitleBarInfoEx = 0x033F
 	htMinButton = 8
+	stateSystemUnavailable = 0x00000001
+	stateSystemInvisible = 0x00008000
+	stateSystemOffscreen = 0x00010000
 	llmhfInjected = 0x1
 	minBand = 64
 	minAsk = 50
 )
 
 type msllHookStruct struct { Pt Point; Data uint32; Flags uint32; Time uint32; Extra uintptr }
+
+type titleBarInfoEx struct {
+	Size uint32
+	TitleBar Rect
+	State [6]uint32
+	Buttons [6]Rect
+}
+
+// titleBarMinButtonAt asks the target window for its individual caption-button
+// rectangles. Chromium uses Buttons[2] for minimize; this remains useful when
+// client-drawn caption controls report HTCAPTION from WM_NCHITTEST.
+func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
+	info := titleBarInfoEx{Size: uint32(unsafe.Sizeof(titleBarInfoEx{}))}
+	const smtoAbortIfHung = 0x0002
+	var result uintptr
+	ok, _, callErr := procSendMessageTimeoutW.Call(
+		uintptr(h), wmGetTitleBarInfoEx, 0, uintptr(unsafe.Pointer(&info)),
+		smtoAbortIfHung, minAsk, uintptr(unsafe.Pointer(&result)),
+	)
+	if ok == 0 {
+		return false, false, 0, Rect{}, callErr
+	}
+	// TITLEBARINFOEX index 2 is the minimize button (0 is the title bar,
+	// 1 is reserved). Its rectangle is returned in screen coordinates.
+	state, r := info.State[2], info.Buttons[2]
+	valid := !r.Empty() && state&(stateSystemUnavailable|stateSystemInvisible|stateSystemOffscreen) == 0
+	return valid && r.Contains(p), true, state, r, callErr
+}
 var minButton struct {
 	want atomic.Pointer[func(HWND) bool]
 	fn atomic.Pointer[func(HWND)]
@@ -70,8 +102,21 @@ func onMinButton(p Point,want func(HWND)bool) HWND {
 	// WindowFromPoint may return a child HWND even when the pointer is
 	// over the top-level caption. WM_NCHITTEST must be sent to that root
 	// window; asking the child reports HTCLIENT and lets native minimize run.
-	if ok==0 || hit!=htMinButton { return 0 }
-	return root
+	if ok!=0 && hit==htMinButton {
+		return root
+	}
+	// Chromium-style client-drawn caption controls can return HTCAPTION
+	// instead of HTMINBUTTON. Intercept only if the system-reported minimize
+	// button rectangle contains this exact click point.
+	if hitButton, sent, state, buttonRect, infoErr := titleBarMinButtonAt(root, p); sent {
+		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v minimize=%v state=%#x contains=%v err=%v", root, p, buttonRect, state, hitButton, infoErr)
+		if hitButton {
+			return root
+		}
+	} else {
+		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v sent=false err=%v", root, p, infoErr)
+	}
+	return 0
 }
 var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookStruct) uintptr {
 	if int32(code)==hcAction && m.Flags&llmhfInjected==0 {

@@ -109,6 +109,12 @@ func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
 }
 func (a *App) onMinimizeStart(h winapi.HWND) {
 	mode:=a.minimizeMode()
+	// In strip mode the minimize-button hook owns the interaction and
+	// starts the card flight before Windows can minimize the HWND. A
+	// WinEvent minimize notification is therefore never a second entry
+	// point: handling it here would restore the HWND and switch the whole
+	// stage while the button-click handoff is already running.
+	if mode == minimizeToStrip { return }
 	if !a.ready || mode==minimizeOff || a.park.IsParked(h) || a.minimizing[h]!=nil { return }
 	root:=catalog.RootOwner(h)
 	for _,w:=range a.windows {
@@ -174,7 +180,13 @@ func (a *App) syncMinButton() {
 	a.unhookMinButton = unhook
 }
 func (a *App) minimizeClicked(h winapi.HWND) {
-	if a.ready && a.minimizeMode() == minimizeToStrip && len(a.minimizing) == 0 {
+	if a.ready && a.minimizeMode() == minimizeToStrip {
+		// Suppress duplicate clicks for this HWND only. Another window may
+		// be minimizing at the same time; that must not send this click
+		// through to the native system minimize path.
+		if a.minimizing[h] != nil || a.activeWindowHandoffs[h] != (time.Time{}) {
+			return
+		}
 		if w, ok := a.listed(h); ok {
 			if d := a.stagedOn(w); d != nil {
 				// A button click is not a native minimize followed by a restore.

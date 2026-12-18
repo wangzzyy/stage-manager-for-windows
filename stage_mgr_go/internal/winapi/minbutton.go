@@ -3,6 +3,7 @@
 package winapi
 
 import (
+	"log"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -47,17 +48,29 @@ func onMinButton(p Point,want func(HWND)bool) HWND {
 	r,_,_:=procWindowFromPoint.Call(uintptr(*(*uint64)(unsafe.Pointer(&p))))
 	if r==0 { return 0 }
 	under:=HWND(r); root:=Root(under)
-	if root==0 || !want(root) { return 0 }
+	if root==0 { return 0 }
 	wr:=WindowRect(root)
 	band:=int32(minBand*DpiForWindow(root)/96)
-	if p.Y>=wr.Top+band || p.X<wr.Left+wr.W()/2 { return 0 }
+	// Only diagnose clicks in the caption's right half. This keeps the
+	// temporary test logging quiet while exposing why Chromium-style
+	// client-drawn caption buttons are not being intercepted.
+	if p.Y<wr.Top || p.Y>=wr.Top+band || p.X<wr.Left+wr.W()/2 || p.X>=wr.Right {
+		return 0
+	}
+	eligible:=want(root)
+	if !eligible {
+		log.Printf("stagebar: minimize hook candidate hwnd=%x root=%x class=%q title=%q point=%v rect=%v eligible=false", under, root, ClassName(root), Title(root), p, wr)
+		return 0
+	}
 	const smtoAbortIfHung=0x0002
 	lp:=uintptr(uint16(p.X))|uintptr(uint16(p.Y))<<16
 	var hit uintptr
+	ok,_,callErr:=procSendMessageTimeoutW.Call(uintptr(root),wmNcHitTest,0,lp,smtoAbortIfHung,minAsk,uintptr(unsafe.Pointer(&hit)))
+	log.Printf("stagebar: minimize hook hit-test hwnd=%x class=%q point=%v rect=%v dpi=%d band=%d ok=%v hit=%d err=%v", root, ClassName(root), p, wr, DpiForWindow(root), band, ok!=0, hit, callErr)
 	// WindowFromPoint may return a child HWND even when the pointer is
 	// over the top-level caption. WM_NCHITTEST must be sent to that root
 	// window; asking the child reports HTCLIENT and lets native minimize run.
-	if ok,_,_:=procSendMessageTimeoutW.Call(uintptr(root),wmNcHitTest,0,lp,smtoAbortIfHung,minAsk,uintptr(unsafe.Pointer(&hit))); ok==0 || hit!=htMinButton { return 0 }
+	if ok==0 || hit!=htMinButton { return 0 }
 	return root
 }
 var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookStruct) uintptr {

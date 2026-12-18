@@ -89,7 +89,14 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 				Right: cluster.Left + cluster.W()*(index+1)/count,
 				Bottom: cluster.Bottom,
 			}
-			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v screen=%v buttons=%d index=%d contains=%v", h, dwmBounds, minimize, count, index, minimize.Contains(p))
+			// DWM's cluster rectangle can be a pixel shorter than the
+			// effective caption-button hit area after DPI scaling and
+			// coordinate rounding. Add a small vertical-only tolerance;
+			// do not widen horizontally into the adjacent caption buttons.
+			slop := int32((DpiForWindow(h) + 95) / 96)
+			minimize.Top -= slop
+			minimize.Bottom += slop
+			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v screen=%v buttons=%d index=%d vertical_slop=%d contains=%v", h, dwmBounds, minimize, count, index, slop, minimize.Contains(p))
 			return minimize.Contains(p), true, state, minimize, callErr
 		}
 		log.Printf("stagebar: minimize hook dwm-fallback-ineligible hwnd=%x style=%#x exstyle=%#x", h, style, exstyle)

@@ -167,46 +167,70 @@ func (a *App) syncMinButton() {
 	}
 	calm := func(h winapi.HWND) bool {
 		m := a.calmShared.Load()
-		return m != nil && (*m)[h]
+		if m == nil {
+			return false
+		}
+		// The low-level hook starts with GA_ROOT, while the catalog keeps
+		// the visible owner that represents the app. Treat both handles as
+		// the same managed window for caption-button hit testing.
+		if (*m)[h] {
+			return true
+		}
+		root := catalog.RootOwner(h)
+		return root != 0 && (*m)[root]
 	}
 	unhook, err := winapi.HookMinButton(calm, func(h winapi.HWND) { post(func() { a.minimizeClicked(h) }) })
 	if err != nil { log.Println("stagebar: taking the minimize button:",err); return }
 	a.unhookMinButton = unhook
 }
 func (a *App) minimizeClicked(h winapi.HWND) {
-	if a.ready && a.minimizeMode() == minimizeToStrip {
-		// Suppress duplicate clicks for this HWND only. Another window may
-		// be minimizing at the same time; that must not send this click
-		// through to the native system minimize path.
-		if a.minimizing[h] != nil || a.activeWindowHandoffs[h] != (time.Time{}) {
-			return
-		}
-		if w, ok := a.listed(h); ok {
-			if d := a.stagedOn(w); d != nil {
-				// A button click is not a native minimize followed by a restore.
-				// Feed the live window directly into the same card-flight handoff
-				// used when a dragged window enters the strip. There is no native
-				// move loop to cancel and no pointer-driven card drag to continue.
-				a.fg.h = 0
-				if a.fg.timer != nil {
-					a.fg.timer.Stop()
-					a.fg.timer = nil
-				}
-				snapshot := captureWindowDragSnapshot(w.HWND)
-				home := winapi.WindowRect(w.HWND)
-				if snapshot.stateful() {
-					home = snapshot.home
-				}
-				origin := winapi.FrameBounds(w.HWND)
-				debugf("minimize button %x: direct window-to-card handoff", h)
-				next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
-				a.sendDraggedToStrip(d, w, next, home, origin, false, &snapshot, nil)
-				return
-			}
-		}
+	// HookMinButton has already swallowed this physical click. Never turn a
+	// stale lookup or a mode transition into a native minimize: that would
+	// reintroduce the minimize/restore flash this path is meant to avoid.
+	if !a.ready || a.minimizeMode() != minimizeToStrip || h == 0 {
+		debugf("minimize button %x: swallowed click no longer eligible", h)
+		return
 	}
-	debugf("minimize button %x: minimize", h)
-	winapi.Minimize(h)
+	root := catalog.RootOwner(h)
+	if root == 0 {
+		debugf("minimize button %x: no root owner; click remains swallowed", h)
+		return
+	}
+	if a.minimizing[h] != nil || a.minimizing[root] != nil ||
+		a.activeWindowHandoffs[h] != (time.Time{}) || a.activeWindowHandoffs[root] != (time.Time{}) {
+		return
+	}
+
+	// Refresh the catalog after the click was intercepted. The cached list
+	// may describe a different top-level HWND (notably for owned windows).
+	a.windows = a.cat.Windows()
+	w, ok := a.listed(root)
+	if !ok {
+		debugf("minimize button %x: root owner %x is not in the live catalog; click remains swallowed", h, root)
+		return
+	}
+	d := a.stagedOn(w)
+	if d == nil {
+		debugf("minimize button %x: root owner %x is not on a managed stage; click remains swallowed", h, root)
+		return
+	}
+
+	// This is a direct card-flight handoff, not a native minimize followed
+	// by a restore. Keep the same animation and state capture as drag-to-strip.
+	a.fg.h = 0
+	if a.fg.timer != nil {
+		a.fg.timer.Stop()
+		a.fg.timer = nil
+	}
+	snapshot := captureWindowDragSnapshot(w.HWND)
+	home := winapi.WindowRect(w.HWND)
+	if snapshot.stateful() {
+		home = snapshot.home
+	}
+	origin := winapi.FrameBounds(w.HWND)
+	debugf("minimize button %x (root %x): direct window-to-card handoff", h, root)
+	next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
+	a.sendDraggedToStrip(d, w, next, home, origin, false, &snapshot, nil)
 }
 func (a *App) liven(w catalog.Window) {
 	switch {

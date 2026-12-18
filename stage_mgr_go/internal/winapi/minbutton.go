@@ -67,7 +67,7 @@ var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookSt
 		case wmLButtonDown:
 			minButton.taken.Store(0); minButton.at.Store(nil)
 			if want!=nil && fn!=nil {
-				if h,r:=onTaskbarTarget(m.Pt); h!=0 { minButton.at.Store(&r); minButton.taken.Store(uintptr(h)); return 1 }
+				if h,r:=onTaskbarTarget(m.Pt); h!=0 && (*want)(h) { minButton.at.Store(&r); minButton.taken.Store(uintptr(h)); return 1 }
 				if h:=onMinButton(m.Pt,*want); h!=0 { minButton.taken.Store(uintptr(h)); return 1 }
 			}
 		case wmLButtonUp:

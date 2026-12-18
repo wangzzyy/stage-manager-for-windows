@@ -6,13 +6,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Keep this enabled while validating the intercepted minimize handoff boundary.
-// Caption-button clicks are swallowed, then the marker is shown without starting the handoff.
+// Keep this enabled while validating the intercepted minimize boundary.
 const minimizeDetectionTest = true
 
 type minimizeTestOverlay struct {
 	win  *mygo.Window
 	hwnd winapi.HWND
+	x, y int32
 }
 
 func newMinimizeTestOverlay(a *App) *minimizeTestOverlay {
@@ -27,44 +27,42 @@ func newMinimizeTestOverlay(a *App) *minimizeTestOverlay {
 	winapi.SetLayered(o.hwnd)
 	winapi.SetExStyleBits(o.hwnd, winapi.WsExTransparent, 0)
 	winapi.SetTransitionsDisabled(o.hwnd, true)
+
+	const size int32 = 48
+	monitors := winapi.Monitors()
+	if len(monitors) > 0 {
+		primary := monitors[0]
+		for _, m := range monitors {
+			if m.Primary {
+				primary = m
+				break
+			}
+		}
+		o.x = primary.Monitor.Left + (primary.Monitor.W()-size)/2
+		o.y = primary.Monitor.Top + (primary.Monitor.H()-size)/2
+		// Establish the final position and topmost order while still hidden.
+		winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, o.x, o.y, size, size, winapi.SwpNoActivate)
+	}
 	return o
 }
 
-// show leaves a small, click-through red marker at the center of the
-// primary display. Position it while hidden so its first visible frame is
-// already at the intended test location.
+// show only changes the visibility of an already-created, already-positioned
+// window. It is safe to call from the low-level mouse-hook callback: no main
+// thread post, window creation, layout, capture, or card handoff is involved.
 func (o *minimizeTestOverlay) show() {
 	if o == nil || o.win == nil || o.hwnd == 0 {
 		return
 	}
 	const size int32 = 48
-	monitors := winapi.Monitors()
-	if len(monitors) == 0 {
-		return
-	}
-	primary := monitors[0]
-	for _, m := range monitors {
-		if m.Primary {
-			primary = m
-			break
-		}
-	}
-	x := primary.Monitor.Left + (primary.Monitor.W()-size)/2
-	y := primary.Monitor.Top + (primary.Monitor.H()-size)/2
-	winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, x, y, size, size, winapi.SwpNoActivate)
-	if !winapi.IsWindowVisible(o.hwnd) {
-		o.win.ShowInactive()
-	}
-	o.win.Invalidate()
+	winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, o.x, o.y, size, size,
+		winapi.SwpNoActivate|winapi.SwpShowWindow)
 }
 
 func (a *App) showMinimizeTest(h winapi.HWND) {
-	if a == nil || a.quitting {
+	if a == nil || a.quitting || a.minimizeTest == nil {
 		return
 	}
-	if a.minimizeTest == nil {
-		a.minimizeTest = newMinimizeTestOverlay(a)
-	}
-	debugf("MINIMIZE TEST DETECTED hwnd=%x class=%q title=%q", h, winapi.ClassName(h), winapi.Title(h))
+	// Reveal first; diagnostics must not delay the visible marker.
 	a.minimizeTest.show()
+	debugf("MINIMIZE TEST INTERCEPTED hwnd=%x", h)
 }

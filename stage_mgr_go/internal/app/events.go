@@ -184,7 +184,15 @@ func (a *App) syncMinButton() {
 		root := catalog.RootOwner(h)
 		return root != 0 && (*m)[root]
 	}
-	unhook, err := winapi.HookMinButton(calm, func(h winapi.HWND) { post(func() { a.minimizeClicked(h) }) })
+	unhook, err := winapi.HookMinButton(calm, func(h winapi.HWND) {
+		if minimizeDetectionTest {
+			// The low-level hook has swallowed the click. Reveal the pre-created
+			// overlay directly, before returning control to Windows.
+			a.showMinimizeTest(h)
+			return
+		}
+		post(func() { a.minimizeClicked(h) })
+	})
 	if err != nil { log.Println("stagebar: taking the minimize button:",err); return }
 	a.unhookMinButton = unhook
 }

@@ -314,6 +314,11 @@ func Start(o Options) *App {
 	a.park.Recover()
 	watchMainThread(o.DataDir)
 	a.setUpTray()
+	if minimizeDetectionTest {
+		// Create and position the marker before installing the global mouse hook.
+		// The hook callback can then reveal an existing HWND immediately.
+		a.minimizeTest = newMinimizeTestOverlay(a)
+	}
 	a.startUpdateChecks()
 	a.flights = newFlights(a)
 	a.syncDisplays()

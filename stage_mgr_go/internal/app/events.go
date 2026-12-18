@@ -178,11 +178,13 @@ func (a *App) syncMinButton() {
 		// The low-level hook starts with GA_ROOT, while the catalog keeps
 		// the visible owner that represents the app. Treat both handles as
 		// the same managed window for caption-button hit testing.
-		if (*m)[h] {
-			return true
-		}
+		direct := (*m)[h]
 		root := catalog.RootOwner(h)
-		return root != 0 && (*m)[root]
+		owner := root != 0 && (*m)[root]
+		if winapi.ClassName(h) == "Chrome_WidgetWin_1" || (root != 0 && winapi.ClassName(root) == "Chrome_WidgetWin_1") {
+			log.Printf("stagebar: minimize eligibility hwnd=%x root_owner=%x direct=%v owner=%v calm_windows=%d", h, root, direct, owner, len(*m))
+		}
+		return direct || owner
 	}
 	unhook, err := winapi.HookMinButton(calm, func(h winapi.HWND) {
 		if minimizeDetectionTest {

@@ -15,6 +15,7 @@ const (
 	wmLButtonUp = 0x0202
 	wmNcHitTest = 0x0084
 	wmGetTitleBarInfoEx = 0x033F
+	dwmwaCaptionButtonBounds = 5
 	htMinButton = 8
 	stateSystemUnavailable = 0x00000001
 	stateSystemInvisible = 0x00008000
@@ -51,6 +52,9 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 	// 1 is reserved). Its rectangle is returned in screen coordinates.
 	state, r := info.State[2], info.Buttons[2]
 	valid := !r.Empty() && state&(stateSystemUnavailable|stateSystemInvisible|stateSystemOffscreen) == 0
+	var dwmBounds Rect
+	dwmHR, _, _ := procDwmGetWindowAttribute.Call(uintptr(h), dwmwaCaptionButtonBounds, uintptr(unsafe.Pointer(&dwmBounds)), unsafe.Sizeof(dwmBounds))
+	log.Printf("stagebar: minimize hook titlebar-details hwnd=%x titlebar=%v state=%#x minimize=%v dwm_hr=%#x dwm_bounds=%v", h, info.TitleBar, state, r, dwmHR, dwmBounds)
 	return valid && r.Contains(p), true, state, r, callErr
 }
 var minButton struct {

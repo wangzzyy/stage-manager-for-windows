@@ -51,3 +51,37 @@ func TestTrimIcon(t *testing.T) {
 		t.Fatal("an empty icon changed")
 	}
 }
+
+ 
+func TestTrimShellIconRemovesOpaqueNeutralTile(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+	for y := 0; y < 256; y++ {
+		for x := 0; x < 256; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 190, G: 190, B: 190, A: 255})
+		}
+	}
+	for y := 96; y < 160; y++ {
+		for x := 96; x < 160; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 20, G: 90, B: 220, A: 255})
+		}
+	}
+	out := trimShellIcon(img)
+	if got := out.Bounds(); got != image.Rect(0, 0, 64, 64) {
+		t.Fatalf("trimmed shell tile to %v, want 64x64 artwork", got)
+	}
+	if out.NRGBAAt(0, 0).A != 255 {
+		t.Fatal("artwork became transparent")
+	}
+}
+
+func TestTrimShellIconKeepsSolidGrayIcon(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 64; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 160, G: 160, B: 160, A: 255})
+		}
+	}
+	if out := trimShellIcon(img); out != img {
+		t.Fatalf("solid gray icon was changed to %v", out.Bounds())
+	}
+}

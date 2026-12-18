@@ -547,5 +547,5 @@ func shellIcon(path string) *image.NRGBA {
 	if err!=nil { return nil }
 	d,err:=png.Decode(bytes.NewReader(data))
 	if err!=nil { return nil }
-	return toNRGBA(d)
+	return trimShellIcon(toNRGBA(d))
 }

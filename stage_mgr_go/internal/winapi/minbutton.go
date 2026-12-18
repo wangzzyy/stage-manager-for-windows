@@ -54,8 +54,47 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 	valid := !r.Empty() && state&(stateSystemUnavailable|stateSystemInvisible|stateSystemOffscreen) == 0
 	var dwmBounds Rect
 	dwmHR, _, _ := procDwmGetWindowAttribute.Call(uintptr(h), dwmwaCaptionButtonBounds, uintptr(unsafe.Pointer(&dwmBounds)), unsafe.Sizeof(dwmBounds))
-	log.Printf("stagebar: minimize hook titlebar-details hwnd=%x titlebar=%v state=%#x minimize=%v dwm_hr=%#x dwm_bounds=%v", h, info.TitleBar, state, r, dwmHR, dwmBounds)
-	return valid && r.Contains(p), true, state, r, callErr
+	log.Printf("stagebar: minimize hook titlebar-details hwnd=%x titlebar=%v state=%#x minimize=%v dwm_hr=%#x dwm_bounds=%v style=%#x exstyle=%#x", h, info.TitleBar, state, r, dwmHR, dwmBounds, Style(h), ExStyle(h))
+	if valid {
+		return r.Contains(p), true, state, r, callErr
+	}
+	// Chromium may return an empty TITLEBARINFOEX button rectangle even
+	// though DWM knows the caption-button cluster. Use the documented DWM
+	// cluster bounds as a fallback, dividing it according to the window's
+	// actual caption-button styles. In an LTR window minimize is the first
+	// button; for an RTL window it is the last one.
+	if dwmHR == 0 && !dwmBounds.Empty() {
+		const (
+			wsMaximizeBox = 0x00010000
+			wsMinimizeBox = 0x00020000
+			wsSysMenu = 0x00080000
+			wsExLayoutRTL = 0x00400000
+			wsExContextHelp = 0x00000400
+		)
+		style, exstyle := Style(h), ExStyle(h)
+		if style&wsSysMenu != 0 && style&wsMinimizeBox != 0 {
+			count := int32(1) // Close button.
+			if style&wsMaximizeBox != 0 && exstyle&wsExContextHelp == 0 {
+				count++
+			}
+			count++ // Minimize button.
+			cluster := dwmBounds.Offset(WindowRect(h).Left, WindowRect(h).Top)
+			index := int32(0)
+			if exstyle&wsExLayoutRTL != 0 {
+				index = count - 1
+			}
+			minimize := Rect{
+				Left: cluster.Left + cluster.W()*index/count,
+				Top: cluster.Top,
+				Right: cluster.Left + cluster.W()*(index+1)/count,
+				Bottom: cluster.Bottom,
+			}
+			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v screen=%v buttons=%d index=%d contains=%v", h, dwmBounds, minimize, count, index, minimize.Contains(p))
+			return minimize.Contains(p), true, state, minimize, callErr
+		}
+		log.Printf("stagebar: minimize hook dwm-fallback-ineligible hwnd=%x style=%#x exstyle=%#x", h, style, exstyle)
+	}
+	return false, true, state, r, callErr
 }
 var minButton struct {
 	want atomic.Pointer[func(HWND) bool]

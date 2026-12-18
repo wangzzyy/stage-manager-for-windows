@@ -78,7 +78,14 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 				count++
 			}
 			count++ // Minimize button.
-			cluster := dwmBounds.Offset(WindowRect(h).Left, WindowRect(h).Top)
+			// DWM reports caption-button bounds relative to the visible frame,
+			// while GetWindowRect also includes the invisible resize border.
+			// Using WindowRect as the origin shifts Chromium's hit area toward
+			// the left/top by that border thickness. FrameBounds is in screen
+			// coordinates and supplies the matching visible-frame origin.
+			frame := FrameBounds(h)
+			window := WindowRect(h)
+			cluster := dwmBounds.Offset(frame.Left, frame.Top)
 			index := int32(0)
 			if exstyle&wsExLayoutRTL != 0 {
 				index = count - 1
@@ -96,7 +103,7 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 			slop := int32((DpiForWindow(h) + 95) / 96)
 			minimize.Top -= slop
 			minimize.Bottom += slop
-			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v screen=%v buttons=%d index=%d vertical_slop=%d contains=%v", h, dwmBounds, minimize, count, index, slop, minimize.Contains(p))
+			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v window=%v frame=%v screen=%v buttons=%d index=%d vertical_slop=%d contains=%v", h, dwmBounds, window, frame, minimize, count, index, slop, minimize.Contains(p))
 			return minimize.Contains(p), true, state, minimize, callErr
 		}
 		log.Printf("stagebar: minimize hook dwm-fallback-ineligible hwnd=%x style=%#x exstyle=%#x", h, style, exstyle)

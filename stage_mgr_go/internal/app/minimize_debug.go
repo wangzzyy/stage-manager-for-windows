@@ -18,7 +18,7 @@ type minimizeTestOverlay struct {
 	x, y int32
 
 	boundsWin  *mygo.Window
-	boundsHWND winapi.HWND
+	bounds_hwnd winapi.HWND
 	boundsMu   sync.Mutex
 	boundsTimer *time.Timer
 	boundsGeneration uint64
@@ -60,12 +60,12 @@ func newMinimizeTestOverlay(a *App) *minimizeTestOverlay {
 			c.Root().Background(ui.RGB(0, 220, 255))
 		}),
 	})
-	o.boundsHWND = winapi.HWND(o.boundsWin.NativeHandle())
-	winapi.SetLayered(o.boundsHWND)
-	winapi.SetLayeredAlpha(o.boundsHWND, 88)
-	winapi.SetExStyleBits(o.boundsHWND, winapi.WsExTransparent, 0)
-	winapi.SetTransitionsDisabled(o.boundsHWND, true)
-	winapi.SetWindowPos(o.boundsHWND, winapi.HwndTopmost, 0, 0, 1, 1, winapi.SwpNoActivate)
+	o.bounds_hwnd = winapi.HWND(o.boundsWin.NativeHandle())
+	winapi.SetLayered(o.bounds_hwnd)
+	winapi.SetLayeredAlpha(o.bounds_hwnd, 88)
+	winapi.SetExStyleBits(o.bounds_hwnd, winapi.WsExTransparent, 0)
+	winapi.SetTransitionsDisabled(o.bounds_hwnd, true)
+	winapi.SetWindowPos(o.bounds_hwnd, winapi.HwndTopmost, 0, 0, 1, 1, winapi.SwpNoActivate)
 	return o
 }
 
@@ -95,7 +95,7 @@ func (a *App) showMinimizeTest(h winapi.HWND) {
 // hit-test. The translucent, click-through overlay is intentionally short
 // lived so it can be compared with the browser's native hover highlight.
 func (o *minimizeTestOverlay) showBounds(r winapi.Rect) {
-	if o == nil || o.boundsWin == nil || o.boundsHWND == 0 || r.Empty() {
+	if o == nil || o.boundsWin == nil || o.bounds_hwnd == 0 || r.Empty() {
 		return
 	}
 	o.boundsMu.Lock()
@@ -105,13 +105,13 @@ func (o *minimizeTestOverlay) showBounds(r winapi.Rect) {
 	if o.boundsTimer != nil {
 		o.boundsTimer.Stop()
 	}
-	winapi.SetWindowPos(o.boundsHWND, winapi.HwndTopmost, r.Left, r.Top, r.W(), r.H(),
+	winapi.SetWindowPos(o.bounds_hwnd, winapi.HwndTopmost, r.Left, r.Top, r.W(), r.H(),
 		winapi.SwpNoActivate|winapi.SwpShowWindow)
 	o.boundsTimer = time.AfterFunc(4*time.Second, func() {
 		o.boundsMu.Lock()
 		defer o.boundsMu.Unlock()
 		if o.boundsGeneration == generation {
-			winapi.Hide(o.boundsHWND)
+			winapi.Hide(o.bounds_hwnd)
 			o.boundsTimer = nil
 		}
 	})

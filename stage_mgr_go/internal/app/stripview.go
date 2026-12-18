@@ -1017,7 +1017,11 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		if st.externalStarted.IsZero() {
 			st.externalStarted = c.Now()
 		}
-		p := min(float64(c.Now().Sub(st.externalStarted))/float64(dragIntoCardDuration), 1)
+		span := a.flightSpan()
+		if landingLayer != nil && landingLayer.landing != nil {
+			span = landingLayer.landing.span
+		}
+		p := min(float64(c.Now().Sub(st.externalStarted))/float64(span), 1)
 		e := flightEase(p)
 		toW, toH := float64(box.W)*s.scale, float64(box.H)*s.scale
 		if toW > 0 && toH > 0 {

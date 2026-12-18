@@ -40,12 +40,12 @@ func (a *App) hookEvents() {
 
 
 func (a *App) wantsWinDesktop() bool {
-	// The minimize-detection test must observe native minimize behavior:
-	// do not consume Win+M/Win+D or caption-button clicks.
-	return !minimizeDetectionTest && a.minimizeMode()!=minimizeOff && slices.ContainsFunc(a.displays,a.managed)
+	return a.minimizeMode() != minimizeOff && slices.ContainsFunc(a.displays, a.managed)
 }
 func (a *App) syncWinDesktop() {
-	want := a.wantsWinDesktop()
+	// In detection-test mode, let Windows process desktop shortcuts so
+	// their resulting minimize events can be observed by the event hook.
+	want := a.wantsWinDesktop() && !minimizeDetectionTest
 	if want == (a.unhookWinDesktop != nil) { return }
 	if !want { a.unhookWinDesktop(); a.unhookWinDesktop = nil; return }
 	unhook, err := winapi.HookWinDesktop(func() { post(a.clearStages) })
@@ -160,7 +160,8 @@ func (a *App) shareCalm() {
 	a.calmShared.Store(&m)
 }
 func (a *App) syncMinButton() {
-	want := a.minimizeMode()==minimizeToStrip && a.wantsWinDesktop()
+	// Do not swallow caption-button clicks during native minimize detection.
+	want := !minimizeDetectionTest && a.minimizeMode()==minimizeToStrip && a.wantsWinDesktop()
 	if want == (a.unhookMinButton != nil) { return }
 	if !want {
 		a.unhookMinButton()

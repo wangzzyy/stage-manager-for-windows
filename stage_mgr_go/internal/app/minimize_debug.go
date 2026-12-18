@@ -1,6 +1,9 @@
 package app
 
 import (
+	"sync"
+	"time"
+
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -13,6 +16,12 @@ type minimizeTestOverlay struct {
 	win  *mygo.Window
 	hwnd winapi.HWND
 	x, y int32
+
+	boundsWin  *mygo.Window
+	boundsHWND winapi.HWND
+	boundsMu   sync.Mutex
+	boundsTimer *time.Timer
+	boundsGeneration uint64
 }
 
 func newMinimizeTestOverlay(a *App) *minimizeTestOverlay {
@@ -43,6 +52,20 @@ func newMinimizeTestOverlay(a *App) *minimizeTestOverlay {
 		// Establish the final position and topmost order while still hidden.
 		winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, o.x, o.y, size, size, winapi.SwpNoActivate)
 	}
+	o.boundsWin = mygo.NewFlyout(mygo.FlyoutOptions{
+		Tray: a.tray, Hidden: true, Width: 1, Height: 1,
+		Content: ui.View(func(c *ui.Context) {
+			// A translucent cyan fill lets the actual browser hover highlight
+			// remain visible underneath while showing our computed hit rectangle.
+			c.Root().Background(ui.RGB(0, 220, 255))
+		}),
+	})
+	o.boundsHWND = winapi.HWND(o.boundsWin.NativeHandle())
+	winapi.SetLayered(o.boundsHWND)
+	winapi.SetLayeredAlpha(o.boundsHWND, 88)
+	winapi.SetExStyleBits(o.boundsHWND, winapi.WsExTransparent, 0)
+	winapi.SetTransitionsDisabled(o.boundsHWND, true)
+	winapi.SetWindowPos(o.boundsHWND, winapi.HwndTopmost, 0, 0, 1, 1, winapi.SwpNoActivate)
 	return o
 }
 
@@ -65,4 +88,31 @@ func (a *App) showMinimizeTest(h winapi.HWND) {
 	// Reveal first; diagnostics must not delay the visible marker.
 	a.minimizeTest.show()
 	debugf("MINIMIZE TEST INTERCEPTED hwnd=%x", h)
+}
+
+
+// showBounds paints the exact rectangle currently used by the minimize
+// hit-test. The translucent, click-through overlay is intentionally short
+// lived so it can be compared with the browser's native hover highlight.
+func (o *minimizeTestOverlay) showBounds(r winapi.Rect) {
+	if o == nil || o.boundsWin == nil || o.boundsHWND == 0 || r.Empty() {
+		return
+	}
+	o.boundsMu.Lock()
+	defer o.boundsMu.Unlock()
+	o.boundsGeneration++
+	generation := o.boundsGeneration
+	if o.boundsTimer != nil {
+		o.boundsTimer.Stop()
+	}
+	winapi.SetWindowPos(o.boundsHWND, winapi.HwndTopmost, r.Left, r.Top, r.W(), r.H(),
+		winapi.SwpNoActivate|winapi.SwpShowWindow)
+	o.boundsTimer = time.AfterFunc(4*time.Second, func() {
+		o.boundsMu.Lock()
+		defer o.boundsMu.Unlock()
+		if o.boundsGeneration == generation {
+			winapi.Hide(o.boundsHWND)
+			o.boundsTimer = nil
+		}
+	})
 }

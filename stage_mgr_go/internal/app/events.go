@@ -194,6 +194,10 @@ func (a *App) syncMinButton() {
 			return
 		}
 		post(func() { a.minimizeClicked(h) })
+	}, func(r winapi.Rect) {
+		if minimizeDetectionTest && a.minimizeTest != nil {
+			a.minimizeTest.showBounds(r)
+		}
 	})
 	if err != nil { log.Println("stagebar: taking the minimize button:",err); return }
 	a.unhookMinButton = unhook

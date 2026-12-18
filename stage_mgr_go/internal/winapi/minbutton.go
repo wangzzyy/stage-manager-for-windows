@@ -108,6 +108,7 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 var minButton struct {
 	want atomic.Pointer[func(HWND) bool]
 	fn atomic.Pointer[func(HWND)]
+	debugRect atomic.Pointer[func(Rect)]
 	taken atomic.Uintptr
 	at atomic.Pointer[Rect]
 	buttons atomic.Pointer[[]TaskbarTarget]
@@ -128,7 +129,7 @@ func onTaskbarTarget(p Point) (HWND,Rect) {
 	}
 	return 0,Rect{}
 }
-func onMinButton(p Point,want func(HWND)bool) HWND {
+func onMinButton(p Point,want func(HWND)bool, debugRect func(Rect)) HWND {
 	r,_,_:=procWindowFromPoint.Call(uintptr(*(*uint64)(unsafe.Pointer(&p))))
 	if r==0 { return 0 }
 	under:=HWND(r); root:=Root(under)
@@ -159,6 +160,9 @@ func onMinButton(p Point,want func(HWND)bool) HWND {
 	// report HTMINBUTTON for an adjacent button, so a known rectangle must win.
 	if hitButton, known, state, buttonRect, infoErr := titleBarMinButtonAt(root, p); known {
 		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v minimize=%v state=%#x contains=%v known=true err=%v", root, p, buttonRect, state, hitButton, infoErr)
+		if debugRect != nil && !buttonRect.Empty() {
+			debugRect(buttonRect)
+		}
 		if hitButton {
 			return root
 		}
@@ -181,7 +185,9 @@ var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookSt
 			minButton.taken.Store(0); minButton.at.Store(nil)
 			if want!=nil && fn!=nil {
 				if h,r:=onTaskbarTarget(m.Pt); h!=0 && (*want)(h) { minButton.at.Store(&r); minButton.taken.Store(uintptr(h)); return 1 }
-				if h:=onMinButton(m.Pt,*want); h!=0 { minButton.taken.Store(uintptr(h)); return 1 }
+				var draw func(Rect)
+				if p := minButton.debugRect.Load(); p != nil { draw = *p }
+				if h:=onMinButton(m.Pt,*want,draw); h!=0 { minButton.taken.Store(uintptr(h)); return 1 }
 			}
 		case wmLButtonUp:
 			if h:=HWND(minButton.taken.Swap(0)); h!=0 {
@@ -196,8 +202,8 @@ var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookSt
 	r,_,_:=procCallNextHookEx.Call(0,code,wParam,uintptr(unsafe.Pointer(m)))
 	return r
 })
-func HookMinButton(want func(HWND) bool, fn func(HWND)) (func(), error) {
+func HookMinButton(want func(HWND) bool, fn func(HWND), debugRect func(Rect)) (func(), error) {
 	return runHook(whMouseLL, minButtonCallback,
-		func() { minButton.taken.Store(0); minButton.want.Store(&want); minButton.fn.Store(&fn) },
-		func() { minButton.want.Store(nil); minButton.fn.Store(nil); minButton.taken.Store(0); minButton.buttons.Store(nil) })
+		func() { minButton.taken.Store(0); minButton.want.Store(&want); minButton.fn.Store(&fn); minButton.debugRect.Store(&debugRect) },
+		func() { minButton.want.Store(nil); minButton.fn.Store(nil); minButton.debugRect.Store(nil); minButton.taken.Store(0); minButton.buttons.Store(nil) })
 }

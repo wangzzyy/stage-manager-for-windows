@@ -765,6 +765,18 @@ func usesStatefulCardHandoff(state *windowDragSnapshot, continuousCorrection boo
 }
 
 func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, state *windowDragSnapshot, session *drag) {
+	a.sendDraggedToStripWithProtection(d, w, next, home, origin, cancelMove, state, session, false)
+}
+
+// sendMinimizedToStrip uses the same landing transaction as a drag, but
+// always opts into its protected handoff even for ordinary windows. A
+// minimize click has no native move loop to unwind, so it must not fall
+// through to the older unprotected parking path.
+func (a *App) sendMinimizedToStrip(d *display, w catalog.Window, next []string, home, origin winapi.Rect, state *windowDragSnapshot) {
+	a.sendDraggedToStripWithProtection(d, w, next, home, origin, false, state, nil, true)
+}
+
+func (a *App) sendDraggedToStripWithProtection(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool, state *windowDragSnapshot, session *drag, forceProtection bool) {
 	// This handoff bypasses switchStage, so snapshot the live desktop order
 	// before parking the dragged HWND. Keep the same ordering history as a
 	// normal stage departure, including ordinary-window card merges.
@@ -772,7 +784,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	// Snapped/maximized/fullscreen windows always become stateful cards,
 	// independently of the live-thumbnail setting. Their HWND-owned restore
 	// snapshot is committed with the card and replayed when that card is picked.
-	if !usesStatefulCardHandoff(state, a.settings.DWMContinuousCorrection) {
+	if !forceProtection && !usesStatefulCardHandoff(state, a.settings.DWMContinuousCorrection) {
 		a.sendDraggedToStripPreRewrite(d, w, next, home, origin, cancelMove)
 		return
 	}
@@ -904,7 +916,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		// windows use the same protected parking transaction as well: keep the
 		// real HWND out of the compositor while it is moved to its parking spot.
 		protectWindowDuringHandoff := a.settings.HideInactive &&
-			(a.settings.DWMContinuousCorrection || state != nil && state.stateful())
+			(forceProtection || a.settings.DWMContinuousCorrection || state != nil && state.stateful())
 		cloakedForHandoff := false
 		suppressLiveWindow := func(phase string) {
 			if !protectWindowDuringHandoff {

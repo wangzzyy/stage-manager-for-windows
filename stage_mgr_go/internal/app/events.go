@@ -111,6 +111,7 @@ func (a *App) onMinimizeStart(h winapi.HWND) {
 	mode:=a.minimizeMode()
 	if !a.ready || mode==minimizeOff || a.park.IsParked(h) || a.minimizing[h]!=nil { return }
 	root:=catalog.RootOwner(h)
+	if a.activeWindowHandoffs[h] != (time.Time{}) || a.activeWindowHandoffs[root] != (time.Time{}) { return }
 	for _,w:=range a.windows {
 		if w.HWND!=root { continue }
 		if d:=a.stagedOn(w);d!=nil {
@@ -230,7 +231,7 @@ func (a *App) minimizeClicked(h winapi.HWND) {
 	origin := winapi.FrameBounds(w.HWND)
 	debugf("minimize button %x (root %x): direct window-to-card handoff", h, root)
 	next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
-	a.sendDraggedToStrip(d, w, next, home, origin, false, &snapshot, nil)
+	a.sendMinimizedToStrip(d, w, next, home, origin, &snapshot)
 }
 func (a *App) liven(w catalog.Window) {
 	switch {
@@ -724,6 +725,11 @@ func (a *App) onForeground(h winapi.HWND) {
 		return
 	}
 	if len(a.minimizing) > 0 { return }
+	root := catalog.RootOwner(h)
+	if a.activeWindowHandoffs[h] != (time.Time{}) || a.activeWindowHandoffs[root] != (time.Time{}) {
+		debugf("foreground %x ignored during window-to-card handoff", h)
+		return
+	}
 	// Ignore excluded windows before changing foreground history or starting
 	// the debounce timer. Waiting until settleForeground is too late: another
 	// queued foreground/refresh event can otherwise act on the intermediate

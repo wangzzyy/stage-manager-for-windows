@@ -40,7 +40,9 @@ func (a *App) hookEvents() {
 
 
 func (a *App) wantsWinDesktop() bool {
-	return a.minimizeMode()!=minimizeOff && slices.ContainsFunc(a.displays,a.managed)
+	// The minimize-detection test must observe native minimize behavior:
+	// do not consume Win+M/Win+D or caption-button clicks.
+	return !minimizeDetectionTest && a.minimizeMode()!=minimizeOff && slices.ContainsFunc(a.displays,a.managed)
 }
 func (a *App) syncWinDesktop() {
 	want := a.wantsWinDesktop()
@@ -564,6 +566,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	}
 	switch event {
 	case winapi.EventSystemMinimizeStart:
+		if minimizeDetectionTest {
+			a.showMinimizeTest(h)
+			return
+		}
 		a.onMinimizeStart(h)
 		return
 	case winapi.EventSystemMinimizeEnd:

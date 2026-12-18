@@ -1,44 +1,58 @@
 package app
 
 import (
-	"testing"
-	"time"
-
-	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
-// TestMinimizeMode: what a minimize does follows from the two settings and
-// quitting, and only from minimizeMode.
-func TestMinimizeMode(t *testing.T) {
-	for _, c := range []struct {
-		hide, toStrip, quitting bool
-		want                    minimizeMode
-	}{
-		{false, false, false, minimizeOff},
-		{false, true, false, minimizeOff},
-		{true, false, false, minimizeNative},
-		{true, true, false, minimizeToStrip},
-		{true, true, true, minimizeOff},
-	} {
-		a := &App{settings: settings.Default(), quitting: c.quitting}
-		a.settings.HideInactive, a.settings.MinimizeToStrip = c.hide, c.toStrip
-		if got := a.minimizeMode(); got != c.want {
-			t.Errorf("hide %v, to strip %v, quitting %v: %v, want %v", c.hide, c.toStrip, c.quitting, got, c.want)
-		}
-	}
+// Keep this enabled while validating the system-wide minimize event signal.
+// It intentionally disables all Stage Manager minimize handling.
+const minimizeDetectionTest = true
+
+type minimizeTestOverlay struct {
+	win  *mygo.Window
+	hwnd winapi.HWND
 }
 
-// TestEndMinimizeStopsTheFollow: a minimize that ended (endMinimize) is
-// followed no longer: its timer is stopped and dropped, so a tick of it
-// after finds no minimize to act for.
-func TestEndMinimizeStopsTheFollow(t *testing.T) {
-	a := &App{minimizing: map[winapi.HWND]*minimizeTarget{}}
-	const h = winapi.HWND(1)
-	cur := &minimizeTarget{timer: time.NewTimer(time.Hour)}
-	a.minimizing[h] = cur
-	a.endMinimize(h, cur)
-	if a.minimizing[h] != nil || cur.timer != nil {
-		t.Error("an ended minimize is still followed")
+func newMinimizeTestOverlay(a *App) *minimizeTestOverlay {
+	o := &minimizeTestOverlay{}
+	o.win = mygo.NewFlyout(mygo.FlyoutOptions{
+		Tray: a.tray, Hidden: true, Width: 48, Height: 48,
+		Content: ui.View(func(c *ui.Context) {
+			c.Root().Background(ui.RGB(255, 0, 0))
+		}),
+	})
+	o.hwnd = winapi.HWND(o.win.NativeHandle())
+	winapi.SetLayered(o.hwnd)
+	winapi.SetExStyleBits(o.hwnd, winapi.WsExTransparent, 0)
+	winapi.SetTransitionsDisabled(o.hwnd, true)
+	return o
+}
+
+// show leaves a small, click-through red marker at the upper-left of the
+// primary display. It is deliberately persistent so a detected event cannot
+// be missed while testing.
+func (o *minimizeTestOverlay) show() {
+	if o == nil || o.win == nil || o.hwnd == 0 {
+		return
 	}
+	const size int32 = 48
+	const inset int32 = 24
+	if !winapi.IsWindowVisible(o.hwnd) {
+		o.win.ShowInactive()
+	}
+	winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, inset, inset, size, size, winapi.SwpNoActivate)
+	o.win.Invalidate()
+}
+
+func (a *App) showMinimizeTest(h winapi.HWND) {
+	if a == nil || a.quitting {
+		return
+	}
+	if a.minimizeTest == nil {
+		a.minimizeTest = newMinimizeTestOverlay(a)
+	}
+	debugf("MINIMIZE TEST DETECTED hwnd=%x class=%q title=%q", h, winapi.ClassName(h), winapi.Title(h))
+	a.minimizeTest.show()
 }

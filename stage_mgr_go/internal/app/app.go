@@ -161,6 +161,7 @@ type App struct {
 	calm map[winapi.HWND]bool
 	calmShared atomic.Pointer[map[winapi.HWND]bool]
 	unhookMinButton func()
+	minimizeTest *minimizeTestOverlay
 	unhookWinDesktop func()
 
 	displays []*display // primary first

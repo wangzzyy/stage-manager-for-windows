@@ -160,8 +160,9 @@ func (a *App) shareCalm() {
 	a.calmShared.Store(&m)
 }
 func (a *App) syncMinButton() {
-	// Do not swallow caption-button clicks during native minimize detection.
-	want := !minimizeDetectionTest && a.minimizeMode()==minimizeToStrip && a.wantsWinDesktop()
+	// Keep the caption-button interception active in test mode. The test
+	// callback shows its marker and deliberately stops before card handoff.
+	want := a.minimizeMode()==minimizeToStrip && a.wantsWinDesktop()
 	if want == (a.unhookMinButton != nil) { return }
 	if !want {
 		a.unhookMinButton()
@@ -188,7 +189,15 @@ func (a *App) syncMinButton() {
 	a.unhookMinButton = unhook
 }
 func (a *App) minimizeClicked(h winapi.HWND) {
-	// HookMinButton has already swallowed this physical click. Never turn a
+	// HookMinButton has already swallowed this physical click. In test mode,
+	// show the marker as the very first main-thread action and stop here:
+	// do not capture, park, switch stages, or start the card flight.
+	if minimizeDetectionTest {
+		debugf("MINIMIZE TEST INTERCEPTED hwnd=%x class=%q title=%q", h, winapi.ClassName(h), winapi.Title(h))
+		a.showMinimizeTest(h)
+		return
+	}
+	// Never turn a
 	// stale lookup or a mode transition into a native minimize: that would
 	// reintroduce the minimize/restore flash this path is meant to avoid.
 	if !a.ready || a.minimizeMode() != minimizeToStrip || h == 0 {

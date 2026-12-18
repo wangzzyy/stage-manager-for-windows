@@ -6,8 +6,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Keep this enabled while validating the system-wide minimize event signal.
-// It intentionally disables all Stage Manager minimize handling.
+// Keep this enabled while validating the intercepted minimize handoff boundary.
+// Caption-button clicks are swallowed, then the marker is shown without starting the handoff.
 const minimizeDetectionTest = true
 
 type minimizeTestOverlay struct {
@@ -30,19 +30,31 @@ func newMinimizeTestOverlay(a *App) *minimizeTestOverlay {
 	return o
 }
 
-// show leaves a small, click-through red marker at the upper-left of the
-// primary display. It is deliberately persistent so a detected event cannot
-// be missed while testing.
+// show leaves a small, click-through red marker at the center of the
+// primary display. Position it while hidden so its first visible frame is
+// already at the intended test location.
 func (o *minimizeTestOverlay) show() {
 	if o == nil || o.win == nil || o.hwnd == 0 {
 		return
 	}
 	const size int32 = 48
-	const inset int32 = 24
+	monitors := winapi.Monitors()
+	if len(monitors) == 0 {
+		return
+	}
+	primary := monitors[0]
+	for _, m := range monitors {
+		if m.Primary {
+			primary = m
+			break
+		}
+	}
+	x := primary.Monitor.Left + (primary.Monitor.W()-size)/2
+	y := primary.Monitor.Top + (primary.Monitor.H()-size)/2
+	winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, x, y, size, size, winapi.SwpNoActivate)
 	if !winapi.IsWindowVisible(o.hwnd) {
 		o.win.ShowInactive()
 	}
-	winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, inset, inset, size, size, winapi.SwpNoActivate)
 	o.win.Invalidate()
 }
 

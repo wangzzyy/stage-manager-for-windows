@@ -54,7 +54,10 @@ func onMinButton(p Point,want func(HWND)bool) HWND {
 	const smtoAbortIfHung=0x0002
 	lp:=uintptr(uint16(p.X))|uintptr(uint16(p.Y))<<16
 	var hit uintptr
-	if ok,_,_:=procSendMessageTimeoutW.Call(uintptr(under),wmNcHitTest,0,lp,smtoAbortIfHung,minAsk,uintptr(unsafe.Pointer(&hit))); ok==0 || hit!=htMinButton { return 0 }
+	// WindowFromPoint may return a child HWND even when the pointer is
+	// over the top-level caption. WM_NCHITTEST must be sent to that root
+	// window; asking the child reports HTCLIENT and lets native minimize run.
+	if ok,_,_:=procSendMessageTimeoutW.Call(uintptr(root),wmNcHitTest,0,lp,smtoAbortIfHung,minAsk,uintptr(unsafe.Pointer(&hit))); ok==0 || hit!=htMinButton { return 0 }
 	return root
 }
 var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookStruct) uintptr {

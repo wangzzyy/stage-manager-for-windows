@@ -174,16 +174,31 @@ func (a *App) syncMinButton() {
 	a.unhookMinButton = unhook
 }
 func (a *App) minimizeClicked(h winapi.HWND) {
-	if a.ready && a.minimizeMode()==minimizeToStrip && len(a.minimizing)==0 {
-		if w,ok:=a.listed(h);ok {
-			if d:=a.stagedOn(w);d!=nil {
-				debugf("minimize button %x: stage to the strip",h)
-				a.minimizeTo(d,minimizeNext(d,a.groupKey(w)))
+	if a.ready && a.minimizeMode() == minimizeToStrip && len(a.minimizing) == 0 {
+		if w, ok := a.listed(h); ok {
+			if d := a.stagedOn(w); d != nil {
+				// A button click is not a native minimize followed by a restore.
+				// Feed the live window directly into the same card-flight handoff
+				// used when a dragged window enters the strip. There is no native
+				// move loop to cancel and no pointer-driven card drag to continue.
+				a.fg.h = 0
+				if a.fg.timer != nil {
+					a.fg.timer.Stop()
+					a.fg.timer = nil
+				}
+				snapshot := captureWindowDragSnapshot(w.HWND)
+				home := winapi.WindowRect(w.HWND)
+				if snapshot.stateful() {
+					home = snapshot.home
+				}
+				origin := winapi.FrameBounds(w.HWND)
+				debugf("minimize button %x: direct window-to-card handoff", h)
+				a.sendDraggedToStrip(d, w, minimizeNext(d, a.groupKey(w)), home, origin, false, &snapshot, nil)
 				return
 			}
 		}
 	}
-	debugf("minimize button %x: minimize",h)
+	debugf("minimize button %x: minimize", h)
 	winapi.Minimize(h)
 }
 func (a *App) liven(w catalog.Window) {

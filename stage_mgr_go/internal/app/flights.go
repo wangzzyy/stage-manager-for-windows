@@ -357,12 +357,13 @@ func lerpPerspective(a, b float32, e float64) float32 {
 // window could not show beyond its edge. Another such window right under
 // it, under, shows the shadows apps draw in windows of their own.
 type cardLanding struct {
-	d       *display
-	key     string
-	hwnd    winapi.HWND
-	still   *ui.Bitmap
-	from    pose
-	started       time.Time
+	d        *display
+	key      string
+	hwnd     winapi.HWND
+	still    *ui.Bitmap
+	from     pose
+	span     time.Duration
+	started  time.Time
 	handoff       func(done func(bool))
 	rollback      func()
 	handoffPosted bool
@@ -1097,10 +1098,8 @@ func (f *flights) standByAll() {
 // dragIntoCard flies a captured window from its live drag position into the
 // card's current layout pose. The target is measured from the strip layout,
 // never from a fixed screen coordinate.
-// Keep the drag-to-card landing on the same spring curve as click-driven
-// flights, but use a slightly shorter duration for direct-manipulation drops.
+// Use the same spring curve and configured duration as stage-switch flights.
 // The handoff barrier still completes before this animation clock starts.
-const dragIntoCardDuration = 360 * time.Millisecond
 
 func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff func(done func(bool)), rollback func()) bool {
 	if d == nil || d.strip == nil || from.w <= 0 || from.h <= 0 {
@@ -1123,7 +1122,7 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	cs.externalAnimating = false
 	cs.externalFrom = pose{}
 	cs.externalStarted = time.Time{}
-	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff, rollback: rollback}
+	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, span: f.a.flightSpan(), handoff: handoff, rollback: rollback}
 	l.win.Invalidate()
 	l.pace.frame(l.win)
 	return true
@@ -1252,7 +1251,7 @@ func (l *layer) view(c *ui.Context) {
 			// moving frame jump straight toward the card.
 			p := 0.0
 			if landing.handoffDone {
-				p = min(float64(c.Now().Sub(landing.started))/float64(dragIntoCardDuration), 1)
+				p = min(float64(c.Now().Sub(landing.started))/float64(landing.span), 1)
 			}
 			e := flightEase(p)
 			// Use the same projected slot geometry as the strip card itself.

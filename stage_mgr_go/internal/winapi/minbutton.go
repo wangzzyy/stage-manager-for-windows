@@ -101,7 +101,9 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 		}
 		log.Printf("stagebar: minimize hook dwm-fallback-ineligible hwnd=%x style=%#x exstyle=%#x", h, style, exstyle)
 	}
-	return false, true, state, r, callErr
+	// No reliable per-button geometry was available. Let the caller
+	// fall back to WM_NCHITTEST when it reports HTMINBUTTON.
+	return false, false, state, r, callErr
 }
 var minButton struct {
 	want atomic.Pointer[func(HWND) bool]
@@ -152,19 +154,22 @@ func onMinButton(p Point,want func(HWND)bool) HWND {
 	// WindowFromPoint may return a child HWND even when the pointer is
 	// over the top-level caption. WM_NCHITTEST must be sent to that root
 	// window; asking the child reports HTCLIENT and lets native minimize run.
-	if ok!=0 && hit==htMinButton {
-		return root
-	}
-	// Chromium-style client-drawn caption controls can return HTCAPTION
-	// instead of HTMINBUTTON. Intercept only if the system-reported minimize
-	// button rectangle contains this exact click point.
-	if hitButton, sent, state, buttonRect, infoErr := titleBarMinButtonAt(root, p); sent {
-		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v minimize=%v state=%#x contains=%v err=%v", root, p, buttonRect, state, hitButton, infoErr)
+	// Validate HTMINBUTTON against the actual caption-button rectangle when
+	// Windows can provide one. Some custom/system caption implementations can
+	// report HTMINBUTTON for an adjacent button, so a known rectangle must win.
+	if hitButton, known, state, buttonRect, infoErr := titleBarMinButtonAt(root, p); known {
+		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v minimize=%v state=%#x contains=%v known=true err=%v", root, p, buttonRect, state, hitButton, infoErr)
 		if hitButton {
 			return root
 		}
+		return 0
 	} else {
-		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v sent=false err=%v", root, p, infoErr)
+		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v known=false rect=%v err=%v", root, p, buttonRect, infoErr)
+	}
+	// Fall back to the native non-client hit-test only when no reliable
+	// per-button rectangle could be obtained.
+	if ok!=0 && hit==htMinButton {
+		return root
 	}
 	return 0
 }

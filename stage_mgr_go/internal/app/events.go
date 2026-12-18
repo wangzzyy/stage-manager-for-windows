@@ -585,7 +585,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	switch event {
 	case winapi.EventSystemMinimizeStart:
 		if minimizeDetectionTest {
-			a.showMinimizeTest(h)
+			// This is a post-notification from Windows, not an interception.
+			// Do not show the test marker here: only HookMinButton may show it,
+			// so a visible marker unambiguously means the click was swallowed.
+			debugf("MINIMIZE TEST MISSED hwnd=%x class=%q title=%q iconic=%v", h, winapi.ClassName(h), winapi.Title(h), winapi.IsIconic(h))
 			return
 		}
 		a.onMinimizeStart(h)

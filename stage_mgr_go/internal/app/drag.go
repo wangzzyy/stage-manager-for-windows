@@ -1061,6 +1061,7 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			return
 		}
 		if st := a.media.still(w.HWND); st != nil && st.fly != nil && !a.media.pending[w.HWND] &&
+			!st.at.IsZero() && time.Since(st.at) < 1500*time.Millisecond &&
 			(state == nil || state.mode != windowDragMaximized || maximizedStillMatches(st, state.frame)) {
 			flightStarted = true
 			if !startFlight() {

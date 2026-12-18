@@ -109,12 +109,6 @@ func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
 }
 func (a *App) onMinimizeStart(h winapi.HWND) {
 	mode:=a.minimizeMode()
-	// In strip mode the minimize-button hook owns the interaction and
-	// starts the card flight before Windows can minimize the HWND. A
-	// WinEvent minimize notification is therefore never a second entry
-	// point: handling it here would restore the HWND and switch the whole
-	// stage while the button-click handoff is already running.
-	if mode == minimizeToStrip { return }
 	if !a.ready || mode==minimizeOff || a.park.IsParked(h) || a.minimizing[h]!=nil { return }
 	root:=catalog.RootOwner(h)
 	for _,w:=range a.windows {
@@ -249,7 +243,29 @@ func (a *App) finishMinimize(h winapi.HWND) {
 		t.timer=after(minimizePoll,func(){a.finishMinimize(h)})
 		return
 	}
-	a.endMinimize(h,t);a.refreshSoon()
+	a.endMinimize(h,t)
+	if t.mode == minimizeToStrip {
+		// The low-level mouse hook can miss a caption button (for example
+		// when Windows reports a different root HWND). Recover the one
+		// affected window through the same direct card-flight path; never
+		// run minimizeNext/switchStage for this fallback.
+		a.windows = a.cat.Windows()
+		if w, ok := a.listed(t.root); ok {
+			if d := a.stagedOn(w); d == t.d {
+				snapshot := captureWindowDragSnapshot(w.HWND)
+				home := winapi.WindowRect(w.HWND)
+				if snapshot.stateful() { home = snapshot.home }
+				origin := winapi.FrameBounds(w.HWND)
+				next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
+				debugf("minimize fallback %x: restored into single-window card handoff", w.HWND)
+				a.sendDraggedToStrip(d, w, next, home, origin, false, &snapshot, nil)
+				return
+			}
+		}
+		a.refreshSoon()
+		return
+	}
+	a.refreshSoon()
 	if next:=minimizeNext(t.d,t.app); next!=nil { a.minimizeTo(t.d,next) }
 }
 func (a *App) endMinimize(h winapi.HWND,t *minimizeTarget) {

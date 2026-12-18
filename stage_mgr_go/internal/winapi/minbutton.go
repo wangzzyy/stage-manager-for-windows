@@ -193,7 +193,7 @@ var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookSt
 			if h:=HWND(minButton.taken.Swap(0)); h!=0 {
 				at:=minButton.at.Swap(nil)
 				var still bool
-				if at!=nil { still=at.Contains(m.Pt) } else { still=want!=nil && onMinButton(m.Pt,*want)==h }
+				if at!=nil { still=at.Contains(m.Pt) } else { still=want!=nil && onMinButton(m.Pt,*want,nil)==h }
 				if fn!=nil && still { (*fn)(h) }
 				return 1
 			}

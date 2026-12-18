@@ -283,7 +283,7 @@ func (a *App) finishMinimize(h winapi.HWND) {
 				origin := winapi.FrameBounds(w.HWND)
 				next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
 				debugf("minimize fallback %x: restored into single-window card handoff", w.HWND)
-				a.sendDraggedToStrip(d, w, next, home, origin, false, &snapshot, nil)
+				a.sendMinimizedToStrip(d, w, next, home, origin, &snapshot)
 				return
 			}
 		}

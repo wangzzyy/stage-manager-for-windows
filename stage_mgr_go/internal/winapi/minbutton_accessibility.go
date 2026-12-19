@@ -66,7 +66,7 @@ func startMinButtonAccessibilityProbe() {
 				log.Printf("stagebar: caption accessibility hwnd=%x point=%v name=%q role=%#x bounds=%v", req.hwnd, req.point, name, role, bounds)
 				lower := strings.ToLower(name)
 				if role == roleSystemPushButton &&
-					(strings.Contains(lower, "minimiz") || strings.Contains(name, "最小化")) &&
+					strings.Contains(lower, "minimiz") &&
 					!bounds.Empty() && req.draw != nil {
 					req.draw(bounds)
 				}

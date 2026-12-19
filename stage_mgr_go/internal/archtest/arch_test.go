@@ -96,14 +96,20 @@ func TestLayers(t *testing.T) {
 	}
 }
 
-// TestBuildTags: every file of winapi is Windows only.
+// TestBuildTags: every file of winapi is Windows only; native ABI files
+// may narrow that platform constraint to the architecture they embed.
 func TestBuildTags(t *testing.T) {
 	for _, f := range sources(t) {
 		if f.pkg != "winapi" {
 			continue
 		}
-		if len(f.ast.Comments) == 0 || f.ast.Comments[0].List[0].Text != "//go:build windows" {
-			t.Errorf("%s: missing //go:build windows", f.path)
+		if len(f.ast.Comments) == 0 {
+			t.Errorf("%s: missing Windows build constraint", f.path)
+			continue
+		}
+		tag := f.ast.Comments[0].List[0].Text
+		if tag != "//go:build windows" && tag != "//go:build windows && amd64" {
+			t.Errorf("%s: expected a Windows-only build constraint, got %s", f.path, tag)
 		}
 	}
 }

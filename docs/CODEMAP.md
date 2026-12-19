@@ -83,7 +83,7 @@ stage_mgr_go/
 
 ## 核心数据结构
 
-- `App`（`app.go`）：`settings` / `store`、`cat`（窗口目录）、`park`（停放）、`media`（静帧与图标）、`grouping` / `restage`（窗口分组设置与逐显示器重切换）、`minimizing` / `unhookWinDesktop`（原生最小化交接与 Win+D/Win+M 钩子）、`displays`、`windows`（最近一次列出的窗口）、`busy` + `running` + `queued`（切换状态）、`drag` / `cardDrag`、`flights`、`tray`、`settingsUI`、`latest` + `checking` + `checkFailed` + `dotted`（更新检查，`update.go`）。
+- `App`（`app.go`）：`settings` / `store`、`cat`（窗口目录）、`park`（停放）、`media`（静帧与图标）、`grouping` / `restage`（窗口分组设置与逐显示器重切换）、`minimizing` / `cbtHook` / `cbtNotify`（原生最小化观察与 CBT 拦截）、`unhookWinDesktop`（Win+D/Win+M 钩子）、`displays`、`windows`（最近一次列出的窗口）、`busy` + `running` + `queued`（切换状态）、`drag` / `cardDrag`、`flights`、`tray`、`settingsUI`、`latest` + `checking` + `checkFailed` + `dotted`（更新检查，`update.go`）。
 - `display`（`app.go`）：一台显示器的 `mon`、纯逻辑模型 `model stage.Display`、`strip` 窗口、`sets`（卡片，顶在前）、`onStage`、`cards`（每张卡片的帧间状态）、`scroll`、`layout`、`landing`、`dropPoses`、以 `ov` 表示的概览。
 - `group`：一个应用在这台显示器上的窗口，按 z 序；开启 `SeparateWindows` 且应用不在 `KeepTogether` 例外名单时，每个顶层窗口各自成为一个 group，键为 `window:HWND`。`set`：一张卡片，可能包含多个一起上/下舞台的应用；`windows` 前面是每个应用的窗口，后面是其余窗口。
 - `cardState`（`stripview.go`）：卡片在帧间要记住的拖动偏移、松手去向、飞行起点（`poses`）、`tilt`/`lift`。
@@ -114,7 +114,7 @@ stage_mgr_go/
 
 ### 最小化与清空舞台
 
-`EventSystemMinimizeStart` 在窗口变成 iconic 前缓存其 HWND 分组身份。默认模式让 Windows 原生最小化到任务栏；完成后若舞台上没有其他窗口，则切回上一个舞台，否则保持舞台并在前台落到已停放窗口时激活剩余窗口。开启 `MinimizeToStrip` 后，窗口先完成原生 iconic 过渡，再收起舞台组合并切回上一个舞台；`syncCalm` 预先关闭台前窗口的 DWM 最小化动画，避免缩小动画与卡片飞行动画叠加。标题栏和任务栏按钮由独立 `HookMinButton` 鼠标钩子拦截；`aimTaskbar` 在后台用 UI Automation 更新单窗口任务栏按钮目标。等待期间 `refresh` 和前台跟随暂缓；2 秒 watchdog 防止异常窗口永久阻塞。`HookWinDesktop` 在独立低级键盘钩子线程截获 Win+D / Win+M，主线程执行 `clearStages`；空舞台不重复切换。只有 `HideInactive` 开启且至少有一个受管理显示器时才接管快捷键，关闭设置或退出时卸载。
+`EventSystemMinimizeStart` 继续服务于原生最小化模式：窗口变成 iconic 前缓存 HWND 分组身份；默认模式让 Windows 原生最小化到任务栏，完成后若舞台空了则切回上一个舞台。`MinimizeToStrip` 不再先真的最小化：`syncCBT` 为当前台前窗口所属 GUI 线程安装 `WH_CBT`，DLL 只匹配 `HCBT_MINMAX + SW_MINIMIZE`、向 message-only window 投递私有消息并在投递成功时阻止系统最小化；Go 主线程校验 HWND/token 后调用既有 `minimizeClicked` → `minimizeTo` → `switchStage` 卡片化流程，截图、DWM 缩略图和飞行动画仍走原有切换路径。重复请求由 DLL 的 pending 标记合并；若 Go 判断该请求不应卡片化，则通过一次性 pass-next 标记让内部 `SW_MINIMIZE` 穿过 CBT，避免递归。投递失败或 Hook 安装失败时 fail-open，保留 Windows 原生最小化。`scripts/cbt_hook.c` 由 CI/本地 `scripts/build-cbt-hook.ps1` 用 MSVC 编译，`cbt.go` 用 `go:embed` 嵌入 EXE，运行时释放到临时目录加载；发布包不单独携带 DLL。`HookWinDesktop` 仍在低级键盘钩子线程截获 Win+D / Win+M，主线程执行 `clearStages`；关闭设置或退出时卸载 CBT 与快捷键钩子。
 
 ### 拖动真实窗口
 

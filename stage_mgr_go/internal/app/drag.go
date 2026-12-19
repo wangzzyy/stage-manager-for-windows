@@ -716,13 +716,16 @@ func (a *App) parkCardGroupSiblings(d *display, dragged catalog.Window) {
 	key := a.groupKey(dragged)
 	for _, sibling := range a.windows {
 		if sibling.HWND == dragged.HWND || sibling.HWND == 0 ||
-			a.groupKey(sibling) != key || a.displayOf(sibling) != d ||
-			!winapi.IsWindow(sibling.HWND) || a.park.IsParked(sibling.HWND) {
+			a.groupKey(sibling) != key || !winapi.IsWindow(sibling.HWND) ||
+			a.park.IsParked(sibling.HWND) || a.displayOf(sibling) != d {
 			continue
 		}
+		home := a.home(sibling)
 		if !a.parkWindow(sibling.HWND, true) {
 			debugf("drag into card: could not park sibling HWND %v in app group %q", sibling.HWND, key)
+			continue
 		}
+		a.park.Rehome(sibling.HWND, home)
 	}
 }
 

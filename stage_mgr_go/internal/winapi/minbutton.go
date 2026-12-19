@@ -98,10 +98,18 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 			// effective caption-button hit area after DPI scaling and
 			// coordinate rounding. Add a small vertical-only tolerance;
 			// do not widen horizontally into the adjacent caption buttons.
-			slop := int32((DpiForWindow(h) + 95) / 96)
+			dpi := DpiForWindow(h)
+			slop := int32((dpi + 95) / 96)
+			// Chromium's interactive minimize target extends beyond the
+			// DWM-reported caption cluster on the outer-left and bottom
+			// edges. Expand only away from the adjacent maximize button;
+			// never extend the right edge into that neighboring button.
+			horizontalSlop := minimize.W() / 4
+			verticalSlop := int32((dpi*8 + 95) / 96)
+			minimize.Left -= horizontalSlop
 			minimize.Top -= slop
-			minimize.Bottom += slop
-			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v window=%v screen=%v buttons=%d index=%d vertical_slop=%d contains=%v", h, dwmBounds, window, minimize, count, index, slop, minimize.Contains(p))
+			minimize.Bottom += verticalSlop
+			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v window=%v screen=%v buttons=%d index=%d horizontal_slop=%d vertical_slop=%d contains=%v", h, dwmBounds, window, minimize, count, index, horizontalSlop, verticalSlop, minimize.Contains(p))
 			// This is only an estimate of one button inside DWM's whole
 			// caption-button cluster. Do not mark it as an authoritative
 			// per-button rectangle: Chromium's own WM_NCHITTEST result may

@@ -13,27 +13,50 @@ static HWND g_target_hwnd = NULL;
 static HINSTANCE g_module;
 static HHOOK g_hook;
 
-static void Trace(HWND hwnd, UINT command, BOOL blocked) {
-    char line[512];
-    POINT pt = {0, 0};
-    GetCursorPos(&pt);
+static void Trace(
+    const char *event,
+    int code,
+    HWND hwnd,
+    WPARAM wParam,
+    LPARAM lParam,
+    UINT command,
+    BOOL blocked
+) {
+    char line[768];
     _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "[CBT-BLOCK] tick=%llu pid=%lu tid=%lu hwnd=%p command=%u blocked=%u cursor=(%ld,%ld) foreground=%p\n",
-        (unsigned long long)GetTickCount64(), GetCurrentProcessId(),
-        GetCurrentThreadId(), hwnd, command, blocked, pt.x, pt.y,
-        GetForegroundWindow());
+        "[%s] tick=%llu pid=%lu tid=%lu code=%d hwnd=%p "
+        "wParam=%p lParam=%p command=%u target=%p blocked=%u\n",
+        event,
+        (unsigned long long)GetTickCount64(),
+        GetCurrentProcessId(),
+        GetCurrentThreadId(),
+        code,
+        hwnd,
+        (void *)(ULONG_PTR)wParam,
+        (void *)(ULONG_PTR)lParam,
+        command,
+        g_target_hwnd,
+        blocked);
     OutputDebugStringA(line);
 }
 
 static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam) {
+    HWND hwnd = (HWND)wParam;
+
+    // Log every callback invocation first. This distinguishes a hook that is
+    // never entered from one whose event parameters do not match our filter.
+    Trace("CBT-ENTER", code, hwnd, wParam, lParam, 0xFFFFFFFFu, FALSE);
+
     if (code == HCBT_MINMAX) {
-        HWND hwnd = (HWND)wParam;
         UINT command = (UINT)((ULONG_PTR)lParam & 0xFFFF);
+        Trace("CBT-MINMAX", code, hwnd, wParam, lParam, command, FALSE);
+
         if (command == SW_MINIMIZE && hwnd == g_target_hwnd) {
-            Trace(hwnd, command, TRUE);
+            Trace("CBT-BLOCK", code, hwnd, wParam, lParam, command, TRUE);
             return 1; // Prevent every minimize request for this exact HWND.
         }
     }
+
     return CallNextHookEx(NULL, code, wParam, lParam);
 }
 

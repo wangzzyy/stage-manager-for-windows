@@ -22,7 +22,10 @@ type oleVariant struct {
 	Reserved1 uint16
 	Reserved2 uint16
 	Reserved3 uint16
-	Value uintptr
+	// VARIANT's union is 16 bytes on 64-bit Windows and 8 bytes on
+	// 32-bit Windows. Keep the full ABI-sized union: OLEACC writes a
+	// complete VARIANT to these output parameters.
+	Value [2]uintptr
 }
 
 type accessibleInterface struct {
@@ -151,10 +154,10 @@ func accessibleAtPoint(point Point) (string, uint32, Rect, bool) {
 		uintptr(unsafe.Pointer(&child)),
 	)
 	if int32(locHR) < 0 || bounds.Empty() {
-		return name, uint32(role.Value), Rect{}, false
+		return name, uint32(role.Value[0]), Rect{}, false
 	}
 	// accLocation returns width and height, not right and bottom.
 	bounds.Right += bounds.Left
 	bounds.Bottom += bounds.Top
-	return name, uint32(role.Value), bounds, true
+	return name, uint32(role.Value[0]), bounds, true
 }

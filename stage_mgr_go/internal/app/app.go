@@ -1542,7 +1542,6 @@ func (a *App) shutdown() {
 		delete(a.minimizing, h)
 	}
 	if a.unhookWinDesktop != nil { a.unhookWinDesktop(); a.unhookWinDesktop = nil }
-	a.syncMinButton()
 	if a.unhook != nil {
 		a.unhook()
 	}

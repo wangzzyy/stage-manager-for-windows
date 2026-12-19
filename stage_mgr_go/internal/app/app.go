@@ -9,7 +9,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
@@ -159,7 +158,6 @@ type App struct {
 	restage []*display
 	minimizing map[winapi.HWND]*minimizeTarget
 	calm map[winapi.HWND]bool
-	calmShared atomic.Pointer[map[winapi.HWND]bool]
 	cbtHook   *winapi.CBTHook
 	cbtNotify *winapi.MessageWindow
 	unhookWinDesktop func()

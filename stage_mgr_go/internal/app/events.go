@@ -150,12 +150,8 @@ func (a *App) syncCalm() {
 	for h := range want {
 		if !a.calm[h] { a.calm[h] = true; winapi.SetTransitionsDisabled(h,true) }
 	}
-	a.shareCalm()
 }
-func (a *App) shareCalm() {
-	m := maps.Clone(a.calm)
-	a.calmShared.Store(&m)
-}
+
 func (a *App) syncCBT() {
 	want := a.minimizeMode() == minimizeToStrip && a.wantsWinDesktop()
 	if !want {
@@ -236,8 +232,7 @@ func (a *App) liven(w catalog.Window) {
 	case !winapi.IsWindow(w.HWND):
 	case a.calmWanted(w):
 		a.calm[w.HWND] = true
-		a.shareCalm()
-	case !a.calm[w.HWND]:
+		case !a.calm[w.HWND]:
 		winapi.SetTransitionsDisabled(w.HWND,false)
 	}
 }

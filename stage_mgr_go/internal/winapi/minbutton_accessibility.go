@@ -37,13 +37,8 @@ type captionProbeRequest struct {
 
 var (
 	oleacc = syscall.NewLazyDLL("oleacc.dll")
-	oleaut32 = syscall.NewLazyDLL("oleaut32.dll")
-	ole32 = syscall.NewLazyDLL("ole32.dll")
 	procAccessibleObjectFromPoint = oleacc.NewProc("AccessibleObjectFromPoint")
 	procSysStringLen = oleaut32.NewProc("SysStringLen")
-	procSysFreeString = oleaut32.NewProc("SysFreeString")
-	procCoInitializeEx = ole32.NewProc("CoInitializeEx")
-	procCoUninitialize = ole32.NewProc("CoUninitialize")
 	captionProbeOnce sync.Once
 	captionProbeQueue chan captionProbeRequest
 )

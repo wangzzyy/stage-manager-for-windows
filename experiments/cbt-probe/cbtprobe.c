@@ -18,7 +18,7 @@ static HHOOK g_hook;
 static void Trace(const char *event, int code, HWND hwnd, LPARAM lParam, BOOL notified, DWORD winerr) {
     char line[640];
     _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "[%s] tick=%llu pid=%lu tid=%lu code=%d hwnd=%p lParam=%p target=%p notify=%p posted=%u winerr=%lu\n",
+        "[%s] tick=%llu pid=%lu tid=%lu code=%d hwnd=%p lParam=%p target=%p notify=%p posted=%u\n",
         event, (unsigned long long)GetTickCount64(), GetCurrentProcessId(),
         GetCurrentThreadId(), code, hwnd, (void *)(ULONG_PTR)lParam,
         g_target_hwnd, g_notify_hwnd, notified, winerr);
@@ -33,18 +33,13 @@ static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam) {
             // Queue the notification before blocking. If the host is gone,
             // UIPI rejects the message, or its queue is unavailable, fail
             // open and let Windows perform the native minimize operation.
-            BOOL posted = FALSE;
-            DWORD winerr = ERROR_INVALID_WINDOW_HANDLE;
-            if (g_notify_hwnd) {
-                SetLastError(ERROR_SUCCESS);
-                posted = PostMessageW(g_notify_hwnd, WM_CBT_PROBE_NOTIFY,
+            BOOL posted = g_notify_hwnd &&
+                PostMessageW(g_notify_hwnd, WM_CBT_PROBE_NOTIFY,
                     (WPARAM)command, (LPARAM)hwnd);
-                winerr = posted ? ERROR_SUCCESS : GetLastError();
-            }
             Trace(posted ? "CBT-NOTIFY-POSTED" : "CBT-NOTIFY-FAILED",
-                code, hwnd, lParam, posted, winerr);
+                code, hwnd, lParam, posted);
             if (posted) {
-                Trace("CBT-BLOCK", code, hwnd, lParam, TRUE, ERROR_SUCCESS);
+                Trace("CBT-BLOCK", code, hwnd, lParam, TRUE);
                 return 1;
             }
         }

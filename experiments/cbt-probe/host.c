@@ -59,6 +59,17 @@ int wmain(int argc, wchar_t **argv) {
         return 4;
     }
 
+    // UIPI blocks many cross-integrity-level window messages by default.
+    // Allow only this probe's private notification on this one message-only
+    // window; do not weaken the process-wide message filter.
+    SetLastError(ERROR_SUCCESS);
+    BOOL filterAllowed = ChangeWindowMessageFilterEx(
+        notify, WM_CBT_PROBE_NOTIFY, MSGFLT_ALLOW, NULL);
+    DWORD filterError = filterAllowed ? ERROR_SUCCESS : GetLastError();
+    wprintf(L"UIPI message filter: allowed=%u error=%lu message=0x%04X hwnd=%p\\n",
+        filterAllowed, filterError, WM_CBT_PROBE_NOTIFY, notify);
+    fflush(stdout);
+
     wchar_t path[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (!n || n >= MAX_PATH) return 5;

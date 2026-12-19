@@ -231,7 +231,6 @@ type App struct {
 	// it shows one, and taskbar where the pointer was last over a taskbar.
 	peek    winapi.HWND
 	taskbar taskbarPoint
-	aim taskbarAim
 	// hint is the window over a hot corner (corner.go); made the first
 	// time the pointer nears one.
 	hint *cornerHint

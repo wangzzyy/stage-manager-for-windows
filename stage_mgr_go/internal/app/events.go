@@ -167,7 +167,6 @@ func (a *App) syncCBT() {
 			a.cbtNotify.Close()
 			a.cbtNotify = nil
 		}
-		a.aim = taskbarAim{}
 		return
 	}
 	if a.cbtNotify == nil {

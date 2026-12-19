@@ -3,7 +3,6 @@ package app
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
@@ -25,48 +24,10 @@ type taskbarPoint struct {
 func (a *App) watchTaskbar(cur winapi.Point) {
 	root := winapi.Root(winapi.WindowFromPoint(cur))
 	if winapi.IsTaskbar(root) {
+		// Remember the last taskbar button under the pointer for the shell's
+		// later thumbnail-peek event. Minimize interception is handled by CBT.
 		a.taskbar = taskbarPoint{tray: root, at: cur}
-		a.aimTaskbar(root)
-	} else if a.aim.tray != 0 {
-		a.aim.tray = 0
-		winapi.SetTaskbarTargets(nil)
 	}
-}
-
-type taskbarAim struct { tray winapi.HWND; at time.Time; busy bool }
-const aimEvery = 500 * time.Millisecond
-func (a *App) aimTaskbar(tray winapi.HWND) {
-	if a.unhookMinButton==nil || a.aim.busy || tray==a.aim.tray && time.Since(a.aim.at)<aimEvery { return }
-	a.aim.busy=true
-	go func(){
-		buttons,err:=winapi.TaskbarButtons(tray)
-		post(func(){
-			a.aim.busy=false
-			if a.taskbar.tray!=tray || a.unhookMinButton==nil { return }
-			if a.aim.tray!=tray && a.aim.tray!=0 { winapi.SetTaskbarTargets(nil) }
-			a.aim.tray,a.aim.at=tray,time.Now()
-			if err!=nil { debugf("taskbar buttons: %v",err); winapi.SetTaskbarTargets(nil); return }
-			winapi.SetTaskbarTargets(a.taskbarTargets(buttons))
-		})
-	}()
-}
-func (a *App) taskbarTargets(buttons []winapi.TaskbarButton) []winapi.TaskbarTarget {
-	var out []winapi.TaskbarTarget
-	for _,b:=range buttons {
-		if buttonCount(b.Name)!=1 { continue }
-		var h winapi.HWND
-		n:=0
-		for _,w:=range a.windows { if buttonOf(b,w,a.cat.Name(w)) { h,n=w.HWND,n+1 } }
-		if n==1 && a.calm[h] { out=append(out,winapi.TaskbarTarget{Rect:b.Rect,HWND:h}) }
-	}
-	return out
-}
-func buttonCount(name string) int {
-	i:=strings.LastIndex(name," - ")
-	if i<0 { return 0 }
-	n:=0
-	for _,c:=range name[i+3:] { if c<'0'||c>'9' { break }; n=n*10+int(c-'0') }
-	return n
 }
 
 // peekStart brings home the parked windows of the button whose thumbnails

@@ -167,7 +167,8 @@ func onMinButton(p Point,want func(HWND)bool, debugRect func(Rect)) HWND {
 	// Validate HTMINBUTTON against the actual caption-button rectangle when
 	// Windows can provide one. Some custom/system caption implementations can
 	// report HTMINBUTTON for an adjacent button, so a known rectangle must win.
-	if hitButton, known, state, buttonRect, infoErr := titleBarMinButtonAt(root, p); known {
+	hitButton, known, state, buttonRect, infoErr := titleBarMinButtonAt(root, p)
+	if known {
 		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v minimize=%v state=%#x contains=%v known=true err=%v", root, p, buttonRect, state, hitButton, infoErr)
 		if debugRect != nil && !buttonRect.Empty() {
 			debugRect(buttonRect)

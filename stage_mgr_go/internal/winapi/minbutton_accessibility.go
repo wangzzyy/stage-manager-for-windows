@@ -101,7 +101,7 @@ func queueMinButtonAccessibilityProbe(point Point, want func(HWND) bool, draw fu
 // accessibleAtPoint asks MSAA for the accessible object under a physical
 // screen point and returns its name, role, and exact screen bounds.
 func accessibleAtPoint(point Point) (string, uint32, Rect, bool) {
-	var object uintptr
+	var object *accessibleInterface
 	child := oleVariant{}
 	// POINT is an 8-byte value on Windows; pass its two LONG coordinates packed
 	// into the single register-sized argument used by the Win32 ABI.
@@ -111,40 +111,39 @@ func accessibleAtPoint(point Point) (string, uint32, Rect, bool) {
 		uintptr(unsafe.Pointer(&object)),
 		uintptr(unsafe.Pointer(&child)),
 	)
-	if int32(hr) < 0 || object == 0 || child.VT != vtI4 {
+	if int32(hr) < 0 || object == nil || child.VT != vtI4 {
 		return "", 0, Rect{}, false
 	}
 	defer func() {
-		v := (*accessibleInterface)(unsafe.Pointer(object)).Vtbl
-		syscall.SyscallN(v[2], object) // IUnknown::Release
+		syscall.SyscallN(object.Vtbl[2], uintptr(unsafe.Pointer(object))) // IUnknown::Release
 	}()
 
-	v := (*accessibleInterface)(unsafe.Pointer(object)).Vtbl
-	var nameBSTR uintptr
+	v := object.Vtbl
+	var nameBSTR *uint16
 	nameHR, _, _ := syscall.SyscallN(
-		v[10], object, uintptr(unsafe.Pointer(&child)), uintptr(unsafe.Pointer(&nameBSTR)),
+		v[10], uintptr(unsafe.Pointer(object)), uintptr(unsafe.Pointer(&child)), uintptr(unsafe.Pointer(&nameBSTR)),
 	)
 	if int32(nameHR) < 0 {
 		return "", 0, Rect{}, false
 	}
 	var name string
-	if nameBSTR != 0 {
-		n, _, _ := procSysStringLen.Call(nameBSTR)
+	if nameBSTR != nil {
+		n, _, _ := procSysStringLen.Call(uintptr(unsafe.Pointer(nameBSTR)))
 		if n > 0 {
-			name = syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(nameBSTR)), int(n)+1))
+			name = syscall.UTF16ToString(unsafe.Slice(nameBSTR, int(n)+1))
 		}
-		procSysFreeString.Call(nameBSTR)
+		procSysFreeString.Call(uintptr(unsafe.Pointer(nameBSTR)))
 	}
 	var role oleVariant
 	roleHR, _, _ := syscall.SyscallN(
-		v[13], object, uintptr(unsafe.Pointer(&child)), uintptr(unsafe.Pointer(&role)),
+		v[13], uintptr(unsafe.Pointer(object)), uintptr(unsafe.Pointer(&child)), uintptr(unsafe.Pointer(&role)),
 	)
 	if int32(roleHR) < 0 || role.VT != vtI4 {
 		return name, 0, Rect{}, false
 	}
 	var bounds Rect
 	locHR, _, _ := syscall.SyscallN(
-		v[22], object,
+		v[22], uintptr(unsafe.Pointer(object)),
 		uintptr(unsafe.Pointer(&bounds.Left)),
 		uintptr(unsafe.Pointer(&bounds.Top)),
 		uintptr(unsafe.Pointer(&bounds.Right)),

@@ -102,7 +102,11 @@ func titleBarMinButtonAt(h HWND, p Point) (bool, bool, uint32, Rect, error) {
 			minimize.Top -= slop
 			minimize.Bottom += slop
 			log.Printf("stagebar: minimize hook dwm-fallback hwnd=%x cluster=%v window=%v screen=%v buttons=%d index=%d vertical_slop=%d contains=%v", h, dwmBounds, window, minimize, count, index, slop, minimize.Contains(p))
-			return minimize.Contains(p), true, state, minimize, callErr
+			// This is only an estimate of one button inside DWM's whole
+			// caption-button cluster. Do not mark it as an authoritative
+			// per-button rectangle: Chromium's own WM_NCHITTEST result may
+			// identify the real minimize button outside this estimate.
+			return minimize.Contains(p), false, state, minimize, callErr
 		}
 		log.Printf("stagebar: minimize hook dwm-fallback-ineligible hwnd=%x style=%#x exstyle=%#x", h, style, exstyle)
 	}
@@ -173,11 +177,20 @@ func onMinButton(p Point,want func(HWND)bool, debugRect func(Rect)) HWND {
 		}
 		return 0
 	} else {
-		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v known=false rect=%v err=%v", root, p, buttonRect, infoErr)
+		log.Printf("stagebar: minimize hook titlebar-info hwnd=%x point=%v known=false rect=%v contains=%v err=%v", root, p, buttonRect, buttonRect.Contains(p), infoErr)
+		// Draw the DWM-derived estimate for comparison, but do not let it
+		// suppress the window's own HTMINBUTTON result.
+		if debugRect != nil && !buttonRect.Empty() {
+			debugRect(buttonRect)
+		}
 	}
-	// Fall back to the native non-client hit-test only when no reliable
-	// per-button rectangle could be obtained.
+	// An actual HTMINBUTTON result takes precedence over our approximate
+	// DWM subdivision. Keep the DWM rectangle as a fallback for Chromium
+	// builds that return HTCAPTION even over their custom minimize control.
 	if ok!=0 && hit==htMinButton {
+		return root
+	}
+	if !buttonRect.Empty() && buttonRect.Contains(p) {
 		return root
 	}
 	return 0

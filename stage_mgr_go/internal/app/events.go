@@ -220,7 +220,7 @@ func (a *App) minimizeClicked(h winapi.HWND) {
 	if a.ready && a.minimizeMode()==minimizeToStrip && len(a.minimizing)==0 {
 		if w,ok:=a.listed(h);ok {
 			if d:=a.stagedOn(w);d!=nil {
-				debugf("minimize button %x: stage to the strip",h)
+				debugf("minimize request %x: stage to the strip", h)
 				a.minimizeTo(d,minimizeNext(d,a.groupKey(w)))
 				return
 			}

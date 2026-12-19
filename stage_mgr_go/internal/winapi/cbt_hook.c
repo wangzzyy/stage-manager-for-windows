@@ -8,6 +8,7 @@ typedef struct CbtTarget {
     volatile LONG_PTR notify;
     volatile LONG64 token;
     volatile LONG bypass;
+    volatile LONG pending;
 } CbtTarget;
 #pragma section(".shared", read, write, shared)
 __declspec(allocate(".shared")) static CbtTarget g_targets[CBT_TARGET_CAPACITY] = { 0 };
@@ -37,6 +38,7 @@ __declspec(dllexport) BOOL WINAPI CbtSetTarget(DWORD thread_id, HWND hwnd, HWND 
     InterlockedExchangePointer((PVOID volatile *)&target->notify, notify);
     InterlockedExchange64(&target->token, (LONG64)token);
     InterlockedExchange(&target->bypass, 0);
+    InterlockedExchange(&target->pending, 0);
     InterlockedExchange(&target->thread_id, (LONG)thread_id);
     return TRUE;
 }
@@ -51,6 +53,7 @@ __declspec(dllexport) BOOL WINAPI CbtClearTarget(DWORD thread_id, HWND hwnd) {
         InterlockedExchangePointer((PVOID volatile *)&target->notify, NULL);
         InterlockedExchange64(&target->token, 0);
         InterlockedExchange(&target->bypass, 0);
+        InterlockedExchange(&target->pending, 0);
         return TRUE;
     }
     return FALSE;
@@ -61,7 +64,7 @@ __declspec(dllexport) BOOL WINAPI CbtPassNext(HWND hwnd) {
         CbtTarget *target = &g_targets[i];
         if (!InterlockedCompareExchange(&target->thread_id, 0, 0)) continue;
         HWND current_hwnd = (HWND)InterlockedCompareExchangePointer((PVOID volatile *)&target->hwnd, NULL, NULL);
-        if (current_hwnd == hwnd) { InterlockedIncrement(&target->bypass); return TRUE; }
+        if (current_hwnd == hwnd) { InterlockedExchange(&target->pending, 0); InterlockedIncrement(&target->bypass); return TRUE; }
     }
     return FALSE;
 }
@@ -78,10 +81,12 @@ __declspec(dllexport) LRESULT CALLBACK CbtHookProc(int code, WPARAM wParam, LPAR
                 HWND current_hwnd = (HWND)InterlockedCompareExchangePointer((PVOID volatile *)&target->hwnd, NULL, NULL);
                 if (current_hwnd != root) continue;
                 if (ConsumeBypass(target)) break;
+                if (InterlockedCompareExchange(&target->pending, 1, 0) != 0) return 1;
                 HWND notify = (HWND)InterlockedCompareExchangePointer((PVOID volatile *)&target->notify, NULL, NULL);
                 ULONG_PTR token = (ULONG_PTR)InterlockedCompareExchange64(&target->token, 0, 0);
                 if (notify && token && PostMessageW(notify, WM_CBT_MINIMIZE_NOTIFY, (WPARAM)root, (LPARAM)token))
                     return 1;
+                InterlockedExchange(&target->pending, 0);
                 break;
             }
         }

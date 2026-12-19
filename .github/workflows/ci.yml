@@ -55,7 +55,7 @@ jobs:
         run: |
           $version = (Get-Content mygo.json -Raw | ConvertFrom-Json).version
           $file = (Get-Content ../.version -Raw).Trim([char]0xFEFF).Trim()
-          if ($version -notmatch '^\\d+\\.\\d+\\.\\d+$') {
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
             throw "mygo.json version '$version' must use MAJOR.MINOR.PATCH."
           }
           if ($file -ne $version) {
@@ -68,7 +68,7 @@ jobs:
             }
           }
           if ($env:PUBLISH_TAG) {
-            if ($env:PUBLISH_TAG -notmatch '^v?\\d+\\.\\d+\\.\\d+$') {
+            if ($env:PUBLISH_TAG -notmatch '^v?\d+\.\d+\.\d+$') {
               throw "publish_tag '$($env:PUBLISH_TAG)' must use MAJOR.MINOR.PATCH, optionally prefixed with v."
             }
             $tag = $env:PUBLISH_TAG -replace '^v', ''

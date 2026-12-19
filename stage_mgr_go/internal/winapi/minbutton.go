@@ -13,6 +13,7 @@ const (
 	whMouseLL = 14
 	wmLButtonDown = 0x0201
 	wmLButtonUp = 0x0202
+	wmMouseMove = 0x0200
 	wmNcHitTest = 0x0084
 	wmGetTitleBarInfoEx = 0x033F
 	dwmwaCaptionButtonBounds = 5
@@ -202,6 +203,12 @@ var minButtonCallback=syscall.NewCallback(func(code,wParam uintptr,m *msllHookSt
 	if int32(code)==hcAction && m.Flags&llmhfInjected==0 {
 		want,fn:=minButton.want.Load(),minButton.fn.Load()
 		switch wParam {
+		case wmMouseMove:
+			if want != nil {
+				var draw func(Rect)
+				if p := minButton.debugRect.Load(); p != nil { draw = *p }
+				queueMinButtonAccessibilityProbe(m.Pt, *want, draw)
+			}
 		case wmLButtonDown:
 			minButton.taken.Store(0); minButton.at.Store(nil)
 			if want!=nil && fn!=nil {

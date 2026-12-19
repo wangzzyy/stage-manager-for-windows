@@ -83,7 +83,7 @@ internal/
 
 要改代码先读 [../docs/CODEMAP.md](../docs/CODEMAP.md)：那里有逐文件的符号表、核心数据结构、一次切换/一次拖动/概览/舞台窗口列表/检查更新的完整流程，以及“想改什么该动哪里”的对照表。
 
-**线程模型。** 所有状态只在 MyGo 主线程上读写：WinEvent 钩子在主线程安装、在主线程回调；定时器、截图 goroutine 的结果都通过 `mygo.RunOnMain` 回到主线程。截图（`PrintWindow` 会等目标应用自己绘制）只在 goroutine 里做，并有超时，卡死的应用不会拖住切换。Win+Tab / Win+D / Win+M 的低级键盘钩子在独立线程跑消息循环。`WH_CBT` 的原生 DLL 回调在目标 GUI 线程中执行，只匹配 `HCBT_MINMAX` 并 `PostMessage` 到主线程的 message-only window；绝不在回调里调用 Go、截图或等待。Go 主线程校验通知后才进入舞台切换。DLL 源码由 MSVC 单独编译并通过 `go:embed` 嵌入 EXE，运行时释放到临时目录加载，发行包不单独携带 DLL。
+**线程模型。** 所有状态只在 MyGo 主线程上读写：WinEvent 钩子在主线程安装、在主线程回调；定时器、截图 goroutine 的结果都通过 `mygo.RunOnMain` 回到主线程。截图（`PrintWindow` 会等目标应用自己绘制）只在 goroutine 里做，并有超时，卡死的应用不会拖住切换。Win+Tab / Win+D / Win+M 的低级键盘钩子在独立线程跑消息循环。`WH_CBT` 的原生 DLL 回调由 Windows 根据目标进程位数在目标进程或安装线程中执行，只匹配 `HCBT_MINMAX` 并 `PostMessage` 到主线程的 message-only window；绝不在回调里调用 Go、截图或等待。Go 主线程校验通知后才进入舞台切换。DLL 源码由 MSVC 单独编译并通过 `go:embed` 嵌入 EXE，运行时释放到临时目录加载，发行包不单独携带 DLL。
 
 **看门狗。** 一个后台 goroutine 每 2 秒确认主线程是否响应。若 5 秒无响应，它直接按磁盘上的停放日志把所有停放的窗口放回桌面（不经过主线程），并把所有 goroutine 的堆栈写到数据目录的 `hang-*.log`；主线程恢复后，Stage Manager for Windows 会按当前舞台重新收起该收的窗口。
 

@@ -17,6 +17,10 @@ var cbtHookDLL []byte
 
 const whCBT = 5
 
+// CBTHook manages one WH_CBT hook per target GUI thread. Windows executes
+// its native callback in the target process when bitness matches, or on the
+// installing thread for a cross-bitness target. The callback never calls Go;
+// it only posts a private message to the Stage Manager message-only window.
 type CBTHook struct {
 	mu       sync.Mutex
 	module   uintptr

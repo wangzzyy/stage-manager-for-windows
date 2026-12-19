@@ -308,6 +308,9 @@ func (a *App) windowMovedLegacyOrdinary(h winapi.HWND) {
 // sampled rectangle, then reveal it. The card flight starts from a single
 // active-window capture and owns the visible transition.
 func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []string, home, origin winapi.Rect) {
+	// This legacy entry point bypasses sendDraggedToStrip, so capture the
+	// live order here before any member of the app group is parked.
+	a.captureStageZOrder(d)
 	debugf("%q prepared for legacy ordinary-window card handoff", w.Title)
 	handoff := func(done func(bool)) {
 		if a.handoffHidden == nil {
@@ -344,6 +347,8 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 		if !parked {
 			winapi.Position(w.HWND, 0, home.Left, home.Top, 0, 0,
 				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+		} else {
+			a.parkCardGroupSiblings(d, w)
 		}
 		winapi.ShowNoActivate(w.HWND)
 		winapi.DwmFlush()
@@ -701,6 +706,26 @@ func (a *App) beginDraggedStripDrop(g *drag, d *display) bool {
 	return true
 }
 
+// parkCardGroupSiblings hides the other live windows represented by the
+// same card. The dragged HWND alone owns the landing animation; siblings
+// keep their own parking homes and the z-order captured before the handoff.
+func (a *App) parkCardGroupSiblings(d *display, dragged catalog.Window) {
+	if a == nil || d == nil || a.park == nil || !a.settings.HideInactive {
+		return
+	}
+	key := a.groupKey(dragged)
+	for _, sibling := range a.windows {
+		if sibling.HWND == dragged.HWND || sibling.HWND == 0 ||
+			a.groupKey(sibling) != key || a.displayOf(sibling) != d ||
+			!winapi.IsWindow(sibling.HWND) || a.park.IsParked(sibling.HWND) {
+			continue
+		}
+		if !a.parkWindow(sibling.HWND, true) {
+			debugf("drag into card: could not park sibling HWND %v in app group %q", sibling.HWND, key)
+		}
+	}
+}
+
 // leave lets display d go of the app of window w, just moved off it, at
 // once rather than once its stage settles, unless a window of the app
 // stays there: should the stage be left empty, the one before comes back.
@@ -845,6 +870,8 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				if a.settings.HideInactive {
 					debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
 				}
+			} else {
+				a.parkCardGroupSiblings(d, w)
 			}
 			if state != nil && state.stateful() && !parked && a.park != nil {
 				a.park.RememberRestoreState(w.HWND, home, state.parkingState())
@@ -1169,6 +1196,8 @@ func (a *App) sendDraggedToStripPreRewrite(d *display, w catalog.Window, next []
 			if a.settings.HideInactive {
 				debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
 			}
+		} else {
+			a.parkCardGroupSiblings(d, w)
 		}
 		done(true)
 	}

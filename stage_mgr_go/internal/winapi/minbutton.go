@@ -151,6 +151,12 @@ func onMinButton(p Point,want func(HWND)bool, debugRect func(Rect)) HWND {
 	}
 	const smtoAbortIfHung=0x0002
 	lp:=uintptr(uint16(p.X))|uintptr(uint16(p.Y))<<16
+	// Diagnostic probe: ask DWM directly for its non-client hit-test result.
+	// This is intentionally not used for interception until verified against
+	// real custom-frame windows (the documented caller is the target WndProc).
+	var dwmHit uintptr
+	dwmHandled, _, dwmErr := procDwmDefWindowProc.Call(uintptr(root), wmNcHitTest, 0, lp, uintptr(unsafe.Pointer(&dwmHit)))
+	log.Printf("stagebar: minimize hook dwm-def-window-proc hwnd=%x point=%v handled=%v hit=%d err=%v", root, p, dwmHandled != 0, dwmHit, dwmErr)
 	var hit uintptr
 	ok,_,callErr:=procSendMessageTimeoutW.Call(uintptr(root),wmNcHitTest,0,lp,smtoAbortIfHung,minAsk,uintptr(unsafe.Pointer(&hit)))
 	log.Printf("stagebar: minimize hook hit-test hwnd=%x class=%q point=%v rect=%v dpi=%d band=%d ok=%v hit=%d err=%v", root, ClassName(root), p, wr, DpiForWindow(root), band, ok!=0, hit, callErr)

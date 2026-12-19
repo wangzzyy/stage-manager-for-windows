@@ -80,6 +80,7 @@ var (
 	procSetStretchBltMode  = gdi32.NewProc("SetStretchBltMode")
 	procSetBrushOrgEx      = gdi32.NewProc("SetBrushOrgEx")
 
+	procDwmDefWindowProc       = dwmapi.NewProc("DwmDefWindowProc")
 	procDwmGetWindowAttribute = dwmapi.NewProc("DwmGetWindowAttribute")
 	procDwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
 	procDwmFlush              = dwmapi.NewProc("DwmFlush")

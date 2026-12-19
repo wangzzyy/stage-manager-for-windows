@@ -83,6 +83,11 @@ jobs:
             }
           }
 
+      - name: Build temporary CBT diagnostic probe
+        working-directory: .
+        shell: pwsh
+        run: ./experiments/cbt-probe/build.ps1
+
       - name: Build
         run: go build ./...
 
@@ -103,6 +108,13 @@ jobs:
         run: |
           Get-Content mygo.json
           Get-ChildItem build/windows-amd64 | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Temporary-WH-CBT-probe
+          path: experiments/cbt-probe/dist/*
+          if-no-files-found: error
+          retention-days: 3
 
       - uses: actions/upload-artifact@v7
         with:

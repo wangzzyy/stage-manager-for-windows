@@ -32,7 +32,7 @@ internal/app                应用本体，全部状态只在 MyGo 主线程
 | `stage` / `settings` / `i18n` / `update` | 纯逻辑，可单测 | 碰 `winapi`、碰 `HWND` |
 | `app` | 组合上面全部，跑 MyGo | 把 Win32 细节散落到 UI 绘制里 |
 
-除 MyGo 和 `golang.org/x/image` 外不引入第三方依赖，不用 cgo。Windows 专用文件带 `//go:build windows`。
+除 MyGo 和 `golang.org/x/image` 外不引入第三方依赖，不用 cgo。Windows 专用文件带 `//go:build windows`；仅限特定架构的文件可使用更窄约束（如 `windows && amd64`）。
 
 ## 目录
 

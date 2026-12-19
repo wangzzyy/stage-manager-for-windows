@@ -2,7 +2,7 @@
 
 在 Windows 10/11 上实现 macOS“台前调度”：你正在用的应用留在中间的舞台上，其他应用按应用分组，收进屏幕左侧（可按显示器改到右侧）的侧边栏。**每台显示器都有自己的舞台和侧边栏。**
 
-用 [MyGo](https://github.com/egoist/mygo) 写成，纯 Go、无 cgo、无 WebView2。界面由 MyGo 原生 UI（Direct3D 11）绘制，与系统交互的部分直接调用 Win32。
+主体使用 [MyGo](https://github.com/egoist/mygo) 和 Go 实现，无 cgo、无 WebView2。界面由 MyGo 原生 UI（Direct3D 11）绘制；最小化拦截使用小型原生 WH_CBT DLL，由构建脚本编译并嵌入 EXE，不作为独立发行文件。
 
 ## 它是怎么工作的
 

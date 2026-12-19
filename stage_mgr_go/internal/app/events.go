@@ -19,7 +19,7 @@ import (
 func (a *App) syncHooks() {
 	a.syncWinTab()
 	a.syncWinDesktop()
-	a.syncMinButton()
+	a.syncCBT()
 }
 
 func (a *App) hookEvents() {
@@ -156,23 +156,66 @@ func (a *App) shareCalm() {
 	m := maps.Clone(a.calm)
 	a.calmShared.Store(&m)
 }
-func (a *App) syncMinButton() {
-	want := a.minimizeMode()==minimizeToStrip && a.wantsWinDesktop()
-	if want == (a.unhookMinButton != nil) { return }
+func (a *App) syncCBT() {
+	want := a.minimizeMode() == minimizeToStrip && a.wantsWinDesktop()
 	if !want {
-		a.unhookMinButton()
-		a.unhookMinButton = nil
+		if a.cbtHook != nil {
+			a.cbtHook.Close()
+			a.cbtHook = nil
+		}
+		if a.cbtNotify != nil {
+			a.cbtNotify.Close()
+			a.cbtNotify = nil
+		}
 		a.aim = taskbarAim{}
 		return
 	}
-	calm := func(h winapi.HWND) bool {
-		m := a.calmShared.Load()
-		return m != nil && (*m)[h]
+	if a.cbtNotify == nil {
+		notify, err := winapi.NewMessageWindow(func(msg uint32, wParam, lParam uintptr) bool {
+			if msg != winapi.MessageCBTMinimize {
+				return false
+			}
+			h := winapi.HWND(wParam)
+			if !winapi.IsWindow(h) {
+				return true
+			}
+			if a.cbtHook == nil || !a.cbtHook.Valid(h, lParam) {
+				if a.cbtHook != nil {
+					_ = a.cbtHook.AllowNext(h)
+				}
+				winapi.Minimize(h)
+				return true
+			}
+			a.minimizeClicked(h)
+			return true
+		})
+		if err != nil {
+			log.Println("stagebar: creating CBT notification window:", err)
+			return
+		}
+		a.cbtNotify = notify
 	}
-	unhook, err := winapi.HookMinButton(calm, func(h winapi.HWND) { post(func() { a.minimizeClicked(h) }) })
-	if err != nil { log.Println("stagebar: taking the minimize button:",err); return }
-	a.unhookMinButton = unhook
+	if a.cbtHook == nil {
+		hook, err := winapi.NewCBTHook(a.cbtNotify.Handle())
+		if err != nil {
+			log.Println("stagebar: loading CBT minimize hook:", err)
+			a.cbtNotify.Close()
+			a.cbtNotify = nil
+			return
+		}
+		a.cbtHook = hook
+	}
+	var targets []winapi.HWND
+	for _, w := range a.windows {
+		if a.calmWanted(w) && !a.park.IsParked(w.HWND) {
+			targets = append(targets, w.HWND)
+		}
+	}
+	if err := a.cbtHook.SyncTargets(targets); err != nil {
+		log.Println("stagebar: updating CBT minimize targets:", err)
+	}
 }
+
 func (a *App) minimizeClicked(h winapi.HWND) {
 	if a.ready && a.minimizeMode()==minimizeToStrip && len(a.minimizing)==0 {
 		if w,ok:=a.listed(h);ok {
@@ -183,7 +226,10 @@ func (a *App) minimizeClicked(h winapi.HWND) {
 			}
 		}
 	}
-	debugf("minimize button %x: minimize",h)
+	debugf("minimize request %x: native minimize", h)
+	if a.cbtHook != nil {
+		_ = a.cbtHook.AllowNext(h)
+	}
 	winapi.Minimize(h)
 }
 func (a *App) liven(w catalog.Window) {

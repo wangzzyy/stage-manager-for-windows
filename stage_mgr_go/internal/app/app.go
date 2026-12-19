@@ -160,7 +160,8 @@ type App struct {
 	minimizing map[winapi.HWND]*minimizeTarget
 	calm map[winapi.HWND]bool
 	calmShared atomic.Pointer[map[winapi.HWND]bool]
-	unhookMinButton func()
+	cbtHook   *winapi.CBTHook
+	cbtNotify *winapi.MessageWindow
 	unhookWinDesktop func()
 
 	displays []*display // primary first
@@ -1201,6 +1202,7 @@ func (a *App) refresh() {
 		debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
 	}
 	a.syncCalm()
+	a.syncCBT()
 	if len(want) > 0 {
 		a.media.capture(want, false, false, 3*time.Second, a.redraw)
 	}

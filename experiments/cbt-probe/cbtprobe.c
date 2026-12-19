@@ -15,13 +15,13 @@ static HWND g_notify_hwnd = NULL;
 static HINSTANCE g_module;
 static HHOOK g_hook;
 
-static void Trace(const char *event, int code, HWND hwnd, LPARAM lParam, BOOL notified) {
+static void Trace(const char *event, int code, HWND hwnd, LPARAM lParam, BOOL notified, DWORD winerr) {
     char line[640];
     _snprintf_s(line, sizeof(line), _TRUNCATE,
         "[%s] tick=%llu pid=%lu tid=%lu code=%d hwnd=%p lParam=%p target=%p notify=%p posted=%u\n",
         event, (unsigned long long)GetTickCount64(), GetCurrentProcessId(),
         GetCurrentThreadId(), code, hwnd, (void *)(ULONG_PTR)lParam,
-        g_target_hwnd, g_notify_hwnd, notified);
+        g_target_hwnd, g_notify_hwnd, notified, winerr);
     OutputDebugStringA(line);
 }
 

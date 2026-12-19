@@ -24,7 +24,6 @@ permissions:
   contents: read
 
 concurrency:
-  # A tag names one release: let it finish. Pushes to a branch may cancel.
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
@@ -45,7 +44,6 @@ jobs:
           go-version-file: stage_mgr_go/go.mod
           cache-dependency-path: stage_mgr_go/go.sum
 
-      # Keep the app's embedded version, updater version, and release tag aligned.
       - name: Check versions and manual release target
         shell: pwsh
         env:
@@ -57,7 +55,7 @@ jobs:
         run: |
           $version = (Get-Content mygo.json -Raw | ConvertFrom-Json).version
           $file = (Get-Content ../.version -Raw).Trim([char]0xFEFF).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+          if ($version -notmatch '^\\d+\\.\\d+\\.\\d+$') {
             throw "mygo.json version '$version' must use MAJOR.MINOR.PATCH."
           }
           if ($file -ne $version) {
@@ -70,7 +68,7 @@ jobs:
             }
           }
           if ($env:PUBLISH_TAG) {
-            if ($env:PUBLISH_TAG -notmatch '^v?\d+\.\d+\.\d+$') {
+            if ($env:PUBLISH_TAG -notmatch '^v?\\d+\\.\\d+\\.\\d+$') {
               throw "publish_tag '$($env:PUBLISH_TAG)' must use MAJOR.MINOR.PATCH, optionally prefixed with v."
             }
             $tag = $env:PUBLISH_TAG -replace '^v', ''
@@ -104,6 +102,21 @@ jobs:
           Get-Content mygo.json
           Get-ChildItem build/windows-amd64 | Format-Table Name, Length
 
+      # This probe is deliberately isolated from the shipped application. It is
+      # a temporary experiment artifact and is never included in release assets.
+      - name: Build temporary WH_CBT probe
+        shell: pwsh
+        run: |
+          & ../experiments/cbt-probe/build.ps1 -OutputDirectory "$env:RUNNER_TEMP\\cbt-probe"
+          if ($LASTEXITCODE -ne 0) { throw "CBT probe build failed with exit code $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Temporary-WH-CBT-probe
+          path: ${{ runner.temp }}/cbt-probe/*
+          if-no-files-found: error
+          retention-days: 3
+
       - uses: actions/upload-artifact@v7
         with:
           name: StageManagerForWindows-windows-amd64
@@ -129,6 +142,7 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
+          name: StageManagerForWindows-windows-amd64
           path: assets
 
       - name: Name the assets as earlier releases do
@@ -141,7 +155,7 @@ jobs:
           [ -n "$tag" ] || tag="$REF_NAME"
           version="${tag#v}"
           mv assets/StageManagerForWindows.exe "assets/StageManagerForWindows.${version}.amd64.exe"
-          mv "assets/stagemanagerforwindows-setup-${version}-amd64.exe" \
+          mv "assets/stagemanagerforwindows-setup-${version}-amd64.exe" \\
              "assets/StageManagerForWindows.Setup.${version}.amd64.exe"
           {
             echo "RELEASE_TAG=$tag"
@@ -157,9 +171,9 @@ jobs:
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" assets/*.exe --clobber
           elif [ -f "release-notes/$RELEASE_VERSION.md" ]; then
-            gh release create "$RELEASE_TAG" assets/*.exe \
+            gh release create "$RELEASE_TAG" assets/*.exe \\
               --title "$RELEASE_VERSION" --notes-file "release-notes/$RELEASE_VERSION.md"
           else
-            gh release create "$RELEASE_TAG" assets/*.exe \
+            gh release create "$RELEASE_TAG" assets/*.exe \\
               --title "$RELEASE_VERSION" --generate-notes
           fi

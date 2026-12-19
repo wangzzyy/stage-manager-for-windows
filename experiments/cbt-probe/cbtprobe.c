@@ -2,9 +2,6 @@
 #include <windows.h>
 #include <stdio.h>
 
-#define HCBT_MINMAX 1
-#define SW_MINIMIZE 6
-
 // Writable DLL data section is shared by the injector and the target process.
 // This lets the injected CBT callback identify the exact managed HWND without
 // synchronous IPC or calling back into the Stage Manager process.

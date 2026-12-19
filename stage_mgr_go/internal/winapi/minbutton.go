@@ -136,10 +136,12 @@ func onMinButton(p Point,want func(HWND)bool, debugRect func(Rect)) HWND {
 	if root==0 { return 0 }
 	wr:=WindowRect(root)
 	band:=int32(minBand*DpiForWindow(root)/96)
-	// Only diagnose clicks in the caption's right half. This keeps the
-	// temporary test logging quiet while exposing why Chromium-style
-	// client-drawn caption buttons are not being intercepted.
-	if p.Y<wr.Top || p.Y>=wr.Top+band || p.X<wr.Left+wr.W()/2 || p.X>=wr.Right {
+	// Caption controls are not guaranteed to be on the right: RTL layouts
+	// place the system buttons on the left, and custom frames may use a
+	// different horizontal arrangement. Restrict the probe to the top
+	// caption band, then let the window's own hit-test and button geometry
+	// decide whether this is specifically its minimize control.
+	if p.Y < wr.Top || p.Y >= wr.Top+band || p.X < wr.Left || p.X >= wr.Right {
 		return 0
 	}
 	eligible:=want(root)

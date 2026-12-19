@@ -235,8 +235,9 @@ func (a *App) liven(w catalog.Window) {
 		winapi.SetTransitionsDisabled(w.HWND,false)
 	}
 }
-// minimizeWindowToCard mirrors the single-window part of a strip drop,
-// without creating a native drag session or switching the whole stage.
+// minimizeWindowToCard removes the clicked window's app group from the
+// stage. switchStage then flies and parks every window in that group as one
+// card, while leaving all other app groups on the stage untouched.
 func (a *App) minimizeWindowToCard(d *display, w catalog.Window) {
 	if d == nil || w.HWND == 0 || !winapi.IsWindow(w.HWND) || !d.model.OnStage(a.groupKey(w)) {
 		return
@@ -246,23 +247,8 @@ func (a *App) minimizeWindowToCard(d *display, w catalog.Window) {
 		a.fg.timer.Stop()
 		a.fg.timer = nil
 	}
-	// A card represents the app group. Removing only this group's key leaves
-	// every other app on the current stage untouched.
 	next := slices.DeleteFunc(a.heading(d), func(app string) bool { return app == a.groupKey(w) })
-	home := a.home(w)
-	origin := winapi.FrameBounds(w.HWND)
-	if home.Empty() || origin.Empty() {
-		debugf("minimize request %x: cannot resolve card geometry; using native minimize", w.HWND)
-		if a.cbtHook != nil {
-			_ = a.cbtHook.AllowNext(w.HWND)
-		}
-		winapi.Minimize(w.HWND)
-		return
-	}
-	// This uses the same capture, external-card layer, flight and parking
-	// handoff as a manual strip drop. cancelMove=false because no caption
-	// move loop exists for a title-bar minimize click.
-	a.sendDraggedToStrip(d, w, next, home, origin, false, nil, nil)
+	a.switchStage(d, next, 0, false, false)
 }
 
 func (a *App) minimizeTo(d *display,next []string) {

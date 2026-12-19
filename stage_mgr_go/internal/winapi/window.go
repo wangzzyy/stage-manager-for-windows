@@ -36,7 +36,8 @@ func (r Rect) Contains(p Point) bool {
 type Point struct{ X, Y int32 }
 
 const (
-	gaRoot     = 2
+	gaRoot      = 2
+	gaRootOwner = 3
 	gwOwner    = 4
 	gwHwndPrev = 3
 	gwlStyle   = -16
@@ -392,7 +393,41 @@ type windowPlacement struct {
 	MinPosition    Point
 	MaxPosition    Point
 	NormalPosition Rect
-	Device         Rect
+}
+
+// Responsive reports whether a window answers a message within timeout.
+// Do not send synchronous messages to an unresponsive application.
+func Responsive(h HWND, timeout time.Duration) bool {
+	var result uintptr
+	r, _, _ := procSendMessageTimeoutW.Call(uintptr(h), 0, 0, 0, 0x0002,
+		uintptr(timeout.Milliseconds()), uintptr(unsafe.Pointer(&result)))
+	return r != 0
+}
+
+const moveAsk = 100 * time.Millisecond
+
+// Move moves a window without resizing or activating it. If it does not
+// answer promptly, use asynchronous positioning instead of blocking.
+func Move(h HWND, at Point) bool {
+	return Position(h, 0, at.X, at.Y, 0, 0, SwpNoSize|SwpNoZOrder|SwpNoActivate)
+}
+
+// Position changes a window's position, size or Z-order. It probes the
+// target thread first and sends the request asynchronously when the app
+// does not answer, so a hung application cannot hold the caller forever.
+// Windows has no timed SetWindowPos: an app that stops after answering the
+// probe can still delay the synchronous request.
+func Position(h, insertAfter HWND, x, y, w, ht int32, flags uint32) bool {
+	if flags&SwpAsyncWindowPos == 0 && !Responsive(h, moveAsk) {
+		flags |= SwpAsyncWindowPos
+	}
+	return SetWindowPos(h, insertAfter, x, y, w, ht, flags)
+}
+
+// MoveAsync asks Windows to position a window on its owning thread.
+func MoveAsync(h HWND, at Point) bool {
+	const flags = SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpAsyncWindowPos
+	return SetWindowPos(h, 0, at.X, at.Y, 0, 0, flags)
 }
 
 // RestoredRect returns where a minimized window goes back to, in screen

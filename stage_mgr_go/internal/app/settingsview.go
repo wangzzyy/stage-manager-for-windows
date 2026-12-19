@@ -25,26 +25,12 @@ type settingsWindow struct {
 	mode    int
 	quality int
 	// tab is the pane shown, an index into settingsIcons.
-	tab   int
-	width float64
-	icon  float64
+	tab int
+	// tilt is kept locally so its card preview can animate between steps.
 	tilt      float64
 	tiltSpeed float64
-	// spacing is the gap between cards, as the slider sets it, and
-	// cardsAt how far down the strip they sit.
-	spacing, cardsAt float64
-	// panelW and panelH size the overview's panel, as the sliders set them,
-	// and cornerW the button over a display's bottom-left corner.
-	panelW, panelH float64
-	panelOp, blur  float64
-	cornerW        float64
-	// stagedOp and stagedGray are how opaque and how gray the card of the
-	// stage is in a strip that lists it, as the sliders set them.
-	stagedOp, stagedGray float64
-	// flight is how fast windows fly, as the slider sets it.
-	flight float64
-	login  bool
-	icon0  *ui.Bitmap
+	login     bool
+	icon0     *ui.Bitmap
 	// fileIcons are the icons of the companions listed by path, by path.
 	fileIcons map[string]*ui.Bitmap
 	// notice is shown as a toast in the next frame.
@@ -108,13 +94,15 @@ func (sw *settingsWindow) load() {
 		sw.mode = 1
 	}
 	sw.quality = slices.Index(qualities, sw.s.Quality)
-	sw.width, sw.icon, sw.tilt, sw.tiltSpeed, sw.spacing = sw.s.Width, sw.s.IconScale, float64(sw.s.Tilt), sw.s.TiltSpeed, sw.s.Spacing
-	sw.cardsAt = sw.s.CardsAt
-	sw.panelW, sw.panelH = sw.s.PanelWidth, sw.s.PanelHeight
-	sw.panelOp, sw.blur = sw.s.PanelOpacity, sw.s.PanelBlur
-	sw.stagedOp, sw.stagedGray = sw.s.StagedOpacity, sw.s.StagedGray
-	sw.cornerW = sw.s.CornerWidth
-	sw.flight = sw.s.FlightSpeed
+	sw.tilt, sw.tiltSpeed = float64(sw.s.Tilt), sw.s.TiltSpeed
+}
+
+// percent labels a share as a percentage.
+func percent(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
+
+// dips labels a length in DIPs, as the words of the language put it.
+func dips(tr *i18n.Strings) func(float64) string {
+	return func(v float64) string { return fmt.Sprintf(tr.WidthValue, v) }
 }
 
 // running returns the apps on the stages and in the strips, one per
@@ -149,7 +137,7 @@ const minSettingsHeight = 420
 var qualities = []settings.Quality{settings.Low, settings.Medium, settings.High}
 
 // repo is where the project lives, for the links of the about pane.
-const repo = "https://github.com/e1roy/stage-manager-for-windows"
+const repo = update.Repo
 
 func (sw *settingsWindow) apply() {
 	sw.a.applySettings(sw.s)
@@ -612,7 +600,7 @@ func (sw *settingsWindow) generalPane(c *ui.Context, f form, tr *i18n.Strings) {
 
 func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 	t, def := f.t, settings.Default()
-	px := func(v float64) string { return fmt.Sprintf(tr.WidthValue, v) }
+	px := dips(tr)
 	f.section(c, "", func() {
 		f.row(c, tr.Mode, tr.ModeDesc, func() {
 			if ui.Segmented(c, &sw.mode, tr.Fixed, tr.Floating).Changed() {
@@ -624,9 +612,8 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 			}
 		}, option{tr.Fixed, tr.FixedDesc, sw.mode == 0}, option{tr.Floating, tr.FloatingDesc, sw.mode == 1})
 		f.row(c, tr.Width, "", func() {
-			if f.slider(c, tr, &sw.width, settings.MinWidth, settings.MaxWidth, 0, def.Width, px) {
-				sw.width = float64(int(sw.width/10+0.5) * 10)
-				sw.s.Width = sw.width
+			if f.slider(c, tr, &sw.s.Width, settings.MinWidth, settings.MaxWidth, 0, def.Width, px) {
+				sw.s = sw.s.Normalize()
 				// Reserving the band on every step makes the shell
 				// shuffle the desktop around; apply once it rests.
 				if sw.widthTimer != nil {
@@ -648,17 +635,12 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 			}
 		})
 		f.row(c, tr.Spacing, "", func() {
-			if f.slider(c, tr, &sw.spacing, 0, settings.MaxSpacing, 0, def.Spacing, px) {
-				sw.spacing = math.Round(sw.spacing)
-				sw.s.Spacing = sw.spacing
+			if f.slider(c, tr, &sw.s.Spacing, 0, settings.MaxSpacing, 0, def.Spacing, px) {
 				sw.apply()
 			}
 		})
-		pct := func(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
 		f.row(c, tr.CardsAt, tr.CardsAtTip, func() {
-			if f.slider(c, tr, &sw.cardsAt, settings.MinCardsAt, settings.MaxCardsAt, 0, def.CardsAt, pct) {
-				sw.cardsAt = math.Round(sw.cardsAt*100) / 100
-				sw.s.CardsAt = sw.cardsAt
+			if f.slider(c, tr, &sw.s.CardsAt, settings.MinCardsAt, settings.MaxCardsAt, 0, def.CardsAt, percent) {
 				sw.apply()
 			}
 		},
@@ -668,8 +650,7 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 			option{label: tr.CardsAtList, text: tr.CardsAtListDesc},
 			option{label: tr.CardsAtCrowd, text: tr.CardsAtCrowdDesc})
 		f.row(c, tr.IconSize, "", func() {
-			if f.slider(c, tr, &sw.icon, settings.MinIconScale, settings.MaxIconScale, 0, def.IconScale, pct) {
-				sw.s.IconScale = sw.icon
+			if f.slider(c, tr, &sw.s.IconScale, settings.MinIconScale, settings.MaxIconScale, 0, def.IconScale, percent) {
 				sw.apply()
 			}
 		})
@@ -732,23 +713,18 @@ func (sw *settingsWindow) stripPane(c *ui.Context, f form, tr *i18n.Strings) {
 			}
 		})
 		// The stage's own card, listed in its slot, as a ghost.
-		pct := func(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
 		f.row(c, tr.AllStages, "", func() {
 			if ui.Switch(c, &sw.s.AllStages).Changed() {
 				sw.apply()
 			}
 		})
 		f.child(c, sw.s.AllStages, tr.Opacity, "", func(f form) {
-			if f.slider(c, tr, &sw.stagedOp, settings.MinStagedOpacity, settings.MaxStagedOpacity, 0, def.StagedOpacity, pct) {
-				sw.stagedOp = math.Round(sw.stagedOp*100) / 100
-				sw.s.StagedOpacity = sw.stagedOp
+			if f.slider(c, tr, &sw.s.StagedOpacity, settings.MinStagedOpacity, settings.MaxStagedOpacity, 0, def.StagedOpacity, percent) {
 				sw.apply()
 			}
 		})
 		f.child(c, sw.s.AllStages, tr.Grayscale, "", func(f form) {
-			if f.slider(c, tr, &sw.stagedGray, 0, 1, 0, def.StagedGray, pct) {
-				sw.stagedGray = math.Round(sw.stagedGray*100) / 100
-				sw.s.StagedGray = sw.stagedGray
+			if f.slider(c, tr, &sw.s.StagedGray, 0, 1, 0, def.StagedGray, percent) {
 				sw.apply()
 			}
 		})
@@ -782,20 +758,14 @@ func (sw *settingsWindow) panelSection(c *ui.Context, f form, tr *i18n.Strings) 
 				sw.apply()
 			}
 		})
-		pct := func(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
-		px := func(v float64) string { return fmt.Sprintf(tr.WidthValue, v) }
 		f.row(c, tr.Width, "", func() {
-			if f.slider(c, tr, &sw.panelW, settings.MinPanelWidth, settings.MaxPanelWidth, 0, def.PanelWidth, pct) {
-				sw.panelW = math.Round(sw.panelW*100) / 100
-				sw.s.PanelWidth = sw.panelW
+			if f.slider(c, tr, &sw.s.PanelWidth, settings.MinPanelWidth, settings.MaxPanelWidth, 0, def.PanelWidth, percent) {
 				sw.a.showPanel()
 				sw.apply()
 			}
 		})
 		f.row(c, tr.Height, "", func() {
-			if f.slider(c, tr, &sw.panelH, settings.MinPanelHeight, settings.MaxPanelHeight, 0, def.PanelHeight, px) {
-				sw.panelH = math.Round(sw.panelH)
-				sw.s.PanelHeight = sw.panelH
+			if f.slider(c, tr, &sw.s.PanelHeight, settings.MinPanelHeight, settings.MaxPanelHeight, 0, def.PanelHeight, dips(tr)) {
 				sw.a.showPanel()
 				sw.apply()
 			}
@@ -803,9 +773,7 @@ func (sw *settingsWindow) panelSection(c *ui.Context, f form, tr *i18n.Strings) 
 		// How much of what is behind the panel shows through it, and how
 		// blurred, as the corner button joined to it shows it too.
 		f.row(c, tr.Opacity, "", func() {
-			if f.slider(c, tr, &sw.panelOp, settings.MinPanelOpacity, settings.MaxPanelOpacity, 0, def.PanelOpacity, pct) {
-				sw.panelOp = math.Round(sw.panelOp*100) / 100
-				sw.s.PanelOpacity = sw.panelOp
+			if f.slider(c, tr, &sw.s.PanelOpacity, settings.MinPanelOpacity, settings.MaxPanelOpacity, 0, def.PanelOpacity, percent) {
 				sw.a.showPanel()
 				sw.apply()
 			}
@@ -814,12 +782,10 @@ func (sw *settingsWindow) panelSection(c *ui.Context, f form, tr *i18n.Strings) 
 			if v == 0 {
 				return tr.BlurOff
 			}
-			return fmt.Sprintf(tr.WidthValue, v)
+			return dips(tr)(v)
 		}
 		f.row(c, tr.Blur, "", func() {
-			if f.slider(c, tr, &sw.blur, 0, settings.MaxPanelBlur, 0, def.PanelBlur, blur) {
-				sw.blur = math.Round(sw.blur)
-				sw.s.PanelBlur = sw.blur
+			if f.slider(c, tr, &sw.s.PanelBlur, 0, settings.MaxPanelBlur, 0, def.PanelBlur, blur) {
 				sw.a.showPanel()
 				sw.apply()
 			}
@@ -833,12 +799,9 @@ func (sw *settingsWindow) panelSection(c *ui.Context, f form, tr *i18n.Strings) 
 // pointer comes near.
 func (sw *settingsWindow) cornerSection(c *ui.Context, f form, tr *i18n.Strings) {
 	def := settings.Default()
-	px := func(v float64) string { return fmt.Sprintf(tr.WidthValue, v) }
 	f.group(c, tr.OverviewCorner, &tip{lead: tr.OverviewCornerDesc}, func() {
 		f.row(c, tr.Width, "", func() {
-			if f.slider(c, tr, &sw.cornerW, settings.MinCornerWidth, settings.MaxCornerWidth, 0, def.CornerWidth, px) {
-				sw.cornerW = math.Round(sw.cornerW)
-				sw.s.CornerWidth = sw.cornerW
+			if f.slider(c, tr, &sw.s.CornerWidth, settings.MinCornerWidth, settings.MaxCornerWidth, 0, def.CornerWidth, dips(tr)) {
 				sw.apply()
 			}
 		})
@@ -913,27 +876,33 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 				sw.apply()
 			}
 		})
-		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
-			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
-				sw.apply()
-			}
-		})
 		desc := tr.ClickDesktopDesc
 		if !sw.s.HideInactive {
 			desc = tr.ClickDesktopNeedsHide
 		}
 		f.child(c, sw.s.HideInactive, tr.ClickDesktop, desc, func(f form) {
-			if ui.Switch(c, &sw.s.ClickDesktopClears).Disabled(f.disabled).Changed() {
+			if ui.Switch(c, &sw.s.ClickDesktopClears).Disabled(f.disabled).Changed() { sw.apply() }
+		})
+		desc = tr.MinimizeToStripDesc
+		if !sw.s.HideInactive { desc = tr.ClickDesktopNeedsHide }
+		f.child(c, sw.s.HideInactive, tr.MinimizeToStrip, desc, func(f form) {
+			if ui.Switch(c, &sw.s.MinimizeToStrip).Disabled(f.disabled).Changed() { sw.apply() }
+		})
+	})
+	f.section(c, tr.Grouping, func() {
+		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
+			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
 				sw.apply()
 			}
 		})
 	})
+	sw.apps(c, f, tr, appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
+		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
+		remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }})
 	f.section(c, tr.Animation, func() {
 		f.row(c, tr.FlightSpeed, tr.FlightSpeedDesc, func() {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }
-			if f.slider(c, tr, &sw.flight, settings.MinFlightSpeed, settings.MaxFlightSpeed, 0, def.FlightSpeed, times) {
-				sw.flight = math.Round(sw.flight*10) / 10
-				sw.s.FlightSpeed = sw.flight
+			if f.slider(c, tr, &sw.s.FlightSpeed, settings.MinFlightSpeed, settings.MaxFlightSpeed, 0, def.FlightSpeed, times) {
 				sw.apply()
 			}
 		})
@@ -951,18 +920,13 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 	})
 }
 
-// companion is an entry of the companions as the list shows it: the app's
-// name and icon when one of its windows is open, else what the entry says.
-type companion struct {
-	entry, name, detail string
-	icon                *ui.Bitmap
-}
+type appItem struct { entry, name, detail string; icon *ui.Bitmap }
 
-func (sw *settingsWindow) companions(tr *i18n.Strings) []companion {
+func (sw *settingsWindow) appItems(entries []string, tr *i18n.Strings) []appItem {
 	running := sw.running()
-	var out []companion
-	for _, e := range sw.s.Companions {
-		it := companion{entry: e}
+	var out []appItem
+	for _, e := range entries {
+		it := appItem{entry: e}
 		byPath := strings.ContainsAny(e, `\/`)
 		if byPath {
 			it.name, it.detail = strings.TrimSuffix(filepath.Base(e), ".exe"), e
@@ -995,64 +959,32 @@ func (sw *settingsWindow) companions(tr *i18n.Strings) []companion {
 // apps at hand or from a file, rather than have their executables typed.
 // The button that adds one is at the head of the list, where the eye is
 // when the list is empty or long.
-func (sw *settingsWindow) companionsPane(c *ui.Context, f form, tr *i18n.Strings) {
+type appList struct { title string; tip *tip; entries []string; empty string; has func(exe string) bool; add func(exe string); remove func(entry string) }
+func (sw *settingsWindow) apps(c *ui.Context, f form, tr *i18n.Strings, l appList) {
 	t := f.t
-	add := func() {
-		ui.MenuButton(c, tr.AddCompanion, func(m *ui.Menu) {
-			for _, g := range sw.running() {
-				if exe := g.front().Exe; !sw.s.Companion(exe) && m.Item(g.name).Chosen() {
-					sw.s = sw.s.WithCompanion(exe, true)
-					sw.apply()
-				}
-			}
-			m.Separator()
-			if m.Item(tr.Browse).Chosen() {
-				sw.browseCompanion(tr)
-			}
-		})
-	}
-	f.group(c, tr.CompanionLabel, &tip{lead: tr.CompanionTip}, func() {
-		items := sw.companions(tr)
-		if len(items) == 0 {
-			ui.Text(c, tr.CompanionsEmpty).FontSize(12).TextColor(t.TextMuted).Padding(14, rowPadX)
-		}
-		for _, it := range items {
-			ui.Row(c).Key(it.entry).Padding(7, rowPadX).Gap(10).AlignItems(ui.Center).Children(func() {
-				if it.icon != nil {
-					ui.Image(c, it.icon).Size(24, 24)
-				} else {
-					ui.Box(c).Size(24, 24).Center().Children(func() {
-						ui.Icon(c, appIcon).FontSize(20).TextColor(t.TextMuted)
-					})
-				}
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-					ui.Text(c, it.name).SingleLine()
-					ui.Text(c, it.detail).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(it.detail)
-				})
-				c.Key(it.entry)
-				if ui.Button(c, "").Label(tr.Remove).Tooltip(tr.Remove).Children(func() { ui.Icon(c, removeIcon).FontSize(14) }).Clicked() {
-					sw.s.Companions = slices.DeleteFunc(slices.Clone(sw.s.Companions), func(e string) bool { return e == it.entry })
-					sw.apply()
-				}
-			})
-		}
+	add := func() { ui.MenuButton(c, tr.AddCompanion, func(m *ui.Menu) {
+		for _, g := range sw.running() { if exe := g.front().Exe; exe != "" && !l.has(exe) && m.Item(g.name).Chosen() { l.add(exe); sw.apply() } }
+		m.Separator(); if m.Item(tr.Browse).Chosen() { sw.browse(tr, l.add) }
+	}) }
+	f.group(c, l.title, l.tip, func() {
+		items := sw.appItems(l.entries, tr)
+		if len(items) == 0 { ui.Text(c, l.empty).FontSize(12).TextColor(t.TextMuted).Padding(14, rowPadX) }
+		for _, it := range items { ui.Row(c).Key(it.entry).Padding(7, rowPadX).Gap(10).AlignItems(ui.Center).Children(func() {
+			if it.icon != nil { ui.Image(c, it.icon).Size(24, 24) } else { ui.Box(c).Size(24, 24).Center().Children(func() { ui.Icon(c, appIcon).FontSize(20).TextColor(t.TextMuted) }) }
+			ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() { ui.Text(c, it.name).SingleLine(); ui.Text(c, it.detail).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(it.detail) })
+			c.Key(it.entry)
+			if ui.Button(c, "").Label(tr.Remove).Tooltip(tr.Remove).Children(func() { ui.Icon(c, removeIcon).FontSize(14) }).Clicked() { l.remove(it.entry); sw.apply() }
+		}) }
 	}, add)
 }
-
-// browseCompanion adds the program chosen in a file dialog, by its name,
-// as the menus add apps: every copy of it is one.
-func (sw *settingsWindow) browseCompanion(tr *i18n.Strings) {
+func (sw *settingsWindow) companionsPane(c *ui.Context, f form, tr *i18n.Strings) {
+	sw.apps(c, f, tr, appList{title: tr.CompanionLabel, tip: &tip{lead: tr.CompanionTip}, entries: sw.s.Companions, empty: tr.CompanionsEmpty, has: sw.s.Companion,
+		add: func(exe string) { sw.s = sw.s.WithCompanion(exe, true) },
+		remove: func(e string) { sw.s.Companions = slices.DeleteFunc(slices.Clone(sw.s.Companions), func(x string) bool { return x == e }) }})
+}
+func (sw *settingsWindow) browse(tr *i18n.Strings, add func(exe string)) {
 	opts := mygo.OpenDialogOptions{Parent: sw.win, Title: tr.AddCompanion, Filters: []mygo.FileFilter{{Name: tr.Programs, Extensions: []string{"exe"}}}}
-	go func() {
-		paths, err := mygo.Dialog.Open(opts)
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		sw.win.Update(func() {
-			sw.s = sw.s.WithCompanion(paths[0], true)
-			sw.apply()
-		})
-	}()
+	go func() { paths, err := mygo.Dialog.Open(opts); if err != nil || len(paths) == 0 { return }; sw.win.Update(func() { add(paths[0]); sw.apply() }) }()
 }
 
 // excludedPane manages the executables Stage Manager must leave alone.
@@ -1133,7 +1065,7 @@ func (sw *settingsWindow) aboutPane(c *ui.Context, f form, tr *i18n.Strings) {
 		})
 		ui.Text(c, tr.Privacy).FontSize(12).TextColor(t.TextMuted).Margin(16, 0, 0, 0)
 		ui.Row(c).Gap(6).Children(func() {
-			ui.Text(c, "© 2026 Renkai ·").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tr.Copyright).FontSize(12).TextColor(t.TextMuted)
 			ui.Link(c, tr.License, repo+"/blob/main/LICENSE").FontSize(12)
 		})
 	})

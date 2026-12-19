@@ -67,15 +67,45 @@ func (a *App) accent() (c ui.Color, outlined bool) {
 	return ringColor, true
 }
 
-type overviewPhase int
+type overviewPhase uint8
 
 const (
-	ovHidden  overviewPhase = iota
-	ovOpening               // flying out of the stage and the cards
-	ovOpen                  // spread out, waiting for the user
-	ovClosing               // flying home, or into the cards
-	ovLanding               // landed: the real windows and the cards take over
+	ovHidden overviewPhase = iota
+	ovShooting
+	ovShowing
+	ovHolding
+	ovOpening
+	ovOpen
+	ovClosing
+	ovLanding
+	ovLanded
 )
+
+var overviewNext = map[overviewPhase]map[overviewPhase]bool{
+	ovHidden:  {ovShooting:true},
+	ovShooting:{ovShowing:true,ovHidden:true},
+	ovShowing: {ovHolding:true,ovHidden:true},
+	ovHolding: {ovOpening:true,ovHidden:true},
+	ovOpening: {ovOpen:true,ovClosing:true},
+	ovOpen:    {ovClosing:true},
+	ovClosing: {ovLanding:true},
+	ovLanding: {ovLanded:true},
+	ovLanded:  {ovHidden:true},
+}
+
+func (p overviewPhase) String() string {
+	return [...]string{"hidden","shooting","showing","holding","opening","open","closing","landing","landed"}[p]
+}
+func (p overviewPhase) leadsTo(next overviewPhase) bool { return overviewNext[p][next] }
+func (p *overviewPhase) to(next overviewPhase) bool {
+	if !p.leadsTo(next) { return false }
+	*p=next
+	return true
+}
+func (p overviewPhase) opened() bool { return p>=ovOpening && p<=ovLanded }
+func (p overviewPhase) closing() bool { return p>=ovClosing }
+func (p overviewPhase) moving() bool { return p==ovOpening || p==ovClosing }
+func (p overviewPhase) live() bool { return p==ovHolding || p==ovOpening || p==ovOpen }
 
 // ovTile is a window in the overview and the course it is on, in pixels of
 // the screen.
@@ -83,8 +113,9 @@ type ovTile struct {
 	w     catalog.Window
 	ov    *overview // the overview it shows in
 	name  string    // its app's
-	still *ui.Bitmap
-	icon  *ui.Bitmap
+	still   *ui.Bitmap
+	stillAt time.Time // capture time of the still currently bound to this tile
+	icon    *ui.Bitmap
 	// origin is where the window showed as the overview opened: on the
 	// desktop, where the overview parks it for as long as it shows (parks),
 	// or in its card.
@@ -108,6 +139,22 @@ type ovTile struct {
 // at is where t shows e of the way, eased, how opaque and with what shadow.
 func (t *ovTile) at(e float64) (pose, float32, shade) {
 	return lerpPose(t.from, t.to, e), t.fromOp + (t.toOp-t.fromOp)*float32(e), lerpShade(t.fromSh, t.toSh, float32(e))
+}
+
+// refreshStill rebinds a tile when a timed-out capture completes after the
+// opening callback. It runs on the UI thread, including during the return
+// flight, so a late but current frame can replace a missing or older still.
+func (t *ovTile) refreshStill(m *media) bool {
+	st := m.still(t.w.HWND)
+	if st == nil || !st.at.After(t.stillAt) {
+		return false
+	}
+	t.still = st.fly
+	if t.still == nil {
+		t.still = st.card
+	}
+	t.stillAt = st.at
+	return true
 }
 
 // overview spreads out every window of one display at once, side by side
@@ -136,11 +183,8 @@ type overview struct {
 	rect   winapi.Rect
 	scale  float64
 	tiles  []ovTile // front first; drawn the other way round
-	phase  overviewPhase
-	held   bool      // its first frame, every window where it was, was drawn
-	flying bool      // the windows it covers are parked, and it moves
-	landed bool      // the windows were handed back
-	start  time.Time // when the move began: its first frame, zero until drawn
+	phase overviewPhase
+	start time.Time // when the move began: its first frame, zero until drawn
 	// spread is how far it is out, from 0 as it opens to 1 spread out: how
 	// dark the desktop is and how much the icons show.
 	spreadFrom, spreadTo float32
@@ -328,8 +372,8 @@ func (a *App) openOverviewOn(d *display) {
 	o := a.overviewOf(d)
 	a.busy = true
 	o.gen++
-	o.d, o.groups, o.phase, o.tiles = d, groups, ovOpening, nil
-	o.held, o.flying, o.landed = false, false, false
+	o.d, o.groups, o.tiles = d, groups, nil
+	if !o.phase.to(ovShooting) { return }
 	// The windows on the desktop fly out from where they are: they get
 	// fresh stills, at the size they show. With continuous correction on,
 	// refresh every available still just as a switch does.
@@ -352,7 +396,7 @@ func (a *App) openOverviewOn(d *display) {
 func (a *App) overviewStillTargets(ws []catalog.Window) []winapi.HWND {
 	var hs []winapi.HWND
 	for _, w := range ws {
-		if !winapi.IsWindow(w.HWND) || a.media.pending[w.HWND] {
+		if !winapi.IsWindow(w.HWND) {
 			continue
 		}
 		if a.settings.DWMContinuousCorrection {
@@ -374,11 +418,13 @@ func (a *App) overviewStillTargets(ws []catalog.Window) []winapi.HWND {
 // off from.
 func (o *overview) begin(ws []catalog.Window) {
 	a, d := o.a, o.d
-	if a.quitting || !slices.Contains(a.displays, d) || d.strip == nil {
-		o.phase, o.d = ovHidden, nil
+	if !a.live(d) || d.strip == nil {
+		o.phase.to(ovHidden)
+		o.d=nil
 		a.overviewDone(d)
 		return
 	}
+	if !o.phase.to(ovShowing) { return }
 	mon := winapi.MonitorInfo(d.mon.Handle)
 	o.scale = d.mon.Scale()
 	// Over the work area and the strip, which a fixed one keeps out of it;
@@ -416,13 +462,8 @@ func (o *overview) begin(ws []catalog.Window) {
 	items := make([]overviewItem, len(ws))
 	o.tiles = make([]ovTile, len(ws))
 	for i, w := range ws {
-		t := ovTile{w: w, ov: o, name: a.cat.Name(w), icon: a.media.icons[w.App], originOp: 1}
-		if st := a.media.still(w.HWND); st != nil {
-			t.still = st.fly
-			if t.still == nil {
-				t.still = st.card
-			}
-		}
+		t := ovTile{w: w, ov: o, name: a.cat.Name(w), icon: a.media.icon(w), originOp: 1}
+		t.refreshStill(a.media)
 		if !a.hidden(w) {
 			t.origin, t.parks = poseOf(w.Frame), true
 			t.originSh = ownShade(castsShadow(w.HWND), w.HWND == fg && winapi.HasActiveFrame(w.HWND))
@@ -460,7 +501,7 @@ func (o *overview) begin(ws []catalog.Window) {
 		t.from, t.fromOp, t.fromSh = t.origin, t.originOp, t.originSh
 		t.to, t.toOp, t.toSh = t.slot, 1, overviewShade
 	}
-	o.phase, o.start = ovOpening, time.Time{}
+	o.start = time.Time{}
 	o.spreadFrom, o.spreadTo, o.badges = 0, 1, nil
 	debugf("overview %s: %d windows over %v", d.mon.Device, len(o.tiles), area)
 	place := func() {
@@ -482,7 +523,7 @@ func (o *overview) begin(ws []catalog.Window) {
 	after(overviewTimeout, func() {
 		// It never drew: rather than leave an invisible window over the
 		// desktop, it gives up.
-		if o.gen == gen && !o.held {
+		if o.gen == gen && o.phase == ovShowing {
 			debugf("overview: timed out showing")
 			o.abort()
 		}
@@ -493,10 +534,9 @@ func (o *overview) begin(ws []catalog.Window) {
 // they are, blanks the strip's cards, which it shows too, and sets off.
 func (o *overview) takeOff() {
 	a, d := o.a, o.d
-	if o.flying || d == nil || a.quitting {
+	if d == nil || a.quitting || !o.phase.to(ovOpening) {
 		return
 	}
-	o.flying = true
 	a.park.BeginEdgeZOrderBatch()
 	defer a.park.EndEdgeZOrderBatch()
 	for _, t := range o.tiles {
@@ -512,9 +552,9 @@ func (o *overview) takeOff() {
 // eased is how far, eased, the overview is through its move at now.
 func (o *overview) eased(now time.Time) float64 {
 	switch {
-	case o.phase == ovOpen || o.phase == ovLanding:
+	case o.phase == ovOpen || o.phase == ovLanding || o.phase == ovLanded:
 		return 1
-	case !o.flying || o.start.IsZero():
+	case !o.phase.moving() || o.start.IsZero():
 		return 0
 	}
 	return flightEase(min(float64(now.Sub(o.start))/float64(overviewTime), 1))
@@ -530,12 +570,14 @@ func (o *overview) spread(e float64) float32 {
 // none, everything goes back as it was.
 func (o *overview) close(pick *ovTile) {
 	a, d := o.a, o.d
-	if d == nil || o.phase == ovHidden || o.phase >= ovClosing {
+	if d == nil || o.phase == ovHidden || o.phase.closing() {
 		return
 	}
-	if !o.flying {
-		// Nothing took off yet.
+	if !o.phase.opened() {
 		o.abort()
+		return
+	}
+	if !o.phase.to(ovClosing) {
 		return
 	}
 	now := time.Now()
@@ -543,14 +585,9 @@ func (o *overview) close(pick *ovTile) {
 	for i := range o.tiles {
 		t := &o.tiles[i]
 		// Captures may finish after begin()'s timeout. Rebind the tile to
-		// the latest still before it starts flying home, rather than keeping
-		// a nil or superseded bitmap pointer from the opening frame.
-		if st := a.media.still(t.w.HWND); st != nil {
-			t.still = st.fly
-			if t.still == nil {
-				t.still = st.card
-			}
-		}
+		// the latest still before it starts flying home; drawTile keeps
+		// checking for a newer accepted result during the return flight.
+		t.refreshStill(a.media)
 		t.from, t.fromOp, t.fromSh = t.at(e)
 	}
 	o.spreadFrom, o.spreadTo = o.spread(e), 0
@@ -643,7 +680,7 @@ func (o *overview) close(pick *ovTile) {
 			}
 		}
 	}
-	o.phase, o.start = ovClosing, time.Time{}
+	o.start = time.Time{}
 	// Let the overview build one frame with its static panes before removing
 	// the live DWM layer underneath them.
 	o.thumbHandoffPending = true
@@ -656,7 +693,7 @@ func (o *overview) close(pick *ovTile) {
 	after(overviewTime+overviewTimeout, func() {
 		if o.gen == gen && o.phase == ovClosing {
 			debugf("overview: timed out closing")
-			o.phase = ovLanding
+			o.phase.to(ovLanding)
 			o.land()
 		}
 	})
@@ -667,10 +704,9 @@ func (o *overview) close(pick *ovTile) {
 // theirs; the overview hides a moment later, once those are drawn.
 func (o *overview) land() {
 	a, d := o.a, o.d
-	if d == nil || o.landed || a.quitting {
+	if d == nil || a.quitting || !o.phase.to(ovLanded) {
 		return
 	}
-	o.landed = true
 	order := slices.Clone(o.tiles)
 	slices.SortStableFunc(order, func(x, y ovTile) int {
 		switch {
@@ -682,11 +718,13 @@ func (o *overview) land() {
 		return frontFirst(x.w, y.w)
 	})
 	var back []winapi.HWND
+	var came []catalog.Window
 	for _, t := range order {
 		if t.home && a.park.IsParked(t.w.HWND) {
 			// The overview showed it arrive; DWM would fade it in again.
 			winapi.SetTransitionsDisabled(t.w.HWND, true)
 			back = append(back, t.w.HWND)
+			came = append(came, t.w)
 		}
 	}
 	a.park.Unpark(back...)
@@ -703,13 +741,7 @@ func (o *overview) land() {
 		ok := winapi.Activate(focus)
 		debugf("overview: activate %x ok=%v", focus, ok)
 	}
-	after(700*time.Millisecond, func() {
-		for _, h := range back {
-			if winapi.IsWindow(h) {
-				winapi.SetTransitionsDisabled(h, false)
-			}
-		}
-	})
+	a.livenLater(came)
 	gen := o.gen
 	after(landingDelay, func() {
 		if o.gen != gen {
@@ -718,7 +750,8 @@ func (o *overview) land() {
 		o.hideThumbnails()
 		o.thumbWin.Hide()
 		o.dimWin.Hide()
-		o.phase, o.d, o.tiles, o.badges = ovHidden, nil, nil, nil
+		if !o.phase.to(ovHidden) { return }
+		o.d, o.tiles, o.badges = nil, nil, nil
 		// Keep the strip in its overview-only rendering mode until the
 		// landing animation and handoff are complete. Restoring normal cards
 		// in land() makes them flash before the strip can slide away.
@@ -750,34 +783,31 @@ func (o *overview) land() {
 // abort sends everything back at once, as the display it shows changes or
 // it never draws.
 func (o *overview) abort() {
-	a, d := o.a, o.d
+	a,d:=o.a,o.d
 	switch {
-	case o.phase == ovHidden || o.phase == ovLanding:
+	case o.phase==ovHidden || o.phase==ovLanding || o.phase==ovLanded:
 		return
-	case !o.flying:
+	case !o.phase.opened():
 		// Nothing left the desktop yet, nor the strip: it only goes, and
 		// the keyboard back where it was.
 		o.gen++
 		o.hideThumbnails()
 		o.thumbWin.Hide()
 		o.dimWin.Hide()
-		o.phase, o.d, o.tiles = ovHidden, nil, nil
-		if winapi.Foreground() == o.hwnd && o.prev != 0 && winapi.IsWindow(o.prev) {
-			winapi.Activate(o.prev)
-		}
-		// Even when the overview closes before its windows take off, leave
-		// the sidebar below the stage instead of restoring its old topmost
-		// position over a maximized window.
-		if d != nil && d.strip != nil {
-			d.strip.setOverviewClosing(false)
-		}
+		o.phase.to(ovHidden)
+		o.d,o.tiles=nil,nil
+		if winapi.Foreground()==o.hwnd && o.prev!=0 && winapi.IsWindow(o.prev) { winapi.Activate(o.prev) }
+		if d!=nil && d.strip!=nil { d.strip.setOverviewClosing(false) }
 		o.win.Hide()
 		a.overviewDone(d)
 		return
+	case o.phase==ovClosing:
+		o.phase.to(ovLanding)
+		o.land()
+	default:
+		o.close(nil)
+		if o.phase.to(ovLanding) { o.land() }
 	}
-	o.close(nil)
-	o.phase = ovLanding
-	o.land()
 }
 
 // local converts a pose in pixels of the screen to DIPs of the window.
@@ -798,7 +828,7 @@ func (o *overview) view(c *ui.Context) {
 		return
 	}
 	now := c.Now()
-	if debugOn && o.flying && (o.phase == ovOpening || o.phase == ovClosing) {
+	if debugOn && o.phase.moving() {
 		t0 := time.Now()
 		p := 0.0
 		if !o.start.IsZero() {
@@ -807,18 +837,14 @@ func (o *overview) view(c *ui.Context) {
 		o.frames.frame(now, progress(p))
 		defer func() { o.frames.built(time.Since(t0)) }()
 	}
-	if !o.held {
-		// The windows show where they are; once that is surely on the
-		// screen, the real ones may go.
-		o.held = true
-		gen := o.gen
-		after(takeOffDelay, func() {
-			if o.gen == gen {
-				o.takeOff()
-			}
-		})
+	if o.phase==ovShowing {
+		// The first overview frame is now visible; only then may windows
+		// leave the desktop for their spread-out stills.
+		o.phase.to(ovHolding)
+		gen:=o.gen
+		after(takeOffDelay,func(){if o.gen==gen&&o.phase==ovHolding{o.takeOff()}})
 	}
-	if o.flying && (o.phase == ovOpening || o.phase == ovClosing) {
+	if o.phase.moving() {
 		// The strips under it draw too, as under the flight layer
 		// (App.paintStrips): the cards take their new places meanwhile.
 		post(o.a.paintStrips)
@@ -831,7 +857,7 @@ func (o *overview) view(c *ui.Context) {
 			o.pace.frame(o.win)
 		} else if o.phase == ovOpening {
 			o.frames.report(fmt.Sprintf("overview %s opens, %d windows", o.d.mon.Device, len(o.tiles)))
-			o.phase = ovOpen
+			o.phase.to(ovOpen)
 			for i := range o.tiles {
 				t := &o.tiles[i]
 				t.from, t.fromOp, t.fromSh = t.to, t.toOp, t.toSh
@@ -839,7 +865,7 @@ func (o *overview) view(c *ui.Context) {
 			o.spreadFrom = o.spreadTo
 		} else {
 			o.frames.report(fmt.Sprintf("overview %s closes, %d windows", o.d.mon.Device, len(o.tiles)))
-			o.phase = ovLanding
+			o.phase.to(ovLanding)
 			post(o.land)
 		}
 	}
@@ -850,7 +876,7 @@ func (o *overview) view(c *ui.Context) {
 	// Its global alpha darkens the desktop without darkening live thumbnails.
 	dimAlpha := uint8(max(0, min(255, int(255*overviewDim*spread))))
 	winapi.SetLayeredAlpha(o.dimHWND, dimAlpha)
-	live := o.flying && (o.phase == ovOpening || o.phase == ovOpen)
+	live := o.phase.live()
 	if live && c.Shortcut(0, ui.KeyEscape) {
 		post(func() { o.a.closeOverviews(nil) })
 	}
@@ -948,6 +974,9 @@ func overlaps(a, b pose) bool {
 // drawTile draws a window of the overview e of the way through its move,
 // spread out as far as spread says; live, it takes the pointer.
 func (o *overview) drawTile(c *ui.Context, t *ovTile, e float64, spread float32, live bool) {
+	// A capture may finish after the opening timeout or while this tile is
+	// already flying home. Rebind only to a strictly newer accepted still.
+	t.refreshStill(o.a.media)
 	at, op, sh := t.at(e)
 	x, y, w, h := o.local(at)
 	el := ui.Box(c.Key(t.w.HWND)).Absolute().Left(x).Top(y).Size(w, h)

@@ -28,3 +28,10 @@ func TestScaleFrameInsetsForDPI(t *testing.T) {
 		t.Fatalf("unknown source DPI changed insets: %+v", got)
 	}
 }
+
+
+func TestWindowPlacementMatchesWin32ABI(t *testing.T) {
+	if got := unsafe.Sizeof(windowPlacement{}); got != 44 {
+		t.Fatalf("WINDOWPLACEMENT size = %d, want 44", got)
+	}
+}

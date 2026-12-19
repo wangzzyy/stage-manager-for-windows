@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"time"
 
@@ -15,6 +16,12 @@ import (
 // hookEvents listens to the system's window events, so that the stage
 // follows Alt+Tab, taskbar clicks and new windows at once rather than on a
 // polling tick. The hooks deliver on the main thread.
+func (a *App) syncHooks() {
+	a.syncWinTab()
+	a.syncWinDesktop()
+	a.syncMinButton()
+}
+
 func (a *App) hookEvents() {
 	a.unhook = winapi.HookWinEvents(func(event uint32, h winapi.HWND) {
 		defer tookLong(time.Now(), func() string { return fmt.Sprintf("win event %#x for %x", event, h) })
@@ -22,11 +29,323 @@ func (a *App) hookEvents() {
 	},
 		[2]uint32{winapi.EventSystemForeground, winapi.EventSystemForeground},
 		[2]uint32{winapi.EventSystemMoveSizeStart, winapi.EventSystemMoveSizeEnd},
+		[2]uint32{winapi.EventSystemMinimizeStart, winapi.EventSystemMinimizeStart},
 		[2]uint32{winapi.EventSystemMinimizeEnd, winapi.EventSystemMinimizeEnd},
 		[2]uint32{winapi.EventObjectCreate, winapi.EventObjectHide},
 		[2]uint32{winapi.EventObjectLocationChange, winapi.EventObjectNameChange},
 		[2]uint32{winapi.EventObjectCloaked, winapi.EventObjectUncloaked},
 	)
+	a.syncHooks()
+}
+
+
+func (a *App) wantsWinDesktop() bool {
+	return a.minimizeMode() != minimizeOff && slices.ContainsFunc(a.displays, a.managed)
+}
+func (a *App) syncWinDesktop() {
+	// In detection-test mode, let Windows process desktop shortcuts so
+	// their resulting minimize events can be observed by the event hook.
+	want := a.wantsWinDesktop() && !minimizeDetectionTest
+	if want == (a.unhookWinDesktop != nil) { return }
+	if !want { a.unhookWinDesktop(); a.unhookWinDesktop = nil; return }
+	unhook, err := winapi.HookWinDesktop(func() { post(a.clearStages) })
+	if err != nil { log.Println("stagebar: taking Win+D/Win+M:", err) } else { a.unhookWinDesktop = unhook }
+}
+func (a *App) stagesToClear() []*display {
+	var out []*display
+	for _, d := range a.displays { if a.managed(d) && len(a.heading(d)) > 0 { out = append(out, d) } }
+	return out
+}
+func (a *App) clearStages() {
+	if !a.ready || a.minimizeMode()==minimizeOff { return }
+	for _, d := range a.stagesToClear() { a.switchStage(d, nil, 0, false, false) }
+}
+func minimizeNext(d *display, app string) []string {
+	if !d.model.OnStage(app) { return nil }
+	if prev := d.model.Previous(); prev != nil { return prev }
+	return []string{}
+}
+type minimizeMode uint8
+
+const (
+	minimizeOff minimizeMode = iota
+	minimizeNative
+	minimizeToStrip
+)
+
+func (a *App) minimizeMode() minimizeMode {
+	if a.quitting || !a.settings.HideInactive { return minimizeOff }
+	if a.settings.MinimizeToStrip { return minimizeToStrip }
+	return minimizeNative
+}
+
+type minimizeStep uint8
+
+const (
+	minimizeIconic minimizeStep = iota
+	minimizeRestoring
+	minimizeDone
+)
+
+type minimizeTarget struct {
+	d *display
+	app string
+	root winapi.HWND
+	mode minimizeMode
+	step minimizeStep
+	timer *time.Timer
+	watchdog *time.Timer
+}
+
+const minimizeSettle = 100 * time.Millisecond
+const minimizePoll = 16 * time.Millisecond
+
+func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
+	switch t.step {
+	case minimizeIconic:
+		if iconic { t.step=minimizeRestoring; return true,false }
+	case minimizeRestoring:
+		if !iconic { t.step=minimizeDone; return false,true }
+	}
+	return false,t.step==minimizeDone
+}
+func (a *App) onMinimizeStart(h winapi.HWND) {
+	mode:=a.minimizeMode()
+	if !a.ready || mode==minimizeOff || a.park.IsParked(h) || a.minimizing[h]!=nil { return }
+	root:=catalog.RootOwner(h)
+	if a.activeWindowHandoffs[h] != (time.Time{}) || a.activeWindowHandoffs[root] != (time.Time{}) { return }
+	for _,w:=range a.windows {
+		if w.HWND!=root { continue }
+		if d:=a.stagedOn(w);d!=nil {
+			t:=&minimizeTarget{d:d,app:a.groupKey(w),root:root,mode:mode}
+			a.minimizing[h]=t
+			t.watchdog=after(2*time.Second,func(){
+				if a.minimizing[h]==t { a.endMinimize(h,t);a.refreshSoon() }
+			})
+			t.timer=after(0,func(){a.finishMinimize(h)})
+		}
+		return
+	}
+}
+func (a *App) calmWanted(w catalog.Window) bool {
+	return a.minimizeMode()==minimizeToStrip && a.stagedOn(w)!=nil
+}
+
+func (t *minimizeTarget) stop() {
+	if t.timer!=nil { t.timer.Stop();t.timer=nil }
+	if t.watchdog!=nil { t.watchdog.Stop();t.watchdog=nil }
+}
+
+func (a *App) livenLater(ws []catalog.Window) {
+	if len(ws)==0{return}
+	after(700*time.Millisecond,func(){for _,w:=range ws{a.liven(w)}})
+}
+func (a *App) syncCalm() {
+	if a.calm == nil { a.calm = map[winapi.HWND]bool{} }
+	want := map[winapi.HWND]bool{}
+	for _, w := range a.windows { if a.calmWanted(w) { want[w.HWND] = true } }
+	for h := range a.calm {
+		if !want[h] {
+			delete(a.calm,h)
+			if winapi.IsWindow(h) { winapi.SetTransitionsDisabled(h,false) }
+		}
+	}
+	for h := range want {
+		if !a.calm[h] { a.calm[h] = true; winapi.SetTransitionsDisabled(h,true) }
+	}
+	a.shareCalm()
+}
+func (a *App) shareCalm() {
+	m := maps.Clone(a.calm)
+	a.calmShared.Store(&m)
+}
+func (a *App) syncMinButton() {
+	// Keep the caption-button interception active in test mode. The test
+	// callback shows its marker and deliberately stops before card handoff.
+	want := a.minimizeMode()==minimizeToStrip && a.wantsWinDesktop()
+	if want == (a.unhookMinButton != nil) { return }
+	if !want {
+		a.unhookMinButton()
+		a.unhookMinButton = nil
+		a.aim = taskbarAim{}
+		return
+	}
+	calm := func(h winapi.HWND) bool {
+		m := a.calmShared.Load()
+		if m == nil {
+			return false
+		}
+		// The low-level hook starts with GA_ROOT, while the catalog keeps
+		// the visible owner that represents the app. Treat both handles as
+		// the same managed window for caption-button hit testing.
+		direct := (*m)[h]
+		root := catalog.RootOwner(h)
+		owner := root != 0 && (*m)[root]
+		if winapi.ClassName(h) == "Chrome_WidgetWin_1" || (root != 0 && winapi.ClassName(root) == "Chrome_WidgetWin_1") {
+			log.Printf("stagebar: minimize eligibility hwnd=%x root_owner=%x direct=%v owner=%v calm_windows=%d", h, root, direct, owner, len(*m))
+		}
+		return direct || owner
+	}
+	unhook, err := winapi.HookMinButton(calm, func(h winapi.HWND) {
+		if minimizeDetectionTest {
+			// The low-level hook has swallowed the click. Reveal the pre-created
+			// overlay directly, before returning control to Windows.
+			a.showMinimizeTest(h)
+			return
+		}
+		post(func() { a.minimizeClicked(h) })
+	}, func(r winapi.Rect) {
+		if minimizeDetectionTest && a.minimizeTest != nil {
+			a.minimizeTest.showBounds(r)
+		}
+	})
+	if err != nil { log.Println("stagebar: taking the minimize button:",err); return }
+	a.unhookMinButton = unhook
+}
+func (a *App) minimizeClicked(h winapi.HWND) {
+	// HookMinButton has already swallowed this physical click. In test mode,
+	// show the marker as the very first main-thread action and stop here:
+	// do not capture, park, switch stages, or start the card flight.
+	if minimizeDetectionTest {
+		debugf("MINIMIZE TEST INTERCEPTED hwnd=%x class=%q title=%q", h, winapi.ClassName(h), winapi.Title(h))
+		a.showMinimizeTest(h)
+		return
+	}
+	// Never turn a
+	// stale lookup or a mode transition into a native minimize: that would
+	// reintroduce the minimize/restore flash this path is meant to avoid.
+	if !a.ready || a.minimizeMode() != minimizeToStrip || h == 0 {
+		debugf("minimize button %x: swallowed click no longer eligible", h)
+		return
+	}
+	root := catalog.RootOwner(h)
+	if root == 0 {
+		debugf("minimize button %x: no root owner; click remains swallowed", h)
+		return
+	}
+	if a.minimizing[h] != nil || a.minimizing[root] != nil ||
+		a.activeWindowHandoffs[h] != (time.Time{}) || a.activeWindowHandoffs[root] != (time.Time{}) {
+		return
+	}
+
+	// Refresh the catalog after the click was intercepted. The cached list
+	// may describe a different top-level HWND (notably for owned windows).
+	a.windows = a.cat.Windows()
+	w, ok := a.listed(root)
+	if !ok {
+		debugf("minimize button %x: root owner %x is not in the live catalog; click remains swallowed", h, root)
+		return
+	}
+	d := a.stagedOn(w)
+	if d == nil {
+		debugf("minimize button %x: root owner %x is not on a managed stage; click remains swallowed", h, root)
+		return
+	}
+
+	// This is a direct card-flight handoff, not a native minimize followed
+	// by a restore. Keep the same animation and state capture as drag-to-strip.
+	a.fg.h = 0
+	if a.fg.timer != nil {
+		a.fg.timer.Stop()
+		a.fg.timer = nil
+	}
+	snapshot := captureWindowDragSnapshot(w.HWND)
+	home := winapi.WindowRect(w.HWND)
+	if snapshot.stateful() {
+		home = snapshot.home
+	}
+	origin := winapi.FrameBounds(w.HWND)
+	debugf("minimize button %x (root %x): direct window-to-card handoff", h, root)
+	next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
+	a.sendMinimizedToStrip(d, w, next, home, origin, &snapshot)
+}
+func (a *App) liven(w catalog.Window) {
+	switch {
+	case !winapi.IsWindow(w.HWND):
+	case a.calmWanted(w):
+		a.calm[w.HWND] = true
+		a.shareCalm()
+	case !a.calm[w.HWND]:
+		winapi.SetTransitionsDisabled(w.HWND,false)
+	}
+}
+func (a *App) minimizeTo(d *display,next []string) {
+	a.fg.h = 0
+	if a.fg.timer != nil { a.fg.timer.Stop(); a.fg.timer = nil }
+	a.switchStage(d,next,0,len(next)>0,false)
+}
+func (a *App) finishMinimize(h winapi.HWND) {
+	t:=a.minimizing[h]
+	if t==nil { return }
+	t.timer=nil
+	if a.minimizeMode()!=t.mode || !a.live(t.d) || !winapi.IsWindow(h) || winapi.IsHung(h) {
+		a.endMinimize(h,t);a.refreshSoon();return
+	}
+	iconic:=winapi.IsIconic(h)
+	if t.mode==minimizeNative {
+		if !iconic { t.timer=after(minimizePoll,func(){a.finishMinimize(h)}); return }
+		t.watchdog.Stop()
+		t.timer=after(minimizeSettle,func(){a.settleMinimize(h)})
+		return
+	}
+	restore,done:=t.observe(iconic)
+	if restore { winapi.ShowNoActivate(h) }
+	if !done || !winapi.IsWindowVisible(h) {
+		t.timer=after(minimizePoll,func(){a.finishMinimize(h)})
+		return
+	}
+	a.endMinimize(h,t)
+	if t.mode == minimizeToStrip {
+		// The low-level mouse hook can miss a caption button (for example
+		// when Windows reports a different root HWND). Recover the one
+		// affected window through the same direct card-flight path; never
+		// run minimizeNext/switchStage for this fallback.
+		a.windows = a.cat.Windows()
+		if w, ok := a.listed(t.root); ok {
+			if d := a.stagedOn(w); d == t.d {
+				snapshot := captureWindowDragSnapshot(w.HWND)
+				home := winapi.WindowRect(w.HWND)
+				if snapshot.stateful() { home = snapshot.home }
+				origin := winapi.FrameBounds(w.HWND)
+				next := slices.DeleteFunc(slices.Clone(a.heading(d)), func(app string) bool { return app == a.groupKey(w) })
+				debugf("minimize fallback %x: restored into single-window card handoff", w.HWND)
+				a.sendMinimizedToStrip(d, w, next, home, origin, &snapshot)
+				return
+			}
+		}
+		a.refreshSoon()
+		return
+	}
+	a.refreshSoon()
+	if next:=minimizeNext(t.d,t.app); next!=nil { a.minimizeTo(t.d,next) }
+}
+func (a *App) endMinimize(h winapi.HWND,t *minimizeTarget) {
+	if a.minimizing[h]!=t { return }
+	t.stop()
+	delete(a.minimizing,h)
+}
+
+func (a *App) settleMinimize(h winapi.HWND) {
+	t:=a.minimizing[h]
+	if t==nil { return }
+	t.timer=nil
+	a.endMinimize(h,t)
+	a.refreshSoon()
+	if a.minimizeMode()!=minimizeNative || !a.live(t.d) { return }
+	a.windows=a.cat.Windows()
+	var left []catalog.Window
+	for _,w:=range a.windows {
+		if w.HWND!=t.root && !a.hidden(w) && !a.excluded(w) && a.stagedOn(w)==t.d { left=append(left,w) }
+	}
+	if len(left)==0 {
+		prev:=t.d.model.Previous()
+		debugf("minimized %x, last on the stage: back to %v",h,prev)
+		if prev!=nil { a.minimizeTo(t.d,prev) }
+		return
+	}
+	fg:=catalog.RootOwner(winapi.Foreground())
+	debugf("minimized %x, %d left on the stage, foreground %x parked=%v",h,len(left),fg,a.park.IsParked(fg))
+	if a.park.IsParked(fg) { winapi.Activate(left[0].HWND) }
 }
 
 // snapAssistStageApps appends a Snap Assist window's app to the stage it
@@ -237,11 +556,52 @@ func (a *App) winTab() {
 	a.openOverviews(a.displays, time.Now())
 }
 
+// forgetDestroyedWindow releases every HWND-keyed drag transaction when
+// Windows reports that the native window no longer exists. In particular,
+// a stale drag session must not influence the next window's move events.
+func (a *App) forgetDestroyedWindow(h winapi.HWND) {
+	if a == nil || h == 0 {
+		return
+	}
+	if a.drag != nil && a.drag.h == h {
+		if a.drag.dwell != nil {
+			a.drag.dwell.Stop()
+		}
+		a.drag = nil
+	}
+	delete(a.dropHomes, h)
+	delete(a.handoffHidden, h)
+	if timer := a.snapAssistTimers[h]; timer != nil {
+		timer.Stop()
+		delete(a.snapAssistTimers, h)
+	}
+	delete(a.dragRestore, h)
+	delete(a.dragHints, h)
+	delete(a.snapAssistCandidates, h)
+	delete(a.activeWindowHandoffs, h)
+	if a.park != nil {
+		a.park.ClearRestoreState(h)
+	}
+}
+
 func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 	if a.quitting {
 		return
 	}
 	switch event {
+	case winapi.EventSystemMinimizeStart:
+		if minimizeDetectionTest {
+			// This is a post-notification from Windows, not an interception.
+			// Do not show the test marker here: only HookMinButton may show it,
+			// so a visible marker unambiguously means the click was swallowed.
+			debugf("MINIMIZE TEST MISSED hwnd=%x class=%q title=%q iconic=%v", h, winapi.ClassName(h), winapi.Title(h), winapi.IsIconic(h))
+			return
+		}
+		a.onMinimizeStart(h)
+		return
+	case winapi.EventSystemMinimizeEnd:
+		a.refreshSoon()
+		return
 	case winapi.EventSystemForeground:
 		a.onForeground(h)
 		return
@@ -263,18 +623,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.peekEnd()
 			return
 		}
-		delete(a.handoffHidden, h)
-		if timer := a.snapAssistTimers[h]; timer != nil {
-			timer.Stop()
-			delete(a.snapAssistTimers, h)
-		}
-		delete(a.dragRestore, h)
-		delete(a.dragHints, h)
-		delete(a.snapAssistCandidates, h)
-		delete(a.activeWindowHandoffs, h)
-		if a.park != nil {
-			a.park.ClearRestoreState(h)
-		}
+		a.forgetDestroyedWindow(h)
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
 		if until, ok := a.handoffHidden[h]; ok {
@@ -406,6 +755,12 @@ func (a *App) updateCovered() {
 // onForeground follows the user to another window: its app takes the stage.
 func (a *App) onForeground(h winapi.HWND) {
 	if !a.ready {
+		return
+	}
+	if len(a.minimizing) > 0 { return }
+	root := catalog.RootOwner(h)
+	if a.activeWindowHandoffs[h] != (time.Time{}) || a.activeWindowHandoffs[root] != (time.Time{}) {
+		debugf("foreground %x ignored during window-to-card handoff", h)
 		return
 	}
 	// Ignore excluded windows before changing foreground history or starting

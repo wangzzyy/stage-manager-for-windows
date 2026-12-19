@@ -3,7 +3,6 @@
 package winapi
 
 import (
-	"runtime"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -24,10 +23,14 @@ const (
 	hcAction     = 0
 	wmQuit       = 0x0012
 	wmKeyDown    = 0x0100
+	wmKeyUp      = 0x0101
 	wmSysKeyDown = 0x0104
+	wmSysKeyUp   = 0x0105
 	pmNoRemove   = 0
 
 	vkTab     = 0x09
+	vkD       = 0x44
+	vkM       = 0x4D
 	vkShift   = 0x10
 	vkControl = 0x11
 	vkMenu    = 0x12
@@ -156,41 +159,44 @@ func maskWinKey() {
 // loop does nothing else: on the main thread, anything that kept it busy
 // would hold up typing everywhere, and Windows drops a hook that keeps
 // keys waiting longer than LowLevelHooksTimeout.
-func HookWinTab(fn func()) (unhook func(), err error) {
-	type started struct {
-		tid uint32
-		err error
+func HookWinTab(fn func()) (func(), error) {
+	return runHook(whKeyboardLL, winTabCallback,
+		func() { winTab.held.Store(false); winTab.fn.Store(&fn) },
+		func() { winTab.fn.Store(nil); winTab.held.Store(false) })
+}
+
+// winDesktop tracks Win+D and Win+M independently. Seen records a physical
+// press even when it was passed through; Taken suppresses its repeats/release.
+var winDesktop struct { fn atomic.Pointer[func()]; held atomic.Uint32 }
+const (
+	desktopDSeen = 1 << iota
+	desktopDTaken
+	desktopMSeen
+	desktopMTaken
+)
+func winDesktopKey(key uint32, down bool) (taken bool, fire func()) {
+	var seen, suppressed uint32
+	switch key { case vkD: seen, suppressed = desktopDSeen, desktopDTaken; case vkM: seen, suppressed = desktopMSeen, desktopMTaken; default: return false, nil }
+	state := winDesktop.held.Load()
+	if !down { winDesktop.held.Store(state &^ (seen|suppressed)); return state&suppressed != 0, nil }
+	if state&seen != 0 { return state&suppressed != 0, nil }
+	fn := winDesktop.fn.Load()
+	if fn == nil || (!keyIsDown(vkLWin) && !keyIsDown(vkRWin)) || keyIsDown(vkShift) || keyIsDown(vkControl) || keyIsDown(vkMenu) {
+		winDesktop.held.Store(state|seen); return false,nil
 	}
-	done := make(chan started)
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		var m threadMsg
-		// The thread gets its message queue here, for the quit to reach.
-		procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, pmNoRemove)
-		mod, _, _ := procGetModuleHandleW.Call(0)
-		h, _, e := procSetWindowsHookExW.Call(whKeyboardLL, winTabCallback, mod, 0)
-		if h == 0 {
-			done <- started{err: e}
-			return
-		}
-		winTab.held.Store(false)
-		winTab.fn.Store(&fn)
-		done <- started{tid: CurrentThreadID()}
-		for {
-			if r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0); int32(r) <= 0 {
-				break
-			}
-		}
-		procUnhookWindowsHookEx.Call(h)
-	}()
-	s := <-done
-	if s.err != nil {
-		return nil, s.err
+	winDesktop.held.Store(state|seen|suppressed)
+	sendMask()
+	return true,*fn
+}
+var winDesktopCallback = syscall.NewCallback(func(code,wParam uintptr,k *kbdllHookStruct) uintptr {
+	if int32(code)==hcAction && k.ExtraInfo!=maskTag && (wParam==wmKeyDown || wParam==wmSysKeyDown || wParam==wmKeyUp || wParam==wmSysKeyUp) {
+		taken,fire:=winDesktopKey(k.VkCode,wParam==wmKeyDown || wParam==wmSysKeyDown)
+		if fire!=nil { fire() }; if taken { return 1 }
 	}
-	return func() {
-		winTab.fn.Store(nil)
-		winTab.held.Store(false)
-		procPostThreadMessageW.Call(uintptr(s.tid), wmQuit, 0, 0)
-	}, nil
+	r,_,_:=procCallNextHookEx.Call(0,code,wParam,uintptr(unsafe.Pointer(k))); return r
+})
+func HookWinDesktop(fn func()) (func(), error) {
+	return runHook(whKeyboardLL, winDesktopCallback,
+		func() { winDesktop.held.Store(0); winDesktop.fn.Store(&fn) },
+		func() { winDesktop.fn.Store(nil); winDesktop.held.Store(0) })
 }

@@ -782,9 +782,7 @@ func (s *strip) approach(cur winapi.Point) {
 	}
 	// Small steps on the way are left to the next; the ends are not, so
 	// that it shows in full and goes away entirely.
-	if near == s.near || near != 0 && near != 1 && math.Abs(float64(near-s.near)) < 0.03 {
-		return
-	}
+	if settledNear(near,s.near) { return }
 	s.near = near
 	s.win.Invalidate()
 }
@@ -885,6 +883,29 @@ func (s *strip) cardBand() winapi.Rect {
 func (s *strip) toScreen(r ui.Rect) (x, y, w, h float64) {
 	return float64(s.rect.Left) + float64(r.X+s.viewOffsetX)*s.scale, float64(s.rect.Top) + float64(r.Y)*s.scale,
 		float64(r.W) * s.scale, float64(r.H) * s.scale
+}
+
+// toLocal converts a screen point to the strip's logical DIPs, undoing its
+// current slide as well as the display's scale.
+func (s *strip) toLocal(p winapi.Point) (x,y float32) {
+	return float32(float64(p.X-s.rect.Left)/s.scale)-s.viewOffsetX,
+		float32(float64(p.Y-s.rect.Top)/s.scale)
+}
+
+// rectToLocal converts a screen rectangle to the strip's logical DIPs.
+func (s *strip) rectToLocal(r winapi.Rect) ui.Rect {
+	x,y:=s.toLocal(winapi.Point{X:r.Left,Y:r.Top})
+	return ui.Rect{X:x,Y:y,W:float32(float64(r.Right-r.Left)/s.scale),H:float32(float64(r.Bottom-r.Top)/s.scale)}
+}
+
+// toPixels converts a rectangle in the strip's logical DIPs to screen pixels,
+// rounding outward so the returned rectangle covers the whole input.
+func (s *strip) toPixels(r ui.Rect) winapi.Rect {
+	x,y,w,h:=s.toScreen(r)
+	return winapi.Rect{
+		Left:int32(math.Floor(x)),Top:int32(math.Floor(y)),
+		Right:int32(math.Ceil(x+w)),Bottom:int32(math.Ceil(y+h)),
+	}
 }
 
 func (s *strip) close() {

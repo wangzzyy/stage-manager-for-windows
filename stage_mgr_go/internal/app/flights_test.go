@@ -1,9 +1,11 @@
 package app
 
 import (
+	"image"
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
@@ -78,5 +80,51 @@ func TestLerpPoseKeepsSharedPivotInScreenCoordinates(t *testing.T) {
 	}
 	if pivotY := got.y + got.h*float64(got.originY); math.Abs(pivotY-wantY) > 1e-4 {
 		t.Fatalf("lerpPose vertical pivot = %v, want %v", pivotY, wantY)
+	}
+}
+
+
+func TestTripPhaseTransitions(t *testing.T) {
+	var p tripPhase
+	for _, next := range []tripPhase{tripHolding, tripFlying, tripArrived, tripLanded, tripDone} {
+		if !p.to(next) { t.Fatalf("transition to %s rejected from %s",next,p) }
+	}
+	if p.to(tripFlying) { t.Fatal("completed trip transitioned back to flying") }
+
+	var stopped tripPhase
+	for _, next := range []tripPhase{tripHolding,tripFlying,tripStopped} {
+		if !stopped.to(next) { t.Fatalf("stopped path transition to %s rejected",next) }
+	}
+	if !stopped.flown() || stopped.down() { t.Fatal("stopped trip must retain its in-flight shadow state") }
+	if !stopped.to(tripDone) { t.Fatal("cancelled stopped trip did not finish") }
+}
+
+
+func TestFlightRefreshesLateStill(t *testing.T) {
+	m := newMedia()
+	const h = winapi.HWND(0x7ffffff0)
+	first := time.Unix(100, 0)
+	later := first.Add(time.Second)
+	firstBitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 20, 20)))
+	m.stills[h] = &still{at: first, fly: firstBitmap}
+	fl := flight{hwnd: h}
+
+	if !fl.refreshStill(m) {
+		t.Fatal("flight did not bind the available still")
+	}
+	if !fl.stillAt.Equal(first) || fl.still != firstBitmap {
+		t.Fatalf("first still binding = (%v, %p), want (%v, %p)", fl.stillAt, fl.still, first, firstBitmap)
+	}
+	if fl.refreshStill(m) {
+		t.Fatal("flight rebound an unchanged still")
+	}
+
+	laterBitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 30, 30)))
+	m.stills[h] = &still{at: later, fly: laterBitmap}
+	if !fl.refreshStill(m) {
+		t.Fatal("flight did not rebind a late newer still")
+	}
+	if !fl.stillAt.Equal(later) || fl.still != laterBitmap {
+		t.Fatalf("late still binding = (%v, %p), want (%v, %p)", fl.stillAt, fl.still, later, laterBitmap)
 	}
 }

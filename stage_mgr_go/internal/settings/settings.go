@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
 )
@@ -57,6 +59,7 @@ const (
 const (
 	MinWidth     = 120
 	MaxWidth     = 360
+	WidthStep    = 10
 	MinIconScale = 0.6
 	MaxIconScale = 1.6
 	MaxTilt      = 10
@@ -115,6 +118,8 @@ type Settings struct {
 	// ClickDesktopClears sends the stage to the strip when the wallpaper
 	// is clicked.
 	ClickDesktopClears bool `json:"clickDesktopClears"`
+	// MinimizeToStrip sends the stage to the strip when a staged window is minimized.
+	MinimizeToStrip bool `json:"minimizeToStrip"`
 	// IconScale sizes the app icons on the cards.
 	IconScale float64 `json:"iconScale"`
 	// Spacing is the gap between the cards of a strip, in DIPs at their
@@ -179,6 +184,7 @@ type Settings struct {
 	// from. An entry is an executable's name without ".exe", for every
 	// copy of it, or its full path, for that one.
 	Companions []string `json:"companions"`
+	KeepTogether []string `json:"keepTogether"`
 	// Excluded lists executables Stage Manager must leave alone.
 	Excluded []string `json:"excluded,omitempty"`
 	// Displays turns the strip off on some displays, by device name
@@ -271,6 +277,7 @@ func Default() Settings {
 		StagedGray:         0.6,
 		// TortoiseSVN's and TortoiseGit's dialogs all come from these.
 		Companions: []string{"tortoiseproc", "tortoisegitproc"},
+		KeepTogether: []string{"explorer"},
 	}
 }
 
@@ -305,7 +312,7 @@ func (s Settings) Normalize() Settings {
 	if s.Width == 0 || math.IsNaN(s.Width) {
 		s.Width = Default().Width
 	}
-	s.Width = math.Round(min(max(s.Width, MinWidth), MaxWidth))
+	s.Width = math.Round(min(max(s.Width, MinWidth), MaxWidth)/WidthStep) * WidthStep
 	if s.IconScale == 0 || math.IsNaN(s.IconScale) {
 		s.IconScale = 1
 	}
@@ -365,6 +372,9 @@ func (s Settings) Normalize() Settings {
 		}
 	}
 	s.Companions = companions
+	var together []string
+	for _, e := range s.KeepTogether { if e = companion(e); e != "" && !slices.Contains(together, e) { together = append(together, e) } }
+	s.KeepTogether = together
 	var excluded []string
 	for _, e := range s.Excluded {
 		if e = companion(e); e != "" && !slices.Contains(excluded, e) { excluded = append(excluded, e) }
@@ -411,6 +421,17 @@ func (s Settings) WithCompanion(exe string, on bool) Settings {
 	return s.Normalize()
 }
 
+func (s Settings) KeptTogether(exe string) bool {
+	return exe != "" && slices.ContainsFunc(s.KeepTogether, func(e string) bool { return CompanionMatches(e, exe) })
+}
+func (s Settings) WithKeepTogether(exe string, on bool) Settings {
+	path, name := companion(exe), exeName(exe)
+	s.KeepTogether = slices.DeleteFunc(slices.Clone(s.KeepTogether), func(e string) bool { return e == path || e == name })
+	if on && name != "" { s.KeepTogether = append(s.KeepTogether, name) }
+	return s.Normalize()
+}
+func (s Settings) Splits(exe string) bool { return s.SeparateWindows && !s.KeptTogether(exe) }
+
 // ExcludedExe reports whether an executable is permanently excluded.
 func (s Settings) ExcludedExe(exe string) bool {
 	return exe != "" && slices.ContainsFunc(s.Excluded, func(e string) bool { return CompanionMatches(e, exe) })
@@ -444,6 +465,9 @@ func exeName(path string) string {
 	return strings.TrimSpace(strings.TrimSuffix(n, ".exe"))
 }
 
+// ExeName returns an executable's lower-case name without its path or suffix.
+func ExeName(path string) string { return exeName(path) }
+
 // Equal reports whether two settings are the same.
 func (s Settings) Equal(o Settings) bool {
 	a, _ := json.Marshal(s.Normalize())
@@ -456,6 +480,7 @@ func (s Settings) Clone() Settings {
 	s.Displays = maps.Clone(s.Displays)
 	s.Sides = maps.Clone(s.Sides)
 	s.Companions = slices.Clone(s.Companions)
+	s.KeepTogether = slices.Clone(s.KeepTogether)
 	s.Excluded = slices.Clone(s.Excluded)
 	return s
 }
@@ -472,9 +497,15 @@ func (st Store) Load() Settings {
 	s := Default()
 	data, err := os.ReadFile(st.Path)
 	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			bad := aside(st.Path)
+			log.Printf("stagebar: settings unreadable; moved aside to %s: %v", bad, err)
+		}
 		return s
 	}
-	if json.Unmarshal(data, &s) != nil {
+	if err := json.Unmarshal(data, &s); err != nil {
+		bad := aside(st.Path)
+		log.Printf("stagebar: settings invalid; moved aside to %s: %v", bad, err)
 		return Default()
 	}
 	// Settings from before the tilt had a switch for the perspective,
@@ -499,11 +530,34 @@ func (st Store) Save(s Settings) error {
 		return err
 	}
 	tmp := st.Path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := writeSynced(tmp, data, 0o644); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, st.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
+}
+
+func writeSynced(path string, data []byte, mode fs.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil { return err }
+	_, err = f.Write(data)
+	if err == nil { err = f.Sync() }
+	closeErr := f.Close()
+	if err != nil { return err }
+	return closeErr
+}
+
+// aside preserves a broken settings file so it can be inspected or recovered.
+func aside(path string) string {
+	bad := path + ".bad"
+	if _, err := os.Stat(bad); err == nil {
+		bad = path + ".bad." + time.Now().Format("20060102T150405.000000000")
+	}
+	if err := os.Rename(path, bad); err == nil { return bad }
+	if data, err := os.ReadFile(path); err == nil {
+		_ = os.WriteFile(bad, data, 0o600)
+	}
+	return bad
 }

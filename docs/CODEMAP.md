@@ -83,16 +83,16 @@ stage_mgr_go/
 
 ## 核心数据结构
 
-- `App`（`app.go`）：`settings` / `store`、`cat`（窗口目录）、`park`（停放）、`media`（静帧与图标）、`displays`、`windows`（最近一次列出的窗口）、`busy` + `running` + `queued`（切换状态）、`drag` / `cardDrag`、`flights`、`tray`、`settingsUI`、`latest` + `checking` + `checkFailed` + `dotted`（更新检查，`update.go`）。
+- `App`（`app.go`）：`settings` / `store`、`cat`（窗口目录）、`park`（停放）、`media`（静帧与图标）、`grouping` / `restage`（窗口分组设置与逐显示器重切换）、`minimizing` / `unhookWinDesktop`（原生最小化交接与 Win+D/Win+M 钩子）、`displays`、`windows`（最近一次列出的窗口）、`busy` + `running` + `queued`（切换状态）、`drag` / `cardDrag`、`flights`、`tray`、`settingsUI`、`latest` + `checking` + `checkFailed` + `dotted`（更新检查，`update.go`）。
 - `display`（`app.go`）：一台显示器的 `mon`、纯逻辑模型 `model stage.Display`、`strip` 窗口、`sets`（卡片，顶在前）、`onStage`、`cards`（每张卡片的帧间状态）、`scroll`、`layout`、`landing`、`dropPoses`、以 `ov` 表示的概览。
-- `group`：一个应用在这台显示器上的窗口，按 z 序，`z` 是它最前面那扇窗口在应用之间的位置。`set`：一张卡片，可能包含多个一起上/下舞台的应用；`windows` 前面是每个应用的窗口，后面是其余窗口。
+- `group`：一个应用在这台显示器上的窗口，按 z 序；开启 `SeparateWindows` 且应用不在 `KeepTogether` 例外名单时，每个顶层窗口各自成为一个 group，键为 `window:HWND`。`set`：一张卡片，可能包含多个一起上/下舞台的应用；`windows` 前面是每个应用的窗口，后面是其余窗口。
 - `cardState`（`stripview.go`）：卡片在帧间要记住的拖动偏移、松手去向、飞行起点（`poses`）、`tilt`/`lift`。
 - `strip`（`strip.go`）：窗口与其物理矩形、缩放、`shown`/`away`、`clickThrough`、命中的卡片矩形（DIP）、浮动模式的边缘计时。
 - `flights` / `layer` / `flight`（`flights.go`）：每台显示器一层或两层（`under` 放应用自绘阴影），`flight` 是从 `from` 到 `to` 的一扇窗口；`trip` 是一次飞行的一组。
 - `lineup`（`lineup.go`）：舞台窗口列表跨帧记住的顺序 `order`、每扇窗口的 DWM 缩略图 `lineThumb`、取色结果的 `lineTint`，以及 `sampling`/`wake`（取色进行中与何时重新取）。`strip.line` 是每台显示器的一份。
 - `parking.Service`：`Park` / `Unpark` / `UnparkUnder` / `Rehome` / `Lift` / `Lower` / `RestoreAll` / `CollectEscaped` / `Recover` / `Chase` / `Settle`，每次变动写 `parked-windows.json`。
-- `stage.Display`：舞台上应用的有序列表、侧边栏的卡片分组、`above`（从哪张卡片上来的）、`recent`（回退用）、`changedAt`（`Settling` 靠它）、`keep`（`Keep(true)` 后侧边栏把台前的应用也列成一组，在 `sets` 里占一个槽位，`Switch` 不挪任何卡片：离场的应用留在自己的槽位，台前的新组取被点卡片的槽位，加入舞台的取舞台自己的槽位；新应用追加在最下面；`Leave` 原地不动；`Split` 也能拆台前的组：应用先都留在台上，下一次 `Switch` 时各回各的槽位；不 `Keep` 时台前的组不在侧边栏里，拆不了）。
-- `catalog.Catalog`：`Windows()`（可见的应用窗口，z 序）、`Movable()`（所有可能被移走的窗口）、`Name()`；`catalog.ShadowWindow` 找应用自绘的阴影窗口。
+- `stage.Display`：舞台上应用的有序列表、侧边栏的卡片分组、`Rekey`（窗口分组规则变化时重命名身份并尽量保留卡片槽位）、`above`（从哪张卡片上来的）、`recent`（回退用）、`changedAt`（`Settling` 靠它）、`keep`（`Keep(true)` 后侧边栏把台前的应用也列成一组，在 `sets` 里占一个槽位，在 `Switch` 时保留各卡片位置；`Leave` 原地不动；`Split` 也能拆台前的组）。
+- `catalog.Window.App` 始终是应用分组的基础身份；fork 在 `app.groupKey` 中按 HWND 派生独立窗口键，因此不需要上游新增的 `Program` 字段或 `Catalog.Splits` 注入。`catalog.Catalog`：`Windows()`（可见的应用窗口，z 序）、`Movable()`（所有可能被移走的窗口）、`Name()`；`catalog.ShadowWindow` 找应用自绘的阴影窗口。
 
 ## 关键流程
 
@@ -102,7 +102,7 @@ stage_mgr_go/
 
 ### 一次刷新
 
-`refresh`（事件驱动经 `refreshSoon` 提前）重新列窗口 → 每个显示器 `groupsOf` → `parkStrays`（`HideInactive` 时把不在舞台的窗口停放）→ `reparkEscaped` → 重建 `sets`/`onStage` → 重绘侧边栏。`refill` 处理“舞台的应用全关掉了”，按 `recent` 让上一个应用回来。
+`refresh`（事件驱动经 `refreshSoon` 提前）先检查分组设置；`SeparateWindows` / `KeepTogether` 改变且没有排队切换时，先逐显示器 `model.Rekey`，再由 `restageNext` 依次切换，让新拆出的窗口进入侧边栏、合并回来的窗口按新分组进入舞台。随后重新列窗口 → 每个显示器 `groupsOf` → `parkStrays`（`HideInactive` 时把不在舞台的窗口停放）→ `reparkEscaped` → 重建 `sets`/`onStage` → 重绘侧边栏。`refill` 处理“舞台的应用全关掉了”，按 `recent` 让上一个应用回来。
 
 ### 一次切换
 
@@ -111,6 +111,10 @@ stage_mgr_go/
 3. `media.capture` 在 goroutine 给离场窗口拍静帧（带超时）。
 4. 更新 `d.model.Switch` → `arrange` → `flights.run`。
 5. `handover.takeOff`（停放离场/激活到场）→ `land`（放回到场窗口）→ `stop`/`done` → `runQueued` / `settleForeground`。
+
+### 最小化与清空舞台
+
+`EventSystemMinimizeStart` 在窗口变成 iconic 前缓存其 HWND 分组身份。默认模式让 Windows 原生最小化到任务栏；完成后若舞台上没有其他窗口，则切回上一个舞台，否则保持舞台并在前台落到已停放窗口时激活剩余窗口。开启 `MinimizeToStrip` 后，窗口先完成原生 iconic 过渡，再收起舞台组合并切回上一个舞台；`syncCalm` 预先关闭台前窗口的 DWM 最小化动画，避免缩小动画与卡片飞行动画叠加。标题栏和任务栏按钮由独立 `HookMinButton` 鼠标钩子拦截；`aimTaskbar` 在后台用 UI Automation 更新单窗口任务栏按钮目标。等待期间 `refresh` 和前台跟随暂缓；2 秒 watchdog 防止异常窗口永久阻塞。`HookWinDesktop` 在独立低级键盘钩子线程截获 Win+D / Win+M，主线程执行 `clearStages`；空舞台不重复切换。只有 `HideInactive` 开启且至少有一个受管理显示器时才接管快捷键，关闭设置或退出时卸载。
 
 ### 拖动真实窗口
 

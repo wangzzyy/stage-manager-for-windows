@@ -63,6 +63,16 @@ func findSet(sets []*set, key string) *set {
 	return nil
 }
 
+// liveCardSet resolves a queued card operation against the current display
+// model. A pointer drag can be released just before its display is retired;
+// queued work must not mutate that retired display or an obsolete card set.
+func (a *App) liveCardSet(d *display, key string) *set {
+	if !a.live(d) {
+		return nil
+	}
+	return findSet(d.sets, key)
+}
+
 // A card dragged out of a strip goes, once let go, where it was aimed at
 // as it was last dragged: back to its place, to another place in its strip,
 // onto the stage, or into the strip of another display. The strips that
@@ -367,6 +377,39 @@ func (a *App) cardLanded() {
 	}
 }
 
+// cancelCardDragForDisplay abandons a pointer drag if either strip it
+// depends on is being closed. Otherwise the surviving strip can retain a
+// phantom incoming slot, and flight layers can keep drawing the dragged card.
+func (a *App) cancelCardDragForDisplay(d *display) {
+	c := a.cardDrag
+	if c == nil || (c.from != d && c.to != d) {
+		return
+	}
+	if c.hoverTimer != nil {
+		c.hoverTimer.Stop()
+		c.hoverTimer = nil
+	}
+	if c.from != nil {
+		if c.from.cards != nil {
+			if st := c.from.cards[c.key]; st != nil {
+				st.external = false
+				st.dragging = false
+				st.returning = true
+				st.dx, st.dy = 0, 0
+				st.poses = nil
+			}
+		}
+		if c.from.strip != nil {
+			c.from.strip.setDragging(false)
+			c.from.strip.win.Invalidate()
+		}
+		if a.flights != nil {
+			a.flights.endDrag(c.from, 0)
+		}
+	}
+	a.setCardDrag(nil)
+}
+
 // drag follows card g of the strip as it is held, moved by dx and dy.
 func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 	a := s.a
@@ -563,8 +606,11 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	if !a.ready || a.quitting || d == nil || source == nil || source.key == target {
 		return
 	}
-	targetSet := findSet(d.sets, target)
-	if targetSet == nil {
+	// requestMerge is queued after mouse release. Resolve both cards again
+	// because a refresh or monitor retirement may have replaced the sets.
+	source = a.liveCardSet(d, source.key)
+	targetSet := a.liveCardSet(d, target)
+	if source == nil || targetSet == nil {
 		return
 	}
 	if targetSet.staged {
@@ -744,7 +790,7 @@ func (a *App) raiseMergedWindows(d *display, source, target *set) {
 	// front-to-back, while preserving each card's internal order.
 	insertAfter := winapi.HwndTop
 	for _, h := range ordered {
-		if !winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0,
+		if !winapi.Position(h, insertAfter, 0, 0, 0, 0,
 			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate) {
 			debugf("merge z-order: SetWindowPos failed hwnd=%x insertAfter=%x", h, insertAfter)
 			continue
@@ -794,6 +840,15 @@ func (a *App) requestReorder(d *display, s *set, at int) {
 // already shows it.
 func (a *App) reorder(d *display, s *set, at int) {
 	defer a.cardLanded()
+	if s == nil {
+		return
+	}
+	// A queued release can outlive the display or the card snapshot it came
+	// from. Only reorder a card that is still present on a live display.
+	s = a.liveCardSet(d, s.key)
+	if s == nil {
+		return
+	}
 	debugf("reorder %q to slot %d on %s", s.title(), at, d.mon.Device)
 	now := time.Now()
 	d.model.Move(s.key, at)
@@ -809,12 +864,12 @@ func (a *App) reorder(d *display, s *set, at int) {
 // takes its windows in. The card comes in from drop, where it was let go.
 func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 	defer a.cardLanded()
-	if !a.ready || a.quitting || !a.managed(to) {
+	if !a.ready || a.quitting || !a.live(to) || s == nil {
 		return
 	}
 	a.windows = a.cat.Windows()
 	from := a.displayOf(s.front())
-	if from == nil || from == to || from.landingOf(s) {
+	if from == nil || from == to || !a.live(from) || from.landingOf(s) {
 		return
 	}
 	// Apps on their way onto the stage stay there.
@@ -841,7 +896,7 @@ func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 			}
 			continue
 		}
-		winapi.SetWindowPos(w.HWND, 0, w.Rect.Left+dx, w.Rect.Top+dy, 0, 0,
+		winapi.Position(w.HWND, 0, w.Rect.Left+dx, w.Rect.Top+dy, 0, 0,
 			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 	}
 	a.park.Unpark(show...)

@@ -417,3 +417,32 @@ func (d *Display) Init(app string, now time.Time) {
 	}
 	d.changedAt = now
 }
+
+// Rekey renames app identities when windows are regrouped, preserving slots.
+func (d *Display) Rekey(units func(app string) []string, now time.Time) {
+	seen := map[string]bool{}
+	take := func(app string) []string { var out []string; for _, u := range units(app) { if !seen[u] { seen[u] = true; out = append(out, u) } }; return out }
+	var stage, spilled []string
+	for _, a := range d.stage {
+		us := units(a)
+		if !d.keep { us = take(a) } else { us = slices.DeleteFunc(slices.Clone(us), func(u string) bool { return slices.Contains(stage, u) }) }
+		if len(us) > 0 { stage = append(stage, us[0]); spilled = append(spilled, us[1:]...) }
+	}
+	var sets [][]string
+	for _, set := range d.sets {
+		if len(set) == 1 { for _, u := range take(set[0]) { sets = append(sets, []string{u}) }; continue }
+		var next []string
+		for _, a := range set { next = append(next, take(a)...) }
+		if len(next) > 0 { sets = append(sets, next) }
+	}
+	above := ""
+	if d.above != "" { was := units(d.above); for _, set := range sets { if slices.ContainsFunc(set, func(a string) bool { return slices.Contains(was, a) }) { above = set[0] } } }
+	var recent []string
+	for _, a := range d.recent { for _, u := range units(a) { if !slices.Contains(recent, u) { recent = append(recent, u) } } }
+	d.stage, d.sets, d.above, d.recent = stage, sets, above, recent
+	if len(spilled) > 0 {
+		if !d.keep { at := d.cameFrom(); for i, a := range spilled { d.sets = slices.Insert(d.sets, at+i, []string{a}) } }
+		d.recent = slices.Insert(slices.DeleteFunc(d.recent, func(a string) bool { return slices.Contains(spilled, a) }), 0, spilled...)
+	}
+	d.changedAt = now
+}

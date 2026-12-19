@@ -40,7 +40,7 @@ func (a *App) start(r *switchRequest) {
 			r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
 			d.model.Stage(), a.heading(d), a.busy, a.running, runningNext, previousQueued)
 	}
-	if !a.managed(d) {
+	if !a.live(d) {
 		debugf("switch request ignored id=%p: display is not managed", r)
 		return
 	}
@@ -205,7 +205,7 @@ func (a *App) start(r *switchRequest) {
 			after(700*time.Millisecond, func() {
 				for _, w := range returning {
 					if winapi.IsWindow(w.HWND) {
-						winapi.SetTransitionsDisabled(w.HWND, false)
+						a.liven(w)
 					}
 				}
 			})
@@ -237,7 +237,10 @@ func (a *App) start(r *switchRequest) {
 		if a.settings.DWMContinuousCorrection {
 			// Match the incoming-flight path: refresh every valid departing
 			// window before its still is used to fly into its card.
-			if winapi.IsWindow(w.HWND) && !a.media.pending[w.HWND] {
+			if winapi.IsWindow(w.HWND) {
+				// This is an explicit switch capture, not a background refresh:
+				// supersede any hover preview so the leaving flight uses the
+				// newest frame requested for the transition.
 				hs = append(hs, w.HWND)
 			}
 			continue
@@ -464,6 +467,7 @@ func (h *handover) takeOff() {
 // land brings the arriving windows home under the flights, and shows the
 // cards the departing ones flew into under theirs.
 func (h *handover) land() {
+	if !h.a.live(h.d) { return }
 	clear(h.d.landing)
 	h.a.redraw()
 	var parked []winapi.HWND
@@ -516,13 +520,7 @@ func (h *handover) land() {
 	if len(h.deferredPark) > 0 {
 		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })
 	}
-	after(700*time.Millisecond, func() {
-		for _, w := range returning {
-			if winapi.IsWindow(w.HWND) {
-				winapi.SetTransitionsDisabled(w.HWND, false)
-			}
-		}
-	})
+	h.a.livenLater(returning)
 }
 
 // parkDeferredForeground parks the former foreground window only after
@@ -892,6 +890,7 @@ const (
 	// of its own, asks for these.
 	actFront   // to come in front of the others on the stage
 	actUnstage // for its app to leave the stage for the strip
+	actKeepTogether
 )
 
 // request carries out what a card asks for once the frame is built. Tests
@@ -916,8 +915,16 @@ func (a *App) request(act action, d *display, s *set) {
 			a.bringForward(s.front())
 		case actUnstage:
 			a.unstage(d, s)
+		case actKeepTogether:
+			a.toggleKeepTogether(s)
 		}
 	})
+}
+
+func (a *App) toggleKeepTogether(s *set) {
+	exe := s.front().Exe
+	a.applySettings(a.settings.WithKeepTogether(exe, !a.settings.KeptTogether(exe)))
+	if sw := a.settingsUI; sw != nil { sw.win.Update(sw.load) }
 }
 
 // captureStageZOrder remembers the live desktop stacking order for every

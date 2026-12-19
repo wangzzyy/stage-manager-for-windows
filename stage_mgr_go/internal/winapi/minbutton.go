@@ -189,13 +189,11 @@ func onMinButton(p Point,want func(HWND)bool, debugRect func(Rect)) HWND {
 			debugRect(buttonRect)
 		}
 	}
-	// An actual HTMINBUTTON result takes precedence over our approximate
-	// DWM subdivision. Keep the DWM rectangle as a fallback for Chromium
-	// builds that return HTCAPTION even over their custom minimize control.
-	if ok!=0 && hit==htMinButton {
-		return root
-	}
-	if !buttonRect.Empty() && buttonRect.Contains(p) {
+	// Only a real HTMINBUTTON result is authoritative here. The DWM
+	// caption-button bounds describe the entire button cluster, not the
+	// individual minimize button; dividing that cluster into equal pieces
+	// is useful for diagnostics but must never swallow a click.
+	if ok != 0 && hit == htMinButton {
 		return root
 	}
 	return 0

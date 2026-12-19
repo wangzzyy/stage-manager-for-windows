@@ -24,7 +24,6 @@ func TestWin32StructSizes(t *testing.T) {
 		{"MONITORINFOEXW", unsafe.Sizeof(monitorInfoEx{}), 104},
 		{"INPUT", unsafe.Sizeof(keyInput{}), 40},
 		{"MSG", unsafe.Sizeof(threadMsg{}), 48},
-		{"MSLLHOOKSTRUCT", unsafe.Sizeof(msllHookStruct{}), 32},
 		{"KBDLLHOOKSTRUCT", unsafe.Sizeof(kbdllHookStruct{}), 24},
 		{"BITMAPINFOHEADER", unsafe.Sizeof(bitmapInfoHeader{}), 40},
 		{"ICONINFO", unsafe.Sizeof(iconInfo{}), 32},

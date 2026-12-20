@@ -556,6 +556,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		a.refreshSoon()
 		return
 	case winapi.EventSystemForeground:
+		// Foreground activation is one of the ways Windows changes the
+		// native Z order. Capture the current stage before onForeground
+		// can start a switch and park any of its windows.
+		a.captureStageZOrderOnForeground(h)
 		a.onForeground(h)
 		return
 	case winapi.EventSystemMoveSizeStart:
@@ -702,6 +706,46 @@ func (a *App) updateCovered() {
 	}
 	if changed {
 		a.redraw()
+	}
+}
+
+// captureStageZOrderOnForeground records activation-driven Z-order changes
+// while the activated HWND still belongs to the currently visible stage.
+// A foreground event for another card is left to start(), which captures the
+// departing stage immediately before parking it.
+func (a *App) captureStageZOrderOnForeground(h winapi.HWND) {
+	if !a.ready || a.busy || a.cat == nil || h == 0 {
+		return
+	}
+	root := catalog.RootOwner(h)
+	for _, d := range a.displays {
+		if d == nil {
+			continue
+		}
+		belongsToStage := false
+		for _, group := range d.onStage {
+			if group == nil {
+				continue
+			}
+			for _, w := range group.windows {
+				if w.HWND == h || w.HWND == root {
+					belongsToStage = true
+					break
+				}
+			}
+			if belongsToStage {
+				break
+			}
+		}
+		if !belongsToStage {
+			continue
+		}
+		// Do not use a.windows here: foreground notifications can arrive
+		// between catalog refreshes, while the native stack has already
+		// changed. EnumWindows gives us the post-activation order.
+		a.windows = a.cat.Windows()
+		a.captureStageZOrder(d)
+		return
 	}
 }
 

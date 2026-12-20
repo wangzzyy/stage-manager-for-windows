@@ -82,6 +82,22 @@ func TestCardWindowOrderUsesCapturedStageZOrder(t *testing.T) {
 	}
 }
 
+func TestAppendUniqueWindowOrderPreservesSequenceAndRemovesDuplicates(t *testing.T) {
+	got := appendUniqueWindowOrder(
+		[]winapi.HWND{101, 202, 303},
+		[]winapi.HWND{303, 404, 0, 101, 505},
+	)
+	want := []winapi.HWND{101, 202, 303, 404, 505}
+	if len(got) != len(want) {
+		t.Fatalf("appendUniqueWindowOrder() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("appendUniqueWindowOrder() = %v, want %v", got, want)
+		}
+	}
+}
+
 func TestOrderArrivingForCardUsesCapturedOrderNotParkedZOrder(t *testing.T) {
 	const (
 		source winapi.HWND = 101

@@ -134,6 +134,9 @@ type display struct {
 	// its initial order; before parking, a complete live stage snapshot
 	// refreshes it so later restores preserve the user's latest Z-order.
 	cardZOrder map[winapi.HWND]int
+	// cardZOrderPending prevents a live snapshot from replacing a requested
+	// order while its asynchronous native Z-order pass is still settling.
+	cardZOrderPending map[winapi.HWND]int
 	// landing lists the apps whose windows are still flying into their
 	// cards.
 	landing map[string]bool

@@ -471,8 +471,8 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND, done func()) {
 			logRaiseSnapshot("merge-card-after-500ms", gen, ordered, s.logf)
 		})
 		if done != nil {
-			if asyncUsed {
-				time.AfterFunc(500*time.Millisecond, done)
+			if asyncUsed || !verified {
+				time.AfterFunc(500*time.Millisecond, done
 			} else {
 				done()
 			}

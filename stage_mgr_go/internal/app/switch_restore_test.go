@@ -94,6 +94,31 @@ func TestOrderArrivingForCardUsesCapturedOrderNotParkedZOrder(t *testing.T) {
 	}
 }
 
+func TestOrderArrivingForCardKeepsLatestFrontWhenItIsActivated(t *testing.T) {
+	const (
+		latestFront winapi.HWND = 101
+		oldFront    winapi.HWND = 202
+		back        winapi.HWND = 303
+	)
+	arriving := []catalog.Window{
+		{HWND: oldFront, Z: 0},
+		{HWND: back, Z: 1},
+		{HWND: latestFront, Z: 2},
+	}
+	// Card picking must choose latestFront as focus from the saved live order.
+	// Promoting that already-front HWND must not revert to the stale slice order.
+	orderArrivingForCard(arriving, []winapi.HWND{latestFront, oldFront, back}, latestFront, true)
+	want := []winapi.HWND{latestFront, oldFront, back}
+	if len(arriving) != len(want) {
+		t.Fatalf("arriving order = %v, want %v", hwnds(arriving), want)
+	}
+	for i := range want {
+		if arriving[i].HWND != want[i] {
+			t.Fatalf("arriving order = %v, want latest saved order %v", hwnds(arriving), want)
+		}
+	}
+}
+
 func TestSortWindowsByCapturedZOrderIgnoresParkedEnumeration(t *testing.T) {
 	const (
 		front winapi.HWND = 101

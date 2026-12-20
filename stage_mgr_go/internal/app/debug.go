@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/parking"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo"
 )
 
@@ -43,6 +44,35 @@ func logToFile(dataDir string) {
 	// MultiWriter stops at the first writer that fails.
 	log.SetOutput(io.MultiWriter(f, os.Stderr))
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
+}
+
+// logZOrderSnapshot records the actual desktop order at an app-level
+// transition boundary. It complements the winapi mutation trace by catching
+// Z-order changes made directly by Windows (for example, a user click).
+func logZOrderSnapshot(phase string, tracked ...winapi.HWND) {
+	if !debugOn {
+		return
+	}
+	wanted := make(map[winapi.HWND]bool, len(tracked))
+	for _, h := range tracked {
+		if h != 0 {
+			wanted[h] = true
+		}
+	}
+	var order []string
+	winapi.EnumWindows(func(h winapi.HWND) bool {
+		pid, tid := winapi.ProcessID(h)
+		mark := ""
+		if wanted[h] {
+			mark = "*"
+		}
+		order = append(order, fmt.Sprintf("%s%x(prev=%x,pid=%d,tid=%d,vis=%v,iconic=%v,cloak=%v,title=%q)",
+			mark, h, winapi.PreviousWindow(h), pid, tid, winapi.IsWindowVisible(h),
+			winapi.IsIconic(h), winapi.IsCloaked(h), winapi.Title(h)))
+		return len(order) < 48
+	})
+	debugf("[ZORDER-SNAPSHOT] phase=%s foreground=%x tracked=%v top_to_bottom=%v",
+		phase, winapi.Foreground(), tracked, order)
 }
 
 // hangTimeout is how long the main thread may not answer before the

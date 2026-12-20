@@ -659,10 +659,10 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// Keep the merged card's source-then-target order even if the next
 	// catalog enumeration reports a different order for parked HWNDs.
 	rememberMergedCardZOrder(d, source, targetSet)
-	// SetWindowPos has changed the desktop's native Z-order. Re-enumerate
-	// before rebuilding the merged card: groupsOf reads a.windows, and
-	// keeping its pre-merge snapshot would briefly draw the old stack order
-	// until the next scheduled refresh.
+	// Re-enumerate before rebuilding the merged card: the legacy parking
+	// layout may have changed native Z-order, and groupsOf reads a.windows.
+	// The saved cardZOrder remains authoritative for parked members even if
+	// this enumeration reflects the edge-slot stack instead.
 	a.windows = a.cat.Windows()
 	debugf("merge card %q into %q on %s", source.title(), target, d.mon.Device)
 	a.arrange(d, a.groupsOf(d), time.Now())

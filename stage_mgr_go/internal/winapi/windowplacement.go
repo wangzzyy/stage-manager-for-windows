@@ -3,6 +3,7 @@
 package winapi
 
 import (
+	"os"
 	"math"
 	"time"
 	"unsafe"
@@ -44,7 +45,17 @@ func CaptureWindowPlacement(h HWND) (WindowPlacementSnapshot, bool) {
 }
 
 // SetWindowPlacementSnapshot applies a previously captured native placement.
-func SetWindowPlacementSnapshot(h HWND, snapshot WindowPlacementSnapshot) bool {
+func SetWindowPlacementSnapshot(h HWND, snapshot WindowPlacementSnapshot) (ok bool) {
+	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	previous, caller := HWND(0), ""
+	if trace {
+		previous, caller = PreviousWindow(h), zOrderCaller(2)
+	}
+	defer func() {
+		if trace {
+			traceZOrderMutation("SetWindowPlacement", caller, h, 0, snapshot.ShowCmd, ok, previous)
+		}
+	}()
 	if !IsWindow(h) || snapshot.NormalPosition.Empty() {
 		return false
 	}

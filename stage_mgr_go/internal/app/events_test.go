@@ -8,6 +8,22 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/stage"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
+func TestForgetDestroyedWindowClearsSavedZOrderRanks(t *testing.T) {
+	const h winapi.HWND = 0x1234
+	d := &display{
+		zOrder:     map[winapi.HWND]int{h: 0},
+		cardZOrder: map[winapi.HWND]int{h: 2},
+	}
+	a := &App{displays: []*display{d}}
+	a.forgetDestroyedWindow(h)
+	if _, ok := d.zOrder[h]; ok {
+		t.Fatal("destroyed HWND retained a live Z-order rank")
+	}
+	if _, ok := d.cardZOrder[h]; ok {
+		t.Fatal("destroyed HWND retained a card Z-order rank")
+	}
+}
+
 func TestMinimizeTargetOnlyTakesStagedGroup(t *testing.T) {
 	var first,other stage.Display
 	first.Init("editor",time.Now());first.Switch([]string{"editor","terminal"},time.Now());other.Init("browser",time.Now())

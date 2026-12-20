@@ -8,6 +8,42 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
+func TestSplitCardZOrderBandsPreservesOrderWithinEachBand(t *testing.T) {
+	handles := []winapi.HWND{1, 2, 3, 4, 5}
+	topmost := map[winapi.HWND]bool{1: true, 3: true, 5: true}
+	front, ordinary := splitCardZOrderBands(handles, func(h winapi.HWND) bool {
+		return topmost[h]
+	})
+	if len(front) != 3 || front[0] != 1 || front[1] != 3 || front[2] != 5 {
+		t.Fatalf("topmost band = %v, want [1 3 5]", front)
+	}
+	if len(ordinary) != 2 || ordinary[0] != 2 || ordinary[1] != 4 {
+		t.Fatalf("ordinary band = %v, want [2 4]", ordinary)
+	}
+}
+
+func TestEdgeLayoutOwnsPhysicalOrderOnlyForParkedManagedWindows(t *testing.T) {
+	const (
+		managed winapi.HWND = 11
+		unparked winapi.HWND = 12
+		legacy winapi.HWND = 13
+	)
+	parkedWindows := map[winapi.HWND]parked{
+		managed: {},
+		legacy:  {},
+	}
+	layout := map[winapi.HWND]edgeSlot{managed: {}}
+	if !edgeLayoutOwnsCardOrder([]winapi.HWND{managed, legacy}, parkedWindows, layout) {
+		t.Fatal("edge-managed parked member did not claim physical stack ownership")
+	}
+	if edgeLayoutOwnsCardOrder([]winapi.HWND{unparked}, parkedWindows, layout) {
+		t.Fatal("unparked edge-layout entry claimed physical stack ownership")
+	}
+	if edgeLayoutOwnsCardOrder([]winapi.HWND{legacy}, parkedWindows, layout) {
+		t.Fatal("legacy parked window claimed edge stack ownership without a slot")
+	}
+}
+
 func TestLayoutEdgeWindowsUsesFivePixelTitleBarSlots(t *testing.T) {
 	display := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 	windows := []EdgeWindow{

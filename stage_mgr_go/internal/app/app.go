@@ -1196,7 +1196,7 @@ func (a *App) refresh() {
 			for _, w := range g.windows { a.media.icon(w) }
 		}
 		d.covered = a.covered(d)
-		debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
+		verboseDebugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
 	}
 	a.syncCalm()
 	a.syncCBT()

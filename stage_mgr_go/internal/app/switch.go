@@ -216,7 +216,7 @@ func (a *App) start(r *switchRequest) {
 		// This switch finishes without a handover landing callback. Apply
 		// the complete order after any optional unpark, native-mode restore,
 		// and activation, including when the card was already visible.
-		if len(r.restoreHandles) > 0 {
+		if len(r.restoreHandles) > 0 && a.park != nil {
 			a.park.ApplyCardZOrder(r.restoreHandles)
 		}
 		a.refresh()

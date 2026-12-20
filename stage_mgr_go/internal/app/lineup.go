@@ -557,7 +557,9 @@ func (s *strip) overLineup(p winapi.Point) bool {
 
 // bringForward brings a window of the stage in front of the others there.
 func (a *App) bringForward(w catalog.Window) {
-	winapi.Activate(w.HWND)
+	logZOrderSnapshot("bring-forward/before", w.HWND)
+	ok := winapi.Activate(w.HWND)
+	logZOrderSnapshot(fmt.Sprintf("bring-forward/after-ok-%v", ok), w.HWND)
 	a.redraw()
 }
 

@@ -765,68 +765,21 @@ func (a *App) finishMergeReflow(d *display) {
 	}
 }
 
-// raiseMergedWindows applies the source-then-target order to the real
-// desktop Z-order. SetWindowPos(HWND_TOP) alone is not enough to establish
-// a stable sequence when several windows are moved: explicitly chain each
-// window immediately above the one below it.
+// raiseMergedWindows records the card's logical order and asks the parking
+// service to apply it only when edge-slot stacking does not own the physical
+// Z-order. The service serializes this with pending park/unpark operations.
 func (a *App) raiseMergedWindows(d *display, source, target *set) {
-	if source == nil || target == nil {
+	if source == nil || target == nil || a.park == nil {
 		return
 	}
-
-	// Use the same captured front-to-back order that the merge records
-	// below. A set's windows slice is a membership/layout representation;
-	// newSet may have rebuilt it from parked EnumWindows results.
 	ordered := mergedCardWindowOrder(d, source, target)
-	seen := make(map[winapi.HWND]bool, len(ordered))
-	live := ordered[:0]
-	for _, h := range ordered {
-		if h == 0 || seen[h] || !winapi.IsWindow(h) {
-			continue
-		}
-		seen[h] = true
-		live = append(live, h)
-	}
-	ordered = live
 	if len(ordered) < 2 {
-		debugf("merge z-order: not enough live windows (source=%d target=%d live=%d)",
-			len(source.windows), len(target.windows), len(ordered))
+		debugf("merge z-order: not enough windows (source=%d target=%d)",
+			len(source.windows), len(target.windows))
 		return
 	}
-
-	// SetWindowPos places each window behind insertAfter. Put the first
-	// source window at the top, then chain every following window behind
-	// the one immediately before it. This produces source -> target,
-	// front-to-back, while preserving each card's internal order.
-	insertAfter := winapi.HwndTop
-	for _, h := range ordered {
-		if !winapi.Position(h, insertAfter, 0, 0, 0, 0,
-			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate) {
-			debugf("merge z-order: SetWindowPos failed hwnd=%x insertAfter=%x", h, insertAfter)
-			continue
-		}
-		insertAfter = h
-	}
-
-	// Verify the native order rather than assuming SetWindowPos succeeded.
-	actual := a.cat.Windows()
-	wantIndex := 0
-	var got []winapi.HWND
-	for _, w := range actual {
-		if seen[w.HWND] {
-			got = append(got, w.HWND)
-		}
-	}
-	for _, h := range got {
-		if wantIndex < len(ordered) && h == ordered[wantIndex] {
-			wantIndex++
-		}
-	}
-	if wantIndex != len(ordered) || len(got) != len(ordered) {
-		debugf("merge z-order: verification mismatch want=%v got=%v",
-			hwndsFromHandles(ordered), hwndsFromHandles(got))
-	} else {
-		debugf("merge z-order: verified front-to-back=%v", hwndsFromHandles(got))
+	if !a.park.ApplyCardZOrder(ordered) {
+		debugf("merge z-order: native order not yet verified requested=%v", hwndsFromHandles(ordered))
 	}
 }
 

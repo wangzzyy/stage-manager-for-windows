@@ -140,22 +140,46 @@ func TestRememberMergedCardZOrderPreservesEachCardsSavedOrder(t *testing.T) {
 	}
 }
 
-func TestMergedCardOrderSurvivesLaterLiveZOrderCapture(t *testing.T) {
+func TestMergedCardOrderRefreshesFromLatestLiveZOrderBeforeParking(t *testing.T) {
 	const (
-		front winapi.HWND = 101
+		front  winapi.HWND = 101
 		middle winapi.HWND = 102
-		back winapi.HWND = 103
+		back   winapi.HWND = 103
 	)
-	s := &set{windows: []catalog.Window{{HWND: back, Z: 0}, {HWND: front, Z: 1}, {HWND: middle, Z: 2}}}
-	stable := map[winapi.HWND]int{front: 0, middle: 1, back: 2}
-	// Simulate foreground activation changing the live desktop order after merge.
-	live := map[winapi.HWND]int{middle: 0, front: 1, back: 2}
-	want := []winapi.HWND{front, middle, back}
-	got := cardWindowOrder(s, live, stable)
+	card := &set{windows: []catalog.Window{{HWND: back, Z: 0}, {HWND: front, Z: 1}, {HWND: middle, Z: 2}}}
+	d := &display{
+		sets: []*set{card},
+		zOrder: map[winapi.HWND]int{middle: 0, front: 1, back: 2},
+		cardZOrder: map[winapi.HWND]int{front: 0, middle: 1, back: 2},
+	}
+	// Foreground activation changed the native order after the original merge.
+	refreshCardZOrderFromLive(d)
+	want := []winapi.HWND{middle, front, back}
+	got := cardWindowOrder(card, d.zOrder, d.cardZOrder)
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("card order after live capture = %v, want stable merged order %v", got, want)
+			t.Fatalf("card order after live refresh = %v, want latest live order %v", got, want)
 		}
+	}
+	if d.cardZOrder[middle] != 0 || d.cardZOrder[front] != 1 || d.cardZOrder[back] != 2 {
+		t.Fatalf("saved card order was not refreshed: %v", d.cardZOrder)
+	}
+}
+
+func TestRefreshCardZOrderSkipsCardsMissingFromLiveSnapshot(t *testing.T) {
+	const (
+		visible winapi.HWND = 101
+		parked  winapi.HWND = 202
+	)
+	card := &set{windows: []catalog.Window{{HWND: visible}, {HWND: parked}}}
+	d := &display{
+		sets: []*set{card},
+		zOrder: map[winapi.HWND]int{visible: 0},
+		cardZOrder: map[winapi.HWND]int{visible: 0, parked: 1},
+	}
+	refreshCardZOrderFromLive(d)
+	if d.cardZOrder[parked] != 1 {
+		t.Fatalf("partial snapshot overwrote parked member order: %v", d.cardZOrder)
 	}
 }
 

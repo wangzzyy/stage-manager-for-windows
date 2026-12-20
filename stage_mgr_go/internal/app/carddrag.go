@@ -651,9 +651,10 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	absorbMergeLayoutSlots(mergedState, d.cards[target])
 	mergedState.dwmSuppressedUntil = mergeStarted.Add(mergeReflow + 100*time.Millisecond)
 	mergedState.mergeTargetUntil = mergeStarted.Add(mergeReflow)
-	// The model order alone cannot change the desktop's native HWND
-	// Z-order. Raise the dragged card's windows as one contiguous block,
-	// keeping the current front-to-back order inside both cards.
+	// The model order alone cannot change the native HWND order. Apply the
+	// source-then-target card order through the parking service; edge parking
+	// retains its separate physical slot stack while cardZOrder stores the
+	// logical order used by later stage/overview restores.
 	a.raiseMergedWindows(d, source, targetSet)
 	// Keep the merged card's source-then-target order even if the next
 	// catalog enumeration reports a different order for parked HWNDs.

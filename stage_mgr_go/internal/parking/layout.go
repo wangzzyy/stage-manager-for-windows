@@ -365,7 +365,7 @@ func edgeLayoutOwnsCardOrder(handles []winapi.HWND, parkedWindows map[winapi.HWN
 // so a merged card must not overwrite that physical stack with its logical
 // card order. Native positioning runs in a worker and shares raiseOrder with
 // edge and unpark workers, so an unresponsive app cannot block the UI thread.
-func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
+func (s *Service) ApplyCardZOrder(handles []winapi.HWND, done func()) {
 	ordered := make([]winapi.HWND, 0, len(handles))
 	seen := make(map[winapi.HWND]bool, len(handles))
 	for _, h := range handles {
@@ -376,6 +376,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
 		ordered = append(ordered, h)
 	}
 	if len(ordered) < 2 {
+		if done != nil { done() }
 		return
 	}
 
@@ -388,6 +389,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
 		// a fresh edge pass so it wins over any older in-flight pass.
 		s.logf("[ZORDER] merge-card physical order delegated to edge layout handles=%x", ordered)
 		s.applyEdgeZOrder()
+		if done != nil { done() }
 		return
 	}
 	for _, h := range ordered {
@@ -399,6 +401,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
 		defer raiseOrder.Unlock()
 		if raising.Load() != gen {
 			s.logf("[ZORDER] merge-card raise superseded generation=%d current=%d", gen, raising.Load())
+			if done != nil { done() }
 			return
 		}
 		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
@@ -406,6 +409,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
 		topmostBand, ordinaryBand := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
 			return winapi.ExStyle(h)&winapi.WsExTopmost != 0
 		})
+		asyncUsed := false
 		for _, band := range [][]winapi.HWND{topmostBand, ordinaryBand} {
 			if len(band) < 2 {
 				continue
@@ -418,8 +422,11 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
 				ok := false
 				if !winapi.IsHung(h) {
 					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
+				} else {
+					asyncUsed = true
 				}
 				if !ok {
+					asyncUsed = true
 					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 				}
 				if ok {
@@ -463,6 +470,13 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
 		time.AfterFunc(500*time.Millisecond, func() {
 			logRaiseSnapshot("merge-card-after-500ms", gen, ordered, s.logf)
 		})
+		if done != nil {
+			if asyncUsed {
+				time.AfterFunc(500*time.Millisecond, done)
+			} else {
+				done()
+			}
+		}
 	}()
 }
 

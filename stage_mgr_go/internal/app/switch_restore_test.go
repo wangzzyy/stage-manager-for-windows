@@ -178,7 +178,7 @@ func TestMergedCardOrderRefreshesFromLatestLiveZOrderBeforeParking(t *testing.T)
 		cardZOrder: map[winapi.HWND]int{front: 0, middle: 1, back: 2},
 	}
 	// Foreground activation changed the native order after the original merge.
-	refreshCardZOrderFromLive(d)
+	refreshCardZOrderFromLive(d, d.zOrder)
 	want := []winapi.HWND{middle, front, back}
 	got := cardWindowOrder(card, d.zOrder, d.cardZOrder)
 	for i := range want {
@@ -199,10 +199,10 @@ func TestRefreshCardZOrderSkipsCardsMissingFromLiveSnapshot(t *testing.T) {
 	card := &set{windows: []catalog.Window{{HWND: visible}, {HWND: parked}}}
 	d := &display{
 		sets: []*set{card},
-		zOrder: map[winapi.HWND]int{visible: 0},
+		zOrder: map[winapi.HWND]int{visible: 0, parked: 9}, // parked rank is stale historical data
 		cardZOrder: map[winapi.HWND]int{visible: 0, parked: 1},
 	}
-	refreshCardZOrderFromLive(d)
+	refreshCardZOrderFromLive(d, map[winapi.HWND]int{visible: 0})
 	if d.cardZOrder[parked] != 1 {
 		t.Fatalf("partial snapshot overwrote parked member order: %v", d.cardZOrder)
 	}

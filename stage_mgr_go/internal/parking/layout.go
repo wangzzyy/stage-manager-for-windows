@@ -472,7 +472,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND, done func()) {
 		})
 		if done != nil {
 			if asyncUsed || !verified {
-				time.AfterFunc(500*time.Millisecond, done
+				time.AfterFunc(500*time.Millisecond, done)
 			} else {
 				done()
 			}

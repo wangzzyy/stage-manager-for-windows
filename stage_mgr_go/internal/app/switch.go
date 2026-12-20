@@ -348,6 +348,14 @@ func hwnds(ws []catalog.Window) []string {
 	return out
 }
 
+func hwndStrings(hs []winapi.HWND) []string {
+	out := make([]string, len(hs))
+	for i, h := range hs {
+		out[i] = fmt.Sprintf("%x", h)
+	}
+	return out
+}
+
 // cardRestoreMayCoverStrip identifies native restore modes whose returned
 // frame can cover the strip and trigger covered-sidebar auto-hide.
 func cardRestoreMayCoverStrip(mode windowDragMode) bool {

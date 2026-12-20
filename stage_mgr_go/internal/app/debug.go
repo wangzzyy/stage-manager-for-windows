@@ -26,6 +26,14 @@ func debugf(format string, args ...any) {
 	}
 }
 
+// verboseDebugf is reserved for per-frame and polling diagnostics. Keep these
+// out of the normal debug.log unless explicitly requested.
+func verboseDebugf(format string, args ...any) {
+	if debugOn && os.Getenv("STAGEMANAGER_VERBOSE_DEBUG") != "" {
+		log.Printf(format, args...)
+	}
+}
+
 // logToFile keeps the debug log in the data directory too, as debug.log,
 // the previous run's as debug.prev.log: the app has no console to print to
 // once started from Explorer or a script.

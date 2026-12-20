@@ -204,7 +204,7 @@ func TestRefreshCardZOrderIncludesCurrentStageBeforeItBecomesACard(t *testing.T)
 		// The active stage is intentionally absent from the strip cards.
 		sets: nil,
 		onStage: []*group{stageGroup},
-		cardZOrder: map[winapi.HWND]int{front: 0, back: 1},
+		cardZOrder: map[winapi.HWND]int{front: 1, back: 0}, // stale order from the previous stage snapshot
 	}
 	live := map[winapi.HWND]int{front: 0, back: 1}
 	refreshCardZOrderFromLive(d, live)

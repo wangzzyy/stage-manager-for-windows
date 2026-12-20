@@ -138,10 +138,8 @@ func TestRememberMergedCardZOrderPreservesEachCardsSavedOrder(t *testing.T) {
 	if d.zOrder[sourceFront] != 4 || d.zOrder[sourceBack] != 9 || d.zOrder[targetFront] != 2 || d.zOrder[targetBack] != 7 {
 		t.Fatalf("merge overwrote live Z-order snapshot: %v", d.zOrder)
 	}
-	}
 }
 
- 
 func TestMergedCardOrderSurvivesLaterLiveZOrderCapture(t *testing.T) {
 	const (
 		front winapi.HWND = 101

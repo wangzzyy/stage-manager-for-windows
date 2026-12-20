@@ -233,6 +233,24 @@ func TestRefreshCardZOrderIncludesCurrentStageBeforeItBecomesACard(t *testing.T)
 	}
 }
 
+func TestRefreshCardZOrderSkipsCardsWithPendingNativeOrder(t *testing.T) {
+	const (
+		front winapi.HWND = 101
+		back  winapi.HWND = 202
+	)
+	card := &set{windows: []catalog.Window{{HWND: front}, {HWND: back}}}
+	d := &display{
+		sets: []*set{card},
+		zOrder: map[winapi.HWND]int{back: 0, front: 1},
+		cardZOrder: map[winapi.HWND]int{front: 0, back: 1},
+		cardZOrderPending: map[winapi.HWND]int{front: 1, back: 1},
+	}
+	refreshCardZOrderFromLive(d, d.zOrder)
+	if d.cardZOrder[front] != 0 || d.cardZOrder[back] != 1 {
+		t.Fatalf("pending native pass overwrote saved card order: %v", d.cardZOrder)
+	}
+}
+
 func TestRefreshCardZOrderSkipsCardsMissingFromLiveSnapshot(t *testing.T) {
 	const (
 		visible winapi.HWND = 101

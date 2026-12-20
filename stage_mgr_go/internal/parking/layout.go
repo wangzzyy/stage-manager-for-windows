@@ -365,7 +365,7 @@ func edgeLayoutOwnsCardOrder(handles []winapi.HWND, parkedWindows map[winapi.HWN
 // so a merged card must not overwrite that physical stack with its logical
 // card order. Native positioning runs in a worker and shares raiseOrder with
 // edge and unpark workers, so an unresponsive app cannot block the UI thread.
-func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
+func (s *Service) ApplyCardZOrder(handles []winapi.HWND) {
 	ordered := make([]winapi.HWND, 0, len(handles))
 	seen := make(map[winapi.HWND]bool, len(handles))
 	for _, h := range handles {
@@ -376,7 +376,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 		ordered = append(ordered, h)
 	}
 	if len(ordered) < 2 {
-		return true
+		return
 	}
 
 	// Invalidate any queued Unpark raise. If one is already executing, the
@@ -388,7 +388,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 		// a fresh edge pass so it wins over any older in-flight pass.
 		s.logf("[ZORDER] merge-card physical order delegated to edge layout handles=%x", ordered)
 		s.applyEdgeZOrder()
-		return true
+		return
 	}
 	for _, h := range ordered {
 		s.invalidateEdgeZ(h)
@@ -464,7 +464,6 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 			logRaiseSnapshot("merge-card-after-500ms", gen, ordered, s.logf)
 		})
 	}()
-	return true
 }
 
 // applyEdgeZOrder changes only parked root windows. The parked stack stays

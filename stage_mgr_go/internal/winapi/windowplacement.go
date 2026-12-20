@@ -70,8 +70,16 @@ func SetWindowPlacementSnapshot(h HWND, snapshot WindowPlacementSnapshot) (ok bo
 
 // MaximizeNoActivate asks Windows to maximize without stealing foreground.
 func MaximizeNoActivate(h HWND) {
+	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	previous, caller := HWND(0), ""
+	if trace {
+		previous, caller = PreviousWindow(h), zOrderCaller(2)
+	}
 	if IsWindow(h) {
 		procShowWindowAsync.Call(uintptr(h), 3) // SW_SHOWMAXIMIZED
+	}
+	if trace {
+		traceZOrderMutation("MaximizeNoActivate", caller, h, 0, 3, true, previous)
 	}
 }
 

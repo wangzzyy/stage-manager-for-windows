@@ -334,6 +334,31 @@ func (s *Service) EndEdgeZOrderBatch() {
 	}
 }
 
+// splitCardZOrderBands keeps the requested order within each Windows
+// Z band. Topmost and ordinary windows cannot be interleaved by SetWindowPos.
+func splitCardZOrderBands(handles []winapi.HWND, isTopmost func(winapi.HWND) bool) (topmost, ordinary []winapi.HWND) {
+	for _, h := range handles {
+		if isTopmost(h) {
+			topmost = append(topmost, h)
+		} else {
+			ordinary = append(ordinary, h)
+		}
+	}
+	return topmost, ordinary
+}
+
+func edgeLayoutOwnsCardOrder(handles []winapi.HWND, parkedWindows map[winapi.HWND]parked, layout map[winapi.HWND]edgeSlot) bool {
+	for _, h := range handles {
+		if _, parked := parkedWindows[h]; !parked {
+			continue
+		}
+		if _, managed := layout[h]; managed {
+			return true
+		}
+	}
+	return false
+}
+
 // ApplyCardZOrder applies a card's logical front-to-back order when the
 // parking layout does not own the physical edge stack. Edge parking has a
 // separate purpose: its Z-order exposes each parked window's title-bar slot,
@@ -358,16 +383,7 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 	// point used by both Unpark and edge-layout workers.
 	raising.Add(1)
 	raiseOrder.Lock()
-	edgeManaged := false
-	for _, h := range ordered {
-		if _, parked := s.parked[h]; !parked {
-			continue
-		}
-		if _, managed := s.edgeLayout[h]; managed {
-			edgeManaged = true
-			break
-		}
-	}
+	edgeManaged := edgeLayoutOwnsCardOrder(ordered, s.parked, s.edgeLayout)
 	if edgeManaged {
 		raiseOrder.Unlock()
 		// Rebuild the edge stack after the merge transaction. Its rank order
@@ -382,18 +398,15 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 	}
 	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
 		winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
-	for _, topmost := range []bool{true, false} {
-		var band []winapi.HWND
-		for _, h := range ordered {
-			if (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost {
-				band = append(band, h)
-			}
-		}
+	topmostBand, ordinaryBand := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
+		return winapi.ExStyle(h)&winapi.WsExTopmost != 0
+	})
+	for _, band := range [][]winapi.HWND{topmostBand, ordinaryBand} {
 		if len(band) < 2 {
 			continue
 		}
 		insertAfter := winapi.HwndTop
-		if topmost {
+		if winapi.ExStyle(band[0])&winapi.WsExTopmost != 0 {
 			insertAfter = winapi.HwndTopmost
 		}
 		for _, h := range band {
@@ -421,17 +434,12 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 	})
 	verified := true
 	for _, topmost := range []bool{true, false} {
-		var wantBand, gotBand []winapi.HWND
-		for _, h := range ordered {
-			if (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost {
-				wantBand = append(wantBand, h)
-			}
-		}
-		for _, h := range actual {
-			if (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost {
-				gotBand = append(gotBand, h)
-			}
-		}
+		wantBand, _ := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
+			return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
+		})
+		gotBand, _ := splitCardZOrderBands(actual, func(h winapi.HWND) bool {
+			return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
+		})
 		if len(wantBand) != len(gotBand) {
 			verified = false
 			continue

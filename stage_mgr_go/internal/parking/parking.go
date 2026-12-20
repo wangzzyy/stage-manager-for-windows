@@ -708,6 +708,7 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 			}
 			return
 		}
+		logRaiseSnapshot("before", gen, hs, logf)
 		for _, h := range slices.Backward(hs) {
 			hung := winapi.IsHung(h)
 			ok := false
@@ -720,28 +721,57 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 				ok = winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 			}
 			if logf != nil {
-				logf("[ZORDER] parking raise hwnd=%x hung=%v async_fallback=%v ok=%v previous=%x title=%q",
-					h, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Title(h))
+				logf("[ZORDER] parking raise hwnd=%x hung=%v async_fallback=%v ok=%v previous=%x owner=%x title=%q",
+					h, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Owner(h), winapi.Title(h))
 			}
+			logRaiseSnapshot("step", gen, hs, logf)
 		}
-		// EnumWindows is the authoritative live desktop order. The card's
-		// thumbnail registration order is not evidence that the HWND Z order
-		// was applied, so record the resulting order of this exact batch.
-		wanted := make(map[winapi.HWND]bool, len(hs))
-		for _, h := range hs {
-			wanted[h] = true
-		}
-		var actual []winapi.HWND
-		winapi.EnumWindows(func(h winapi.HWND) bool {
-			if wanted[h] {
-				actual = append(actual, h)
-			}
-			return true
+		logRaiseSnapshot("applied", gen, hs, logf)
+		// A later snapshot distinguishes a bad raise from a correct raise
+		// that another activation or window-management action subsequently
+		// rearranged. These are read-only observations.
+		time.AfterFunc(100*time.Millisecond, func() {
+			logRaiseSnapshot("after-100ms", gen, hs, logf)
 		})
-		if logf != nil {
-			logf("parking raise applied requested=%x actual=%x", hs, actual)
-		}
+		time.AfterFunc(500*time.Millisecond, func() {
+			logRaiseSnapshot("after-500ms", gen, hs, logf)
+		})
 	}()
+}
+
+// logRaiseSnapshot records the live desktop order of this batch and each
+// member's immediate Z-order neighbor and owner. Repeated snapshots around
+// each SetWindowPos call show exactly which operation first changes the order.
+func logRaiseSnapshot(phase string, gen uint64, hs []winapi.HWND, logf func(string, ...any)) {
+	if logf == nil {
+		return
+	}
+	wanted := make(map[winapi.HWND]bool, len(hs))
+	for _, h := range hs {
+		wanted[h] = true
+	}
+	var actual []winapi.HWND
+	winapi.EnumWindows(func(h winapi.HWND) bool {
+		if wanted[h] {
+			actual = append(actual, h)
+		}
+		return true
+	})
+	type relation struct {
+		HWND winapi.HWND
+		Previous winapi.HWND
+		Owner winapi.HWND
+		Visible bool
+	}
+	relations := make([]relation, 0, len(hs))
+	for _, h := range hs {
+		relations = append(relations, relation{
+			HWND: h, Previous: winapi.PreviousWindow(h), Owner: winapi.Owner(h),
+			Visible: winapi.IsWindowVisible(h),
+		})
+	}
+	logf("[ZORDER] parking raise snapshot phase=%s generation=%d requested=%x actual=%x relations=%+v foreground=%x",
+		phase, gen, hs, actual, relations, winapi.Foreground())
 }
 
 // Rehome changes where a parked window goes back to, and moves the homes

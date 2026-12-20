@@ -127,7 +127,7 @@ func (a *App) start(r *switchRequest) {
 	var leaving []string
 	var departing, arriving, restoreOnPick []catalog.Window
 	if r.restoreHandles != nil {
-		// A card pick carries the exact HWND membership rendered by that card.
+		// A card-originated switch carries the exact HWND membership rendered by that card.
 		// Do not infer restore ownership from app/group names: after a merge,
 		// multiple real windows may share an app identity while only one owns
 		// the saved pre-drag snap placement.
@@ -822,7 +822,7 @@ type switchRequest struct {
 	focus    winapi.HWND
 	activate bool
 	followed bool
-	// restoreHandles is non-nil for a card pick and records that card's
+	// restoreHandles is non-nil for a card-originated switch and records that card's
 	// exact HWND membership. It survives queued switches and card merges.
 	restoreHandles []winapi.HWND
 	// split is the app whose set breaks into sets of one app each as the

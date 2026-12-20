@@ -130,6 +130,9 @@ type display struct {
 	// windows were parked. Parked HWND enumeration is not a valid substitute:
 	// parking itself can change their native Z order.
 	zOrder map[winapi.HWND]int
+	// cardZOrder is the stable front-to-back order committed by card merges.
+	// Unlike zOrder, foreground activation must never overwrite these ranks.
+	cardZOrder map[winapi.HWND]int
 	// landing lists the apps whose windows are still flying into their
 	// cards.
 	landing map[string]bool
@@ -785,9 +788,40 @@ func (a *App) groupsOf(d *display) []*group {
 	// can be enumerated in a different order after every restore, so card
 	// membership must be sorted by the last live order captured before parking.
 	for _, g := range out {
-		sortWindowsByCapturedZOrder(g.windows, d.zOrder)
+		sortWindowsByCardZOrder(g.windows, d.zOrder, d.cardZOrder)
 	}
 	return out
+}
+
+// sortWindowsByCardZOrder gives a merged card's committed order priority
+// over the live desktop snapshot. Windows without a committed card rank fall
+// back to the live order, then to catalog order.
+func sortWindowsByCardZOrder(windows []catalog.Window, live, stable map[winapi.HWND]int) {
+	slices.SortStableFunc(windows, func(x, y catalog.Window) int {
+		rx, okx := stable[x.HWND]
+		ry, oky := stable[y.HWND]
+		if okx && oky {
+			return rx - ry
+		}
+		if okx {
+			return -1
+		}
+		if oky {
+			return 1
+		}
+		rx, okx = live[x.HWND]
+		ry, oky = live[y.HWND]
+		switch {
+		case okx && oky:
+			return rx - ry
+		case okx:
+			return -1
+		case oky:
+			return 1
+		default:
+			return frontFirst(x, y)
+		}
+	})
 }
 
 // sortWindowsByCapturedZOrder keeps a card's HWND order independent of

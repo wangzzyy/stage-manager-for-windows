@@ -972,11 +972,11 @@ func rememberMergedCardZOrder(d *display, source, target *set) {
 	if d == nil || source == nil || target == nil {
 		return
 	}
-	if d.zOrder == nil {
-		d.zOrder = make(map[winapi.HWND]int)
+	if d.cardZOrder == nil {
+		d.cardZOrder = make(map[winapi.HWND]int)
 	}
 	for rank, h := range mergedCardWindowOrder(d, source, target) {
-		d.zOrder[h] = rank
+		d.cardZOrder[h] = rank
 	}
 }
 
@@ -990,7 +990,7 @@ func mergedCardWindowOrder(d *display, source, target *set) []winapi.HWND {
 	ordered := make([]winapi.HWND, 0, len(source.windows)+len(target.windows))
 	seen := make(map[winapi.HWND]bool, cap(ordered))
 	for _, card := range []*set{source, target} {
-		for _, h := range cardWindowOrder(card, d.zOrder) {
+		for _, h := range cardWindowOrder(card, d.zOrder, d.cardZOrder) {
 			if h == 0 || seen[h] {
 				continue
 			}
@@ -1004,12 +1004,12 @@ func mergedCardWindowOrder(d *display, source, target *set) []winapi.HWND {
 // cardWindowOrder returns a card's HWNDs in the last captured live desktop
 // order. The card list supplies membership only; it is not a stacking-order
 // authority because it may have been rebuilt while its windows were parked.
-func cardWindowOrder(s *set, saved map[winapi.HWND]int) []winapi.HWND {
+func cardWindowOrder(s *set, live, stable map[winapi.HWND]int) []winapi.HWND {
 	if s == nil {
 		return nil
 	}
 	windows := slices.Clone(s.windows)
-	sortWindowsByCapturedZOrder(windows, saved)
+	sortWindowsByCardZOrder(windows, live, stable)
 	out := make([]winapi.HWND, 0, len(windows))
 	seen := make(map[winapi.HWND]bool, len(windows))
 	for _, w := range windows {
@@ -1098,7 +1098,7 @@ func (a *App) pick(d *display, s *set) {
 		a.switchStage(d, s.names(), s.front().HWND, true, false)
 		return
 	}
-	handles := cardWindowOrder(s, d.zOrder)
+	handles := cardWindowOrder(s, d.zOrder, d.cardZOrder)
 	if len(handles) == 0 {
 		return
 	}
@@ -1221,7 +1221,7 @@ func (a *App) arrange(d *display, groups []*group, now time.Time) {
 		s := newSet(apps)
 		// newSet's fallback sort uses catalog Z values. Replace that order
 		// with the stable live snapshot while these HWNDs are parked.
-		sortWindowsByCapturedZOrder(s.windows, d.zOrder)
+		sortWindowsByCardZOrder(s.windows, d.zOrder, d.cardZOrder)
 		// A strip that lists every stage has the stage's own set in it.
 		s.staged = d.model.OnStage(names[0])
 		d.sets = append(d.sets, s)

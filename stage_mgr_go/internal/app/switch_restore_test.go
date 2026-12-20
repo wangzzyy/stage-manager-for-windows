@@ -76,7 +76,7 @@ func TestCardWindowOrderUsesCapturedStageZOrder(t *testing.T) {
 		target winapi.HWND = 202
 	)
 	s := &set{windows: []catalog.Window{{HWND: target, Z: 0}, {HWND: source, Z: 1}}}
-	got := cardWindowOrder(s, map[winapi.HWND]int{source: 0, target: 1})
+	got := cardWindowOrder(s, map[winapi.HWND]int{source: 0, target: 1}, nil)
 	if len(got) != 2 || got[0] != source || got[1] != target {
 		t.Fatalf("cardWindowOrder() = %v, want captured order [%x %x]", got, source, target)
 	}
@@ -131,9 +131,45 @@ func TestRememberMergedCardZOrderPreservesEachCardsSavedOrder(t *testing.T) {
 		targetFront: 2, targetBack: 3,
 	}
 	for h, rank := range want {
-		if got := d.zOrder[h]; got != rank {
-			t.Fatalf("merged rank for %x = %d, want %d (all ranks: %v)", h, got, rank, d.zOrder)
+		if got := d.cardZOrder[h]; got != rank {
+			t.Fatalf("merged stable rank for %x = %d, want %d (stable ranks: %v)", h, got, rank, d.cardZOrder)
 		}
+	}
+	if d.zOrder[sourceFront] != 4 || d.zOrder[sourceBack] != 9 || d.zOrder[targetFront] != 2 || d.zOrder[targetBack] != 7 {
+		t.Fatalf("merge overwrote live Z-order snapshot: %v", d.zOrder)
+	}
+	}
+}
+
+ 
+func TestMergedCardOrderSurvivesLaterLiveZOrderCapture(t *testing.T) {
+	const (
+		front winapi.HWND = 101
+		middle winapi.HWND = 102
+		back winapi.HWND = 103
+	)
+	s := &set{windows: []catalog.Window{{HWND: back, Z: 0}, {HWND: front, Z: 1}, {HWND: middle, Z: 2}}}
+	stable := map[winapi.HWND]int{front: 0, middle: 1, back: 2}
+	// Simulate foreground activation changing the live desktop order after merge.
+	live := map[winapi.HWND]int{middle: 0, front: 1, back: 2}
+	want := []winapi.HWND{front, middle, back}
+	got := cardWindowOrder(s, live, stable)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("card order after live capture = %v, want stable merged order %v", got, want)
+		}
+	}
+}
+
+func TestCardOrderFallsBackToLiveOrderWithoutStableRanks(t *testing.T) {
+	const (
+		front winapi.HWND = 101
+		back winapi.HWND = 102
+	)
+	s := &set{windows: []catalog.Window{{HWND: back, Z: 0}, {HWND: front, Z: 1}}}
+	got := cardWindowOrder(s, map[winapi.HWND]int{front: 0, back: 1}, nil)
+	if len(got) != 2 || got[0] != front || got[1] != back {
+		t.Fatalf("ordinary card order = %v, want live order [%x %x]", got, front, back)
 	}
 }
 

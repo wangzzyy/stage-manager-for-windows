@@ -76,7 +76,7 @@ func TestCardWindowOrderUsesCapturedStageZOrder(t *testing.T) {
 		target winapi.HWND = 202
 	)
 	s := &set{windows: []catalog.Window{{HWND: target, Z: 0}, {HWND: source, Z: 1}}}
-	got := cardWindowOrder(s, map[winapi.HWND]int{source: 0, target: 1})
+	got := cardWindowOrder(s, map[winapi.HWND]int{source: 0, target: 1}, nil)
 	if len(got) != 2 || got[0] != source || got[1] != target {
 		t.Fatalf("cardWindowOrder() = %v, want captured order [%x %x]", got, source, target)
 	}

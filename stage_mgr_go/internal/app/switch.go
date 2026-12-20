@@ -395,6 +395,7 @@ type handover struct {
 // rather than after it lands, so its title bar does not change color on
 // arrival.
 func (h *handover) takeOff() {
+	logZOrderSnapshot("handover/takeoff-before", h.focus, winapi.Foreground())
 	h.a.park.BeginEdgeZOrderBatch()
 	defer h.a.park.EndEdgeZOrderBatch()
 	foregroundRoot := catalog.RootOwner(winapi.Foreground())
@@ -453,6 +454,7 @@ func (h *handover) takeOff() {
 			delete(h.a.dropHomes, w.HWND)
 		}
 	}
+	logZOrderSnapshot("handover/takeoff-after", h.focus, winapi.Foreground())
 	if h.activate && h.focus != 0 && !winapi.IsIconic(h.focus) {
 		// Do not foreground a window while it is still parked off-screen.
 		// The late activation in land() runs after UnparkUnder has restored
@@ -501,7 +503,13 @@ func (h *handover) land() {
 	// Return all HWNDs to their saved homes in one z-order operation. The
 	// parking service is the sole native-mode restore executor; it also
 	// keeps a durable retry record if a native call fails.
+	tracked := slices.Clone(parked)
+	if h.front != 0 {
+		tracked = append(tracked, h.front)
+	}
+	logZOrderSnapshot("handover/land-before-unpark", tracked...)
 	restoredByParking := h.a.park.UnparkUnder(h.front, parked...)
+	logZOrderSnapshot("handover/land-after-unpark-request", tracked...)
 	for _, w := range h.restoreOnPick {
 		if state, ok := h.a.dragRestore[w.HWND]; ok {
 			// A rapid successor switch can inherit the previous trip's
@@ -516,6 +524,7 @@ func (h *handover) land() {
 	if h.activate && !h.early && h.focus != 0 {
 		ok := winapi.Activate(h.focus)
 		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
+		logZOrderSnapshot(fmt.Sprintf("handover/land-after-activate-ok-%v", ok), h.focus)
 	}
 	if len(h.deferredPark) > 0 {
 		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })
@@ -949,6 +958,11 @@ func (a *App) captureStageZOrder(d *display) {
 		captured = append(captured, w)
 	}
 	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
+	tracked := make([]winapi.HWND, 0, len(captured))
+	for _, w := range captured {
+		tracked = append(tracked, w.HWND)
+	}
+	logZOrderSnapshot("stage-capture/"+d.mon.Device, tracked...)
 }
 
 // rememberMergedCardZOrder records the explicit source-then-target order

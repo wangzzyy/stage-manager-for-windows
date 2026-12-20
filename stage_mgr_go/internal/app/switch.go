@@ -958,17 +958,19 @@ func (a *App) captureStageZOrder(d *display) {
 		d.zOrder = make(map[winapi.HWND]int)
 	}
 	var captured []catalog.Window
+	live := make(map[winapi.HWND]int)
 	for _, w := range a.windows {
 		if a.hidden(w) || a.displayOf(w) != d {
 			continue
 		}
 		d.zOrder[w.HWND] = w.Z
+		live[w.HWND] = w.Z
 		captured = append(captured, w)
 	}
 	// A merged card's saved order must follow the user's latest native
-	// stacking order, not the order from the original merge. Refresh it while
-	// every departing stage HWND is still live, before parking can reorder it.
-	refreshCardZOrderFromLive(d)
+	// stacking order, not the order from the original merge. Only HWNDs in
+	// this capture are eligible; d.zOrder also retains historical parked ranks.
+	refreshCardZOrderFromLive(d, live)
 	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
 	tracked := make([]winapi.HWND, 0, len(captured))
 	for _, w := range captured {
@@ -980,7 +982,7 @@ func (a *App) captureStageZOrder(d *display) {
 // refreshCardZOrderFromLive updates each fully visible card's saved order
 // from the native Z-order snapshot taken immediately before parking. Cards
 // that are not wholly on the stage retain their last known order.
-func refreshCardZOrderFromLive(d *display) {
+func refreshCardZOrderFromLive(d *display, live map[winapi.HWND]int) {
 	if d == nil || len(d.sets) == 0 {
 		return
 	}
@@ -995,7 +997,7 @@ func refreshCardZOrderFromLive(d *display) {
 		// its parked members have no current native rank.
 		complete := true
 		for _, w := range card.windows {
-			if _, ok := d.zOrder[w.HWND]; !ok {
+			if _, ok := live[w.HWND]; !ok {
 				complete = false
 				break
 			}
@@ -1003,8 +1005,8 @@ func refreshCardZOrderFromLive(d *display) {
 		if !complete {
 			continue
 		}
-		liveOrder := cardWindowOrder(card, d.zOrder, nil)
-		debugf("card z-order refresh key=%q previous=%v live=%v", card.key, cardWindowOrder(card, nil, d.cardZOrder), hwndStrings(liveOrder))
+		liveOrder := cardWindowOrder(card, live, nil)
+		debugf("card z-order refresh key=%q previous=%v live=%v", card.key, hwndStrings(cardWindowOrder(card, nil, d.cardZOrder)), hwndStrings(liveOrder))
 		for rank, h := range liveOrder {
 			d.cardZOrder[h] = rank
 		}
@@ -1138,12 +1140,17 @@ func (a *App) pick(d *display, s *set) {
 	if s == nil || len(s.windows) == 0 {
 		return
 	}
-	// A card's slice order may predate the latest live stage snapshot.
-	// Resolve its front window from the saved HWND order for every card pick,
-	// not only drag-restore cards: activation promotes focus, so a stale
-	// s.front() would otherwise overwrite the user's most recent Z order.
-	handles := cardWindowOrder(s, d.zOrder, d.cardZOrder)
-	debugf("card pick z-order key=%q saved=%v live=%v", s.key, hwndStrings(cardWindowOrder(s, nil, d.cardZOrder)), hwndStrings(handles))
+	// Capture the stage before choosing this card's focus/order. start() also
+	// captures before parking, but doing it there is too late for this request:
+	// focus activation would already have been selected from the old card order.
+	a.windows = a.cat.Windows()
+	a.captureStageZOrder(d)
+
+	// The picked card is normally parked, so use its last complete saved order,
+	// not d.zOrder: that map also contains historical ranks for parked HWNDs.
+	// Only the currently visible card was refreshed by the capture above.
+	handles := cardWindowOrder(s, nil, d.cardZOrder)
+	debugf("card pick z-order key=%q saved=%v", s.key, hwndStrings(handles))
 	if len(handles) == 0 {
 		return
 	}

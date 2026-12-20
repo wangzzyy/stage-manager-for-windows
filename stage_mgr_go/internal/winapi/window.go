@@ -303,7 +303,7 @@ func ShellWindow() HWND {
 // SetWindowPos wraps the Win32 call; insertAfter is a window or one of the
 // Hwnd* constants.
 func SetWindowPos(h, insertAfter HWND, x, y, w, ht int32, flags uint32) bool {
-	trace := os.Getenv("STAGEMANAGER_DEBUG") != "" && flags&SwpNoZOrder == 0
+	trace := os.Getenv("STAGEMANAGER_ZORDER_DEBUG") != "" && flags&SwpNoZOrder == 0
 	previous := HWND(0)
 	caller := ""
 	if trace {
@@ -345,7 +345,7 @@ func traceZOrderMutation(operation, caller string, h, insertAfter HWND, flags ui
 }
 
 func ShowNoActivate(h HWND) {
-	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	trace := os.Getenv("STAGEMANAGER_ZORDER_DEBUG") != ""
 	previous, caller := HWND(0), ""
 	if trace {
 		previous, caller = PreviousWindow(h), zOrderCaller(2)
@@ -357,7 +357,7 @@ func ShowNoActivate(h HWND) {
 }
 func Hide(h HWND) { procShowWindow.Call(uintptr(h), swHide) }
 func Minimize(h HWND) {
-	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	trace := os.Getenv("STAGEMANAGER_ZORDER_DEBUG") != ""
 	previous, caller := HWND(0), ""
 	if trace {
 		previous, caller = PreviousWindow(h), zOrderCaller(2)

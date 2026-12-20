@@ -709,21 +709,29 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 			return
 		}
 		logRaiseSnapshot("before", gen, hs, logf)
-		for _, h := range slices.Backward(hs) {
+		// Build the requested front-to-back stack as an anchored chain.
+		// Repeated HWND_TOP operations can be reordered by different apps'
+		// activation/owner handling; placing each next window immediately
+		// behind the preceding member makes the intended relation explicit.
+		for i, h := range hs {
+			insertAfter := winapi.HwndTop
+			if i > 0 {
+				insertAfter = hs[i-1]
+			}
 			hung := winapi.IsHung(h)
 			ok := false
 			fallback := false
 			if !hung {
-				ok = winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags)
+				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
 			}
 			if hung || !ok {
 				fallback = true
-				ok = winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 			}
 			if logf != nil {
 				exStyle := winapi.ExStyle(h)
-				logf("[ZORDER] parking raise hwnd=%x hung=%v async_fallback=%v ok=%v previous=%x owner=%x exstyle=%08x topmost=%v title=%q",
-					h, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Owner(h), exStyle,
+				logf("[ZORDER] parking raise hwnd=%x insert_after=%x hung=%v async_fallback=%v ok=%v previous=%x owner=%x exstyle=%08x topmost=%v title=%q",
+					h, insertAfter, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Owner(h), exStyle,
 					exStyle&winapi.WsExTopmost != 0, winapi.Title(h))
 			}
 			logRaiseSnapshot("step", gen, hs, logf)

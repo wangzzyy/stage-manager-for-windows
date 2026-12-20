@@ -130,8 +130,9 @@ type display struct {
 	// windows were parked. Parked HWND enumeration is not a valid substitute:
 	// parking itself can change their native Z order.
 	zOrder map[winapi.HWND]int
-	// cardZOrder is the stable front-to-back order committed by card merges.
-	// Unlike zOrder, foreground activation must never overwrite these ranks.
+	// cardZOrder is each card's last saved front-to-back order. Merge commits
+	// its initial order; before parking, a complete live stage snapshot
+	// refreshes it so later restores preserve the user's latest Z-order.
 	cardZOrder map[winapi.HWND]int
 	// landing lists the apps whose windows are still flying into their
 	// cards.

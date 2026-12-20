@@ -352,9 +352,29 @@ func traceZOrderMutation(operation, caller string, h, insertAfter HWND, flags ui
 		operation, caller, h, insertAfter, flags, ok, previous, PreviousWindow(h), Foreground(), top)
 }
 
-func ShowNoActivate(h HWND) { procShowWindowAsync.Call(uintptr(h), swShowNoActivate) }
-func Hide(h HWND)           { procShowWindow.Call(uintptr(h), swHide) }
-func Minimize(h HWND)       { procShowWindowAsync.Call(uintptr(h), swMinimize) }
+func ShowNoActivate(h HWND) {
+	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	previous, caller := HWND(0), ""
+	if trace {
+		previous, caller = PreviousWindow(h), zOrderCaller(2)
+	}
+	procShowWindowAsync.Call(uintptr(h), swShowNoActivate)
+	if trace {
+		traceZOrderMutation("ShowNoActivate", caller, h, 0, 0, true, previous)
+	}
+}
+func Hide(h HWND) { procShowWindow.Call(uintptr(h), swHide) }
+func Minimize(h HWND) {
+	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	previous, caller := HWND(0), ""
+	if trace {
+		previous, caller = PreviousWindow(h), zOrderCaller(2)
+	}
+	procShowWindowAsync.Call(uintptr(h), swMinimize)
+	if trace {
+		traceZOrderMutation("Minimize", caller, h, 0, 0, true, previous)
+	}
+}
 
 // Redraw asks a window to repaint everything, frame and children included,
 // without erasing what it shows first.

@@ -31,6 +31,7 @@ func (a *App) hookEvents() {
 		[2]uint32{winapi.EventSystemMinimizeStart, winapi.EventSystemMinimizeStart},
 		[2]uint32{winapi.EventSystemMinimizeEnd, winapi.EventSystemMinimizeEnd},
 		[2]uint32{winapi.EventObjectCreate, winapi.EventObjectHide},
+		[2]uint32{winapi.EventObjectReorder, winapi.EventObjectReorder},
 		[2]uint32{winapi.EventObjectLocationChange, winapi.EventObjectNameChange},
 		[2]uint32{winapi.EventObjectCloaked, winapi.EventObjectUncloaked},
 	)
@@ -564,6 +565,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		return
 	case winapi.EventSystemMoveSizeStart:
 		a.startDrag(h)
+		return
+	case winapi.EventObjectReorder:
+		// Diagnostic only: EVENT_OBJECT_REORDER identifies the reordered
+		// container, not necessarily one of its child windows. Do not capture
+		// stage order until the event's HWND and timing are understood.
+		log.Printf("[ZORDER-REORDER] hwnd=%x class=%q foreground=%x busy=%v ready=%v", h, winapi.ClassName(h), winapi.Foreground(), a.busy, a.ready)
 		return
 	case winapi.EventObjectCreate:
 		if winapi.ClassName(h) == peekClass {

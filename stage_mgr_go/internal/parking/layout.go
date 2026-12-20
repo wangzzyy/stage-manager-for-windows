@@ -363,8 +363,8 @@ func edgeLayoutOwnsCardOrder(handles []winapi.HWND, parkedWindows map[winapi.HWN
 // parking layout does not own the physical edge stack. Edge parking has a
 // separate purpose: its Z-order exposes each parked window's title-bar slot,
 // so a merged card must not overwrite that physical stack with its logical
-// card order. All other card ordering shares raiseOrder with edge and unpark
-// workers, and invalidates stale asynchronous passes before applying.
+// card order. Native positioning runs in a worker and shares raiseOrder with
+// edge and unpark workers, so an unresponsive app cannot block the UI thread.
 func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 	ordered := make([]winapi.HWND, 0, len(handles))
 	seen := make(map[winapi.HWND]bool, len(handles))
@@ -379,81 +379,92 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
 		return true
 	}
 
-	// Cancel a queued Unpark raise before joining the same serialization
-	// point used by both Unpark and edge-layout workers.
-	raising.Add(1)
-	raiseOrder.Lock()
-	edgeManaged := edgeLayoutOwnsCardOrder(ordered, s.parked, s.edgeLayout)
-	if edgeManaged {
-		raiseOrder.Unlock()
-		// Rebuild the edge stack after the merge transaction. Its rank order
-		// is deliberately independent of the card's saved logical order.
+	// Invalidate any queued Unpark raise. If one is already executing, the
+	// shared mutex makes this operation follow it; if it is still queued,
+	// its generation check will cancel it.
+	gen := raising.Add(1)
+	if edgeLayoutOwnsCardOrder(ordered, s.parked, s.edgeLayout) {
+		// The edge stack is intentionally independent of card order. Schedule
+		// a fresh edge pass so it wins over any older in-flight pass.
 		s.logf("[ZORDER] merge-card physical order delegated to edge layout handles=%x", ordered)
 		s.applyEdgeZOrder()
 		return true
 	}
-
 	for _, h := range ordered {
 		s.invalidateEdgeZ(h)
 	}
-	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
-		winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
-	topmostBand, ordinaryBand := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
-		return winapi.ExStyle(h)&winapi.WsExTopmost != 0
-	})
-	for _, band := range [][]winapi.HWND{topmostBand, ordinaryBand} {
-		if len(band) < 2 {
-			continue
-		}
-		insertAfter := winapi.HwndTop
-		if winapi.ExStyle(band[0])&winapi.WsExTopmost != 0 {
-			insertAfter = winapi.HwndTopmost
-		}
-		for _, h := range band {
-			ok := false
-			if !winapi.IsHung(h) {
-				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
-			}
-			if !ok {
-				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
-			}
-			if ok {
-				insertAfter = h
-			} else {
-				s.logf("[ZORDER] merge-card SetWindowPos failed hwnd=%x insert_after=%x topmost=%v", h, insertAfter, topmost)
-			}
-		}
-	}
 
-	actual := make([]winapi.HWND, 0, len(ordered))
-	winapi.EnumWindows(func(h winapi.HWND) bool {
-		if seen[h] {
-			actual = append(actual, h)
+	go func() {
+		raiseOrder.Lock()
+		defer raiseOrder.Unlock()
+		if raising.Load() != gen {
+			s.logf("[ZORDER] merge-card raise superseded generation=%d current=%d", gen, raising.Load())
+			return
 		}
-		return true
-	})
-	verified := true
-	for _, topmost := range []bool{true, false} {
-		wantBand, _ := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
-			return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
+		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
+			winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
+		topmostBand, ordinaryBand := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
+			return winapi.ExStyle(h)&winapi.WsExTopmost != 0
 		})
-		gotBand, _ := splitCardZOrderBands(actual, func(h winapi.HWND) bool {
-			return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
-		})
-		if len(wantBand) != len(gotBand) {
-			verified = false
-			continue
-		}
-		for i := range wantBand {
-			if wantBand[i] != gotBand[i] {
-				verified = false
-				break
+		for _, band := range [][]winapi.HWND{topmostBand, ordinaryBand} {
+			if len(band) < 2 {
+				continue
+			}
+			insertAfter := winapi.HwndTop
+			if winapi.ExStyle(band[0])&winapi.WsExTopmost != 0 {
+				insertAfter = winapi.HwndTopmost
+			}
+			for _, h := range band {
+				ok := false
+				if !winapi.IsHung(h) {
+					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
+				}
+				if !ok {
+					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+				}
+				if ok {
+					insertAfter = h
+				} else {
+					s.logf("[ZORDER] merge-card SetWindowPos failed hwnd=%x insert_after=%x", h, insertAfter)
+				}
 			}
 		}
-	}
-	raiseOrder.Unlock()
-	s.logf("[ZORDER] merge-card applied verified=%v requested=%x actual=%x", verified, ordered, actual)
-	return verified
+
+		actual := make([]winapi.HWND, 0, len(ordered))
+		winapi.EnumWindows(func(h winapi.HWND) bool {
+			if seen[h] {
+				actual = append(actual, h)
+			}
+			return true
+		})
+		verified := true
+		for _, topmost := range []bool{true, false} {
+			wantBand, _ := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
+				return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
+			})
+			gotBand, _ := splitCardZOrderBands(actual, func(h winapi.HWND) bool {
+				return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
+			})
+			if len(wantBand) != len(gotBand) {
+				verified = false
+				continue
+			}
+			for i := range wantBand {
+				if wantBand[i] != gotBand[i] {
+					verified = false
+					break
+				}
+			}
+		}
+		s.logf("[ZORDER] merge-card applied generation=%d verified=%v requested=%x actual=%x", gen, verified, ordered, actual)
+		time.AfterFunc(100*time.Millisecond, func() {
+			logRaiseSnapshot("merge-card-after-100ms", gen, ordered, s.logf)
+		})
+		time.AfterFunc(500*time.Millisecond, func() {
+			logRaiseSnapshot("merge-card-after-500ms", gen, ordered, s.logf)
+		})
+	}()
+	return true
 }
 
 // applyEdgeZOrder changes only parked root windows. The parked stack stays

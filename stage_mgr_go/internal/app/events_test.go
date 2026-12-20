@@ -12,7 +12,8 @@ func TestForgetDestroyedWindowClearsSavedZOrderRanks(t *testing.T) {
 	const h winapi.HWND = 0x1234
 	d := &display{
 		zOrder:     map[winapi.HWND]int{h: 0},
-		cardZOrder: map[winapi.HWND]int{h: 2},
+		cardZOrder:        map[winapi.HWND]int{h: 2},
+		cardZOrderPending: map[winapi.HWND]int{h: 1},
 	}
 	a := &App{displays: []*display{d}}
 	a.forgetDestroyedWindow(h)
@@ -21,6 +22,9 @@ func TestForgetDestroyedWindowClearsSavedZOrderRanks(t *testing.T) {
 	}
 	if _, ok := d.cardZOrder[h]; ok {
 		t.Fatal("destroyed HWND retained a card Z-order rank")
+	}
+	if _, ok := d.cardZOrderPending[h]; ok {
+		t.Fatal("destroyed HWND retained a pending card Z-order marker")
 	}
 }
 

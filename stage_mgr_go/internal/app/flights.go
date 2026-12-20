@@ -884,7 +884,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 			zorder = append(zorder, fmt.Sprintf("%d:%x:%s:%08x:%q", j, h, tracked[h], winapi.ExStyle(h), winapi.Title(h)))
 		}
 	}
-	debugf("flight z-order foreground=%x layer=%x under=%x windows=%v", winapi.Foreground(), l.hwnd, l.uhwnd, zorder)
+	verboseDebugf("flight z-order foreground=%x layer=%x under=%x windows=%v", winapi.Foreground(), l.hwnd, l.uhwnd, zorder)
 	l.release()
 	sw.lap("order layer")
 	for i := range list {
@@ -1438,7 +1438,7 @@ func (l *layer) view(c *ui.Context) {
 				if fl.still != nil {
 					w, h = fl.still.Size()
 				}
-				debugf("flight draw hwnd=%v draw_order=%d milestone=%.2f progress=%.3f at={x:%.1f y:%.1f w:%.1f h:%.1f} opacity=%.3f fade_in=%v fade_out=%v still_size=%dx%d",
+				verboseDebugf("flight draw hwnd=%v draw_order=%d milestone=%.2f progress=%.3f at={x:%.1f y:%.1f w:%.1f h:%.1f} opacity=%.3f fade_in=%v fade_out=%v still_size=%dx%d",
 					fl.hwnd, i, milestone, p, shown.at.x, shown.at.y, shown.at.w, shown.at.h, shown.op, fl.fadeIn, fl.fadeOut, w, h)
 				fl.traceStep++
 			}

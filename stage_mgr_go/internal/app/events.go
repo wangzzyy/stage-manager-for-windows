@@ -711,6 +711,7 @@ func (a *App) onForeground(h winapi.HWND) {
 		return
 	}
 	if len(a.minimizing) > 0 { return }
+	logZOrderSnapshot("foreground-event", h, catalog.RootOwner(h), winapi.Foreground())
 	// Ignore excluded windows before changing foreground history or starting
 	// the debounce timer. Waiting until settleForeground is too late: another
 	// queued foreground/refresh event can otherwise act on the intermediate
@@ -831,6 +832,7 @@ func (a *App) settleForeground() {
 		return
 	}
 	root := catalog.RootOwner(h)
+	logZOrderSnapshot("foreground-settle", h, root, winapi.Foreground())
 	a.windows = a.cat.Windows()
 	// The system foreground may have changed while the debounce timer was
 	// pending. Re-check against the fresh catalog, not just the event HWND

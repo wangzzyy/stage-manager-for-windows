@@ -417,7 +417,7 @@ func (h *handover) takeOff() {
 				order = append(order, fmt.Sprintf("%x:%08x:%q", hwnd, winapi.ExStyle(hwnd), winapi.Title(hwnd)))
 				return len(order) < 16
 			})
-			debugf("stage park deferred foreground hwnd=%x focus=%x exstyle=%08x previous=%x previous_exstyle=%08x layer=%x layer_previous=%x zorder_top=%v",
+			verboseDebugf("stage park deferred foreground hwnd=%x focus=%x exstyle=%08x previous=%x previous_exstyle=%08x layer=%x layer_previous=%x zorder_top=%v",
 				w.HWND, h.focus, winapi.ExStyle(w.HWND), winapi.PreviousWindow(w.HWND),
 				winapi.ExStyle(winapi.PreviousWindow(w.HWND)), layer, winapi.PreviousWindow(layer), order)
 			continue
@@ -444,7 +444,7 @@ func (h *handover) takeOff() {
 				cur := winapi.Cursor()
 				fg := winapi.Foreground()
 				top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
-				debugf("stage park sample hwnd=%x title=%q delay=%s valid=%v rect=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
+				verboseDebugf("stage park sample hwnd=%x title=%q delay=%s valid=%v rect=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
 					hwnd, title, delay, winapi.IsWindow(hwnd), winapi.WindowRect(hwnd), cur, fg, top, known)
 			})
 		}

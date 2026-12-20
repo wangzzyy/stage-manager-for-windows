@@ -779,9 +779,7 @@ func (a *App) raiseMergedWindows(d *display, source, target *set) {
 			len(source.windows), len(target.windows))
 		return
 	}
-	if !a.park.ApplyCardZOrder(ordered) {
-		debugf("merge z-order: native order not yet verified requested=%v", hwndsFromHandles(ordered))
-	}
+	a.park.ApplyCardZOrder(ordered)
 }
 
 func hwndsFromHandles(hs []winapi.HWND) []uintptr {

@@ -573,7 +573,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		s.wasFullyCovered = fullyCovered
 		if edgeWake {
-			debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v taskbarTop=%d",
+			verboseDebugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v taskbarTop=%d",
 				s.d.mon.Device, cur.X, cur.Y, s.hardEdge(cur), pointerFast, winapi.Foreground(), s.switching,
 				func() int32 { top, _ := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); return top }())
 			s.revealFast = pointerFast

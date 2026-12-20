@@ -102,7 +102,7 @@ func LeftButtonDown() bool {
 // the process with the last input without a key or a move reaching an app,
 // then borrowing the foreground thread's input state.
 func Activate(h HWND) (ok bool) {
-	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	trace := os.Getenv("STAGEMANAGER_ZORDER_DEBUG") != ""
 	previous := HWND(0)
 	caller := ""
 	if trace {

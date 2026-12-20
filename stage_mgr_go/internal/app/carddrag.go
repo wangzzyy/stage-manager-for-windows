@@ -782,14 +782,6 @@ func (a *App) raiseMergedWindows(d *display, source, target *set) {
 	a.park.ApplyCardZOrder(ordered)
 }
 
-func hwndsFromHandles(hs []winapi.HWND) []uintptr {
-	out := make([]uintptr, len(hs))
-	for i, h := range hs {
-		out[i] = uintptr(h)
-	}
-	return out
-}
-
 func (a *App) requestReorder(d *display, s *set, at int) {
 	if a.act != nil {
 		a.act(actReorder, d, s)

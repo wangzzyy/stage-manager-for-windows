@@ -779,7 +779,7 @@ func (a *App) raiseMergedWindows(d *display, source, target *set) {
 			len(source.windows), len(target.windows))
 		return
 	}
-	a.park.ApplyCardZOrder(ordered)
+	a.applyCardZOrder(d, ordered)
 }
 
 func (a *App) requestReorder(d *display, s *set, at int) {

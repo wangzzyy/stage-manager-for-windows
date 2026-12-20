@@ -545,9 +545,7 @@ func (h *handover) land() {
 	// Reapply the complete saved card order after the selected window has
 	// taken foreground, including members that were already visible.
 	if len(h.restoreHandles) > 0 && h.a.park != nil {
-		if !h.a.park.ApplyCardZOrder(h.restoreHandles) {
-			debugf("card restore: could not schedule final Z-order %v", hwndsFromHandles(h.restoreHandles))
-		}
+		h.a.park.ApplyCardZOrder(h.restoreHandles)
 	}
 	if len(h.deferredPark) > 0 {
 		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })

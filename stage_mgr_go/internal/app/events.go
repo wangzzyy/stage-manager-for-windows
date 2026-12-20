@@ -548,6 +548,7 @@ func (a *App) forgetDestroyedWindow(h winapi.HWND) {
 		}
 		delete(d.zOrder, h)
 		delete(d.cardZOrder, h)
+		delete(d.cardZOrderPending, h)
 	}
 	if a.park != nil {
 		a.park.ClearRestoreState(h)

@@ -191,6 +191,32 @@ func TestMergedCardOrderRefreshesFromLatestLiveZOrderBeforeParking(t *testing.T)
 	}
 }
 
+func TestRefreshCardZOrderIncludesCurrentStageBeforeItBecomesACard(t *testing.T) {
+	const (
+		front winapi.HWND = 301
+		back  winapi.HWND = 302
+	)
+	stageGroup := &group{
+		app: "stage-app",
+		windows: []catalog.Window{{HWND: back}, {HWND: front}},
+	}
+	d := &display{
+		// The active stage is intentionally absent from the strip cards.
+		sets: nil,
+		onStage: []*group{stageGroup},
+		cardZOrder: map[winapi.HWND]int{front: 0, back: 1},
+	}
+	live := map[winapi.HWND]int{front: 0, back: 1}
+	refreshCardZOrderFromLive(d, live)
+	got := cardWindowOrder(&set{windows: stageGroup.windows}, nil, d.cardZOrder)
+	if len(got) != 2 || got[0] != front || got[1] != back {
+		t.Fatalf("stage order saved before parking = %v, want [%x %x]", got, front, back)
+	}
+	if d.cardZOrder[front] != 0 || d.cardZOrder[back] != 1 {
+		t.Fatalf("stage card order was not refreshed: %v", d.cardZOrder)
+	}
+}
+
 func TestRefreshCardZOrderSkipsCardsMissingFromLiveSnapshot(t *testing.T) {
 	const (
 		visible winapi.HWND = 101

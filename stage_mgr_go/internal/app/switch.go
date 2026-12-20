@@ -213,6 +213,12 @@ func (a *App) start(r *switchRequest) {
 		if activate && focus != 0 {
 			winapi.Activate(focus)
 		}
+		// No flight/unpark path ran to impose the card order. This occurs
+		// when HideInactive is disabled and the card's HWNDs were already
+		// visible; native-mode restoration and activation may also reorder.
+		if len(r.restoreHandles) > 0 {
+			a.park.ApplyCardZOrder(r.restoreHandles)
+		}
 		a.refresh()
 		if d.strip != nil {
 			d.strip.setSwitching(false)
@@ -327,7 +333,7 @@ func (a *App) start(r *switchRequest) {
 		if hole != 0 {
 			front = hole
 		}
-		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, deferredVisuals: slices.Clone(a.deferredFlightVisuals[d]), focus: focus, activate: activate, front: front}
+		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, restoreHandles: slices.Clone(r.restoreHandles), deferredVisuals: slices.Clone(a.deferredFlightVisuals[d]), focus: focus, activate: activate, front: front}
 		delete(a.deferredFlightVisuals, d)
 		// Raise the strip only when the flight layer is about to start.
 		// Doing this before window enumeration and still capture needlessly
@@ -390,6 +396,7 @@ type handover struct {
 	d                   *display
 	departing, arriving []catalog.Window
 	restoreOnPick       []catalog.Window
+	restoreHandles      []winapi.HWND // complete logical card order, including already-visible members
 	deferredPark        []catalog.Window // foreground HWNDs stay foreground until the arriving focus takes over
 	deferredVisuals     []deferredForegroundVisual // temporarily suppress their live surfaces while flights shrink
 	focus               winapi.HWND
@@ -533,6 +540,14 @@ func (h *handover) land() {
 		ok := winapi.Activate(h.focus)
 		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
 		logZOrderSnapshot(fmt.Sprintf("handover/land-after-activate-ok-%v", ok), h.focus)
+	}
+	// Unpark and native-mode restoration may each affect the real stack.
+	// Reapply the complete saved card order after the selected window has
+	// taken foreground, including members that were already visible.
+	if len(h.restoreHandles) > 0 && h.a.park != nil {
+		if !h.a.park.ApplyCardZOrder(h.restoreHandles) {
+			debugf("card restore: could not schedule final Z-order %v", hwndsFromHandles(h.restoreHandles))
+		}
 	}
 	if len(h.deferredPark) > 0 {
 		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })

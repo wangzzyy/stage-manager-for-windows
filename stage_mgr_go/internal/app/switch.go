@@ -217,7 +217,7 @@ func (a *App) start(r *switchRequest) {
 		// the complete order after any optional unpark, native-mode restore,
 		// and activation, including when the card was already visible.
 		if len(r.restoreHandles) > 0 && a.park != nil {
-			a.park.ApplyCardZOrder(r.restoreHandles)
+			a.applyCardZOrder(d, r.restoreHandles)
 		}
 		a.refresh()
 		if d.strip != nil {
@@ -545,7 +545,7 @@ func (h *handover) land() {
 	// Reapply the complete saved card order after the selected window has
 	// taken foreground, including members that were already visible.
 	if len(h.restoreHandles) > 0 && h.a.park != nil {
-		h.a.park.ApplyCardZOrder(h.restoreHandles)
+		h.a.applyCardZOrder(h.d, h.restoreHandles)
 	}
 	if len(h.deferredPark) > 0 {
 		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })
@@ -1244,6 +1244,36 @@ func (a *App) join(d *display, s *set) {
 	a.start(&switchRequest{
 		d: d, next: next, focus: handles[0], activate: true,
 		restoreHandles: handles,
+	})
+}
+
+// applyCardZOrder keeps the saved logical order authoritative until the
+// parking service has completed its native pass. Foreground/switch snapshots
+// taken during that interval must not capture an intermediate stack.
+func (a *App) applyCardZOrder(d *display, handles []winapi.HWND) {
+	if a == nil || d == nil || a.park == nil {
+		return
+	}
+	ordered := appendUniqueWindowOrder(handles)
+	if len(ordered) == 0 {
+		return
+	}
+	if d.cardZOrderPending == nil {
+		d.cardZOrderPending = make(map[winapi.HWND]int)
+	}
+	for _, h := range ordered {
+		d.cardZOrderPending[h]++
+	}
+	a.park.ApplyCardZOrder(ordered, func() {
+		post(func() {
+			for _, h := range ordered {
+				if pending := d.cardZOrderPending[h]; pending > 1 {
+					d.cardZOrderPending[h] = pending - 1
+				} else {
+					delete(d.cardZOrderPending, h)
+				}
+			}
+		})
 	})
 }
 

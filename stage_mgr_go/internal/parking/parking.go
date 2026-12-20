@@ -721,8 +721,10 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 				ok = winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 			}
 			if logf != nil {
-				logf("[ZORDER] parking raise hwnd=%x hung=%v async_fallback=%v ok=%v previous=%x owner=%x title=%q",
-					h, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Owner(h), winapi.Title(h))
+				exStyle := winapi.ExStyle(h)
+				logf("[ZORDER] parking raise hwnd=%x hung=%v async_fallback=%v ok=%v previous=%x owner=%x exstyle=%08x topmost=%v title=%q",
+					h, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Owner(h), exStyle,
+					exStyle&winapi.WsExTopmost != 0, winapi.Title(h))
 			}
 			logRaiseSnapshot("step", gen, hs, logf)
 		}
@@ -761,12 +763,15 @@ func logRaiseSnapshot(phase string, gen uint64, hs []winapi.HWND, logf func(stri
 		HWND winapi.HWND
 		Previous winapi.HWND
 		Owner winapi.HWND
+		ExStyle uint32
+		Topmost bool
 		Visible bool
 	}
 	relations := make([]relation, 0, len(hs))
 	for _, h := range hs {
 		relations = append(relations, relation{
 			HWND: h, Previous: winapi.PreviousWindow(h), Owner: winapi.Owner(h),
+			ExStyle: winapi.ExStyle(h), Topmost: winapi.ExStyle(h)&winapi.WsExTopmost != 0,
 			Visible: winapi.IsWindowVisible(h),
 		})
 	}

@@ -377,6 +377,7 @@ func (s *Service) Unpark(hs ...winapi.HWND) { s.UnparkUnder(0, hs...) }
 // UnparkUnder brings windows home and reapplies any journaled native mode.
 // The returned map identifies HWNDs whose saved mode was restored here.
 func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) map[winapi.HWND]bool {
+	s.logf("[ZORDER] unpark-under begin front=%x requested=%x", front, hs)
 	restored := make(map[winapi.HWND]bool)
 	var home []winapi.HWND
 	for _, h := range hs {
@@ -395,6 +396,7 @@ func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) map[winapi.H
 	if front != 0 {
 		home = append([]winapi.HWND{front}, home...)
 	}
+	s.logf("[ZORDER] unpark-under schedule-raise front=%x raise-order=%x", front, home)
 	raise(home, s.logf)
 	return restored
 }
@@ -707,8 +709,19 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 			return
 		}
 		for _, h := range slices.Backward(hs) {
-			if winapi.IsHung(h) || !winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags) {
-				winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+			hung := winapi.IsHung(h)
+			ok := false
+			fallback := false
+			if !hung {
+				ok = winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags)
+			}
+			if hung || !ok {
+				fallback = true
+				ok = winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+			}
+			if logf != nil {
+				logf("[ZORDER] parking raise hwnd=%x hung=%v async_fallback=%v ok=%v previous=%x title=%q",
+					h, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Title(h))
 			}
 		}
 		// EnumWindows is the authoritative live desktop order. The card's

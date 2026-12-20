@@ -708,32 +708,41 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 			return
 		}
 		logRaiseSnapshot("before", gen, hs, logf)
-		// Build the requested front-to-back stack as an anchored chain.
-		// Repeated HWND_TOP operations can be reordered by different apps'
-		// activation/owner handling; placing each next window immediately
-		// behind the preceding member makes the intended relation explicit.
-		for i, h := range hs {
+		// Windows keeps topmost and ordinary windows in separate Z bands;
+		// one interleaved HWND chain cannot preserve both subsequences.
+		// Rebuild each band independently, preserving the requested order
+		// within it. Topmost windows remain above every ordinary window.
+		topmostBand, ordinaryBand := splitCardZOrderBands(hs, func(h winapi.HWND) bool {
+			return winapi.ExStyle(h)&winapi.WsExTopmost != 0
+		})
+		for _, band := range [][]winapi.HWND{topmostBand, ordinaryBand} {
+			if len(band) == 0 {
+				continue
+			}
 			insertAfter := winapi.HwndTop
-			if i > 0 {
-				insertAfter = hs[i-1]
+			if winapi.ExStyle(band[0])&winapi.WsExTopmost != 0 {
+				insertAfter = winapi.HwndTopmost
 			}
-			hung := winapi.IsHung(h)
-			ok := false
-			fallback := false
-			if !hung {
-				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
+			for _, h := range band {
+				hung := winapi.IsHung(h)
+				ok := false
+				fallback := false
+				if !hung {
+					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
+				}
+				if hung || !ok {
+					fallback = true
+					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+				}
+				if logf != nil {
+					exStyle := winapi.ExStyle(h)
+					logf("[ZORDER] parking raise hwnd=%x insert_after=%x hung=%v async_fallback=%v ok=%v previous=%x owner=%x exstyle=%08x topmost=%v title=%q",
+						h, insertAfter, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Owner(h), exStyle,
+						exStyle&winapi.WsExTopmost != 0, winapi.Title(h))
+				}
+				insertAfter = h
+				logRaiseSnapshot("step", gen, hs, logf)
 			}
-			if hung || !ok {
-				fallback = true
-				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
-			}
-			if logf != nil {
-				exStyle := winapi.ExStyle(h)
-				logf("[ZORDER] parking raise hwnd=%x insert_after=%x hung=%v async_fallback=%v ok=%v previous=%x owner=%x exstyle=%08x topmost=%v title=%q",
-					h, insertAfter, hung, fallback, ok, winapi.PreviousWindow(h), winapi.Owner(h), exStyle,
-					exStyle&winapi.WsExTopmost != 0, winapi.Title(h))
-			}
-			logRaiseSnapshot("step", gen, hs, logf)
 		}
 		logRaiseSnapshot("applied", gen, hs, logf)
 		// A later snapshot distinguishes a bad raise from a correct raise

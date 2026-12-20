@@ -334,6 +334,120 @@ func (s *Service) EndEdgeZOrderBatch() {
 	}
 }
 
+// ApplyCardZOrder applies a card's logical front-to-back order when the
+// parking layout does not own the physical edge stack. Edge parking has a
+// separate purpose: its Z-order exposes each parked window's title-bar slot,
+// so a merged card must not overwrite that physical stack with its logical
+// card order. All other card ordering shares raiseOrder with edge and unpark
+// workers, and invalidates stale asynchronous passes before applying.
+func (s *Service) ApplyCardZOrder(handles []winapi.HWND) bool {
+	ordered := make([]winapi.HWND, 0, len(handles))
+	seen := make(map[winapi.HWND]bool, len(handles))
+	for _, h := range handles {
+		if h == 0 || seen[h] || !winapi.IsWindow(h) {
+			continue
+		}
+		seen[h] = true
+		ordered = append(ordered, h)
+	}
+	if len(ordered) < 2 {
+		return true
+	}
+
+	// Cancel a queued Unpark raise before joining the same serialization
+	// point used by both Unpark and edge-layout workers.
+	raising.Add(1)
+	raiseOrder.Lock()
+	edgeManaged := false
+	for _, h := range ordered {
+		if _, parked := s.parked[h]; !parked {
+			continue
+		}
+		if _, managed := s.edgeLayout[h]; managed {
+			edgeManaged = true
+			break
+		}
+	}
+	if edgeManaged {
+		raiseOrder.Unlock()
+		// Rebuild the edge stack after the merge transaction. Its rank order
+		// is deliberately independent of the card's saved logical order.
+		s.logf("[ZORDER] merge-card physical order delegated to edge layout handles=%x", ordered)
+		s.applyEdgeZOrder()
+		return true
+	}
+
+	for _, h := range ordered {
+		s.invalidateEdgeZ(h)
+	}
+	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
+		winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
+	for _, topmost := range []bool{true, false} {
+		var band []winapi.HWND
+		for _, h := range ordered {
+			if (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost {
+				band = append(band, h)
+			}
+		}
+		if len(band) < 2 {
+			continue
+		}
+		insertAfter := winapi.HwndTop
+		if topmost {
+			insertAfter = winapi.HwndTopmost
+		}
+		for _, h := range band {
+			ok := false
+			if !winapi.IsHung(h) {
+				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
+			}
+			if !ok {
+				ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+			}
+			if ok {
+				insertAfter = h
+			} else {
+				s.logf("[ZORDER] merge-card SetWindowPos failed hwnd=%x insert_after=%x topmost=%v", h, insertAfter, topmost)
+			}
+		}
+	}
+
+	actual := make([]winapi.HWND, 0, len(ordered))
+	winapi.EnumWindows(func(h winapi.HWND) bool {
+		if seen[h] {
+			actual = append(actual, h)
+		}
+		return true
+	})
+	verified := true
+	for _, topmost := range []bool{true, false} {
+		var wantBand, gotBand []winapi.HWND
+		for _, h := range ordered {
+			if (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost {
+				wantBand = append(wantBand, h)
+			}
+		}
+		for _, h := range actual {
+			if (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost {
+				gotBand = append(gotBand, h)
+			}
+		}
+		if len(wantBand) != len(gotBand) {
+			verified = false
+			continue
+		}
+		for i := range wantBand {
+			if wantBand[i] != gotBand[i] {
+				verified = false
+				break
+			}
+		}
+	}
+	raiseOrder.Unlock()
+	s.logf("[ZORDER] merge-card applied verified=%v requested=%x actual=%x", verified, ordered, actual)
+	return verified
+}
+
 // applyEdgeZOrder changes only parked root windows. The parked stack stays
 // below every non-parked window in its Z band; within that stack, lower
 // title-bar slots sit above the ones before them.

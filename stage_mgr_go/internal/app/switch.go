@@ -983,13 +983,29 @@ func (a *App) captureStageZOrder(d *display) {
 // from the native Z-order snapshot taken immediately before parking. Cards
 // that are not wholly on the stage retain their last known order.
 func refreshCardZOrderFromLive(d *display, live map[winapi.HWND]int) {
-	if d == nil || len(d.sets) == 0 {
+	if d == nil || len(live) == 0 {
 		return
 	}
 	if d.cardZOrder == nil {
 		d.cardZOrder = make(map[winapi.HWND]int)
 	}
-	for _, card := range d.sets {
+	cards := slices.Clone(d.sets)
+	// The stage is not normally in d.sets: arrange() builds that slice from
+	// the strip model, which excludes the active stage in ordinary mode.
+	// It is nevertheless about to become a card when this switch parks it,
+	// so capture its current native order now, before parking changes it.
+	if len(d.onStage) > 0 {
+		stageCard := &set{key: "stage"}
+		for _, group := range d.onStage {
+			if group != nil {
+				stageCard.windows = append(stageCard.windows, group.windows...)
+			}
+		}
+		if len(stageCard.windows) > 0 {
+			cards = append(cards, stageCard)
+		}
+	}
+	for _, card := range cards {
 		if card == nil || len(card.windows) == 0 {
 			continue
 		}

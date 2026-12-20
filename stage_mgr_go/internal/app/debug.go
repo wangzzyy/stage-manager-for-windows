@@ -66,9 +66,9 @@ func logZOrderSnapshot(phase string, tracked ...winapi.HWND) {
 		if wanted[h] {
 			mark = "*"
 		}
-		order = append(order, fmt.Sprintf("%s%x(prev=%x,pid=%d,tid=%d,vis=%v,iconic=%v,cloak=%v,title=%q)",
+		order = append(order, fmt.Sprintf("%s%x(prev=%x,pid=%d,tid=%d,vis=%v,iconic=%v)",
 			mark, h, winapi.PreviousWindow(h), pid, tid, winapi.IsWindowVisible(h),
-			winapi.IsIconic(h), winapi.IsCloaked(h), winapi.Title(h)))
+			winapi.IsIconic(h)))
 		return len(order) < 48
 	})
 	debugf("[ZORDER-SNAPSHOT] phase=%s foreground=%x tracked=%v top_to_bottom=%v",

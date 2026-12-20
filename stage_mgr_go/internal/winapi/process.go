@@ -3,6 +3,7 @@
 package winapi
 
 import (
+	"os"
 	"syscall"
 	"unsafe"
 )
@@ -100,7 +101,19 @@ func LeftButtonDown() bool {
 // workarounds are tried in turn: an empty mouse input, which makes Stage Manager
 // the process with the last input without a key or a move reaching an app,
 // then borrowing the foreground thread's input state.
-func Activate(h HWND) bool {
+func Activate(h HWND) (ok bool) {
+	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	previous := HWND(0)
+	caller := ""
+	if trace {
+		previous = PreviousWindow(h)
+		caller = zOrderCaller(2)
+	}
+	defer func() {
+		if trace {
+			traceZOrderMutation("Activate", caller, h, 0, 0, ok, previous)
+		}
+	}()
 	if !IsWindow(h) {
 		return false
 	}

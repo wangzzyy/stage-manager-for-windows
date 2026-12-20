@@ -557,10 +557,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		a.refreshSoon()
 		return
 	case winapi.EventSystemForeground:
-		// Foreground activation is one of the ways Windows changes the
-		// native Z order. Capture the current stage before onForeground
-		// can start a switch and park any of its windows.
-		a.captureStageZOrderOnForeground(h)
+		// Let onForeground debounce the activation first. Windows can deliver
+		// EVENT_SYSTEM_FOREGROUND before the corresponding native Z-order
+		// change is visible to EnumWindows; settleForeground captures the
+		// stage after that activation has had time to complete.
 		a.onForeground(h)
 		return
 	case winapi.EventSystemMoveSizeStart:
@@ -717,9 +717,10 @@ func (a *App) updateCovered() {
 }
 
 // captureStageZOrderOnForeground records activation-driven Z-order changes
-// while the activated HWND still belongs to the currently visible stage.
-// A foreground event for another card is left to start(), which captures the
-// departing stage immediately before parking it.
+// after settleForeground has refreshed a.windows from EnumWindows. The
+// foreground event itself can precede Windows' native stack update, so this
+// must not run directly from onWinEvent. A foreground event for another card
+// is left to start(), which captures the departing stage before parking it.
 func (a *App) captureStageZOrderOnForeground(h winapi.HWND) {
 	if !a.ready || a.busy || a.cat == nil || h == 0 {
 		return
@@ -747,10 +748,8 @@ func (a *App) captureStageZOrderOnForeground(h winapi.HWND) {
 		if !belongsToStage {
 			continue
 		}
-		// Do not use a.windows here: foreground notifications can arrive
-		// between catalog refreshes, while the native stack has already
-		// changed. EnumWindows gives us the post-activation order.
-		a.windows = a.cat.Windows()
+		// a.windows was refreshed by settleForeground immediately before
+		// this call, after the activation debounce.
 		a.captureStageZOrder(d)
 		return
 	}
@@ -885,6 +884,9 @@ func (a *App) settleForeground() {
 	root := catalog.RootOwner(h)
 	logZOrderSnapshot("foreground-settle", h, root, winapi.Foreground())
 	a.windows = a.cat.Windows()
+	// Capture only after the foreground debounce and fresh EnumWindows pass;
+	// the native stack may still reflect the previous order in the raw event.
+	a.captureStageZOrderOnForeground(h)
 	// The system foreground may have changed while the debounce timer was
 	// pending. Re-check against the fresh catalog, not just the event HWND
 	// that originally scheduled this callback.

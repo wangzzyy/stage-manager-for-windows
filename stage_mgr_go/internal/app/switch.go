@@ -213,6 +213,9 @@ func (a *App) start(r *switchRequest) {
 		if activate && focus != 0 {
 			winapi.Activate(focus)
 		}
+		if len(r.restoreHandles) > 0 {
+			a.applyCardZOrder(d, r.restoreHandles)
+		}
 		a.refresh()
 		if d.strip != nil {
 			d.strip.setSwitching(false)
@@ -327,7 +330,7 @@ func (a *App) start(r *switchRequest) {
 		if hole != 0 {
 			front = hole
 		}
-		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, deferredVisuals: slices.Clone(a.deferredFlightVisuals[d]), focus: focus, activate: activate, front: front}
+		h := handover{a: a, d: d, departing: departing, arriving: arriving, restoreOnPick: restoreOnPick, restoreHandles: slices.Clone(r.restoreHandles), deferredVisuals: slices.Clone(a.deferredFlightVisuals[d]), focus: focus, activate: activate, front: front}
 		delete(a.deferredFlightVisuals, d)
 		// Raise the strip only when the flight layer is about to start.
 		// Doing this before window enumeration and still capture needlessly
@@ -382,6 +385,7 @@ type handover struct {
 	d                   *display
 	departing, arriving []catalog.Window
 	restoreOnPick       []catalog.Window
+	restoreHandles      []winapi.HWND
 	deferredPark        []catalog.Window // foreground HWNDs stay foreground until the arriving focus takes over
 	deferredVisuals     []deferredForegroundVisual // temporarily suppress their live surfaces while flights shrink
 	focus               winapi.HWND
@@ -514,8 +518,10 @@ func (h *handover) land() {
 		}
 	}
 	if h.activate && !h.early && h.focus != 0 {
-		ok := winapi.Activate(h.focus)
-		debugf("activate late %x ok=%v fg=%x", h.focus, ok, winapi.Foreground())
+		winapi.Activate(h.focus)
+	}
+	if len(h.restoreHandles) > 0 {
+		h.a.applyCardZOrder(h.d, h.restoreHandles)
 	}
 	if len(h.deferredPark) > 0 {
 		after(50*time.Millisecond, func() { h.parkDeferredForeground(0) })
@@ -940,15 +946,64 @@ func (a *App) captureStageZOrder(d *display) {
 	if d.zOrder == nil {
 		d.zOrder = make(map[winapi.HWND]int)
 	}
+	live := make(map[winapi.HWND]int)
 	var captured []catalog.Window
 	for _, w := range a.windows {
 		if a.hidden(w) || a.displayOf(w) != d {
 			continue
 		}
 		d.zOrder[w.HWND] = w.Z
+		live[w.HWND] = w.Z
 		captured = append(captured, w)
 	}
+	refreshCardZOrderFromLive(d, live)
 	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
+}
+
+// refreshCardZOrderFromLive updates a card only when every member has a
+// live rank. A partial snapshot must never replace the saved order of a
+// card whose other windows remain parked.
+func refreshCardZOrderFromLive(d *display, live map[winapi.HWND]int) {
+	if d == nil || len(live) == 0 {
+		return
+	}
+	if d.cardZOrder == nil {
+		d.cardZOrder = make(map[winapi.HWND]int)
+	}
+	cards := slices.Clone(d.sets)
+	if len(d.onStage) > 0 {
+		stageCard := &set{key: "stage"}
+		for _, group := range d.onStage {
+			if group != nil {
+				stageCard.windows = append(stageCard.windows, group.windows...)
+			}
+		}
+		if len(stageCard.windows) > 0 {
+			cards = append(cards, stageCard)
+		}
+	}
+	for _, card := range cards {
+		if card == nil || len(card.windows) == 0 {
+			continue
+		}
+		complete := true
+		for _, w := range card.windows {
+			if d.cardZOrderPending[w.HWND] > 0 {
+				complete = false
+				break
+			}
+			if _, ok := live[w.HWND]; !ok {
+				complete = false
+				break
+			}
+		}
+		if !complete {
+			continue
+		}
+		for rank, h := range cardWindowOrder(card, live, nil) {
+			d.cardZOrder[h] = rank
+		}
+	}
 }
 
 // rememberMergedCardZOrder records the explicit source-then-target order
@@ -958,11 +1013,11 @@ func rememberMergedCardZOrder(d *display, source, target *set) {
 	if d == nil || source == nil || target == nil {
 		return
 	}
-	if d.zOrder == nil {
-		d.zOrder = make(map[winapi.HWND]int)
+	if d.cardZOrder == nil {
+		d.cardZOrder = make(map[winapi.HWND]int)
 	}
 	for rank, h := range mergedCardWindowOrder(d, source, target) {
-		d.zOrder[h] = rank
+		d.cardZOrder[h] = rank
 	}
 }
 
@@ -976,7 +1031,7 @@ func mergedCardWindowOrder(d *display, source, target *set) []winapi.HWND {
 	ordered := make([]winapi.HWND, 0, len(source.windows)+len(target.windows))
 	seen := make(map[winapi.HWND]bool, cap(ordered))
 	for _, card := range []*set{source, target} {
-		for _, h := range cardWindowOrder(card, d.zOrder) {
+		for _, h := range cardWindowOrder(card, d.zOrder, d.cardZOrder) {
 			if h == 0 || seen[h] {
 				continue
 			}
@@ -990,12 +1045,12 @@ func mergedCardWindowOrder(d *display, source, target *set) []winapi.HWND {
 // cardWindowOrder returns a card's HWNDs in the last captured live desktop
 // order. The card list supplies membership only; it is not a stacking-order
 // authority because it may have been rebuilt while its windows were parked.
-func cardWindowOrder(s *set, saved map[winapi.HWND]int) []winapi.HWND {
+func cardWindowOrder(s *set, live, stable map[winapi.HWND]int) []winapi.HWND {
 	if s == nil {
 		return nil
 	}
 	windows := slices.Clone(s.windows)
-	sortWindowsByCapturedZOrder(windows, saved)
+	sortWindowsByCardZOrder(windows, live, stable)
 	out := make([]winapi.HWND, 0, len(windows))
 	seen := make(map[winapi.HWND]bool, len(windows))
 	for _, w := range windows {
@@ -1078,13 +1133,9 @@ func (a *App) pick(d *display, s *set) {
 	if s == nil || len(s.windows) == 0 {
 		return
 	}
-	// Cards without an HWND captured by an actual drag keep the original
-	// card-pick path, including its established front-window selection.
-	if !cardHasDragRestore(s, a.dragRestore, a.dragHints) {
-		a.switchStage(d, s.names(), s.front().HWND, true, false)
-		return
-	}
-	handles := cardWindowOrder(s, d.zOrder)
+	a.windows = a.cat.Windows()
+	a.captureStageZOrder(d)
+	handles := cardWindowOrder(s, nil, d.cardZOrder)
 	if len(handles) == 0 {
 		return
 	}
@@ -1136,8 +1187,62 @@ func (a *App) requestOverview(d *display) {
 // Shift-clicking it does, to the stage as it will be once the switch
 // running is done.
 func (a *App) join(d *display, s *set) {
+	if s == nil || len(s.windows) == 0 {
+		return
+	}
+	handles := cardWindowOrder(s, nil, d.cardZOrder)
+	if len(handles) == 0 {
+		return
+	}
 	next := append(a.heading(d), s.names()...)
-	a.switchStage(d, next, s.front().HWND, true, false)
+	a.start(&switchRequest{
+		d: d, next: next, focus: handles[0], activate: true,
+		restoreHandles: handles,
+	})
+}
+
+// applyCardZOrder keeps the saved logical order authoritative while the
+// parking service applies the corresponding native Z-order.
+func (a *App) applyCardZOrder(d *display, handles []winapi.HWND) {
+	if a == nil || d == nil || a.park == nil {
+		return
+	}
+	ordered := appendUniqueWindowOrder(handles)
+	if len(ordered) == 0 {
+		return
+	}
+	if d.cardZOrderPending == nil {
+		d.cardZOrderPending = make(map[winapi.HWND]int)
+	}
+	for _, h := range ordered {
+		d.cardZOrderPending[h]++
+	}
+	a.park.ApplyCardZOrder(ordered, func() {
+		post(func() {
+			for _, h := range ordered {
+				if d.cardZOrderPending[h] > 1 {
+					d.cardZOrderPending[h]--
+				} else {
+					delete(d.cardZOrderPending, h)
+				}
+			}
+		})
+	})
+}
+
+func appendUniqueWindowOrder(orders ...[]winapi.HWND) []winapi.HWND {
+	var out []winapi.HWND
+	seen := make(map[winapi.HWND]bool)
+	for _, order := range orders {
+		for _, h := range order {
+			if h == 0 || seen[h] {
+				continue
+			}
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // closeApps asks every window of a card's apps to close.

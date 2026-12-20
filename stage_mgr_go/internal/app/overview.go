@@ -699,6 +699,20 @@ func (o *overview) close(pick *ovTile) {
 	})
 }
 
+func overviewLandingOrder(tiles []ovTile, focus winapi.HWND) []ovTile {
+	order := slices.Clone(tiles)
+	if focus == 0 {
+		return order
+	}
+	i := slices.IndexFunc(order, func(tile ovTile) bool { return tile.w.HWND == focus })
+	if i > 0 {
+		selected := order[i]
+		copy(order[1:i+1], order[:i])
+		order[0] = selected
+	}
+	return order
+}
+
 // land brings home the windows that close onto the desktop, under their
 // tiles, the one picked in front, and lets the cards show again under
 // theirs; the overview hides a moment later, once those are drawn.
@@ -707,16 +721,7 @@ func (o *overview) land() {
 	if d == nil || a.quitting || !o.phase.to(ovLanded) {
 		return
 	}
-	order := slices.Clone(o.tiles)
-	slices.SortStableFunc(order, func(x, y ovTile) int {
-		switch {
-		case x.w.HWND == o.focus:
-			return -1
-		case y.w.HWND == o.focus:
-			return 1
-		}
-		return frontFirst(x.w, y.w)
-	})
+	order := overviewLandingOrder(o.tiles, o.focus)
 	var back []winapi.HWND
 	var came []catalog.Window
 	for _, t := range order {

@@ -539,6 +539,14 @@ func (a *App) forgetDestroyedWindow(h winapi.HWND) {
 	delete(a.dragHints, h)
 	delete(a.snapAssistCandidates, h)
 	delete(a.activeWindowHandoffs, h)
+	for _, d := range a.displays {
+		if d == nil {
+			continue
+		}
+		delete(d.zOrder, h)
+		delete(d.cardZOrder, h)
+		delete(d.cardZOrderPending, h)
+	}
 	if a.park != nil {
 		a.park.ClearRestoreState(h)
 	}

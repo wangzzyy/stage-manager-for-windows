@@ -1026,6 +1026,10 @@ func refreshCardZOrderFromLive(d *display, live map[winapi.HWND]int) {
 		// its parked members have no current native rank.
 		complete := true
 		for _, w := range card.windows {
+			if d.cardZOrderPending[w.HWND] > 0 {
+				complete = false
+				break
+			}
 			if _, ok := live[w.HWND]; !ok {
 				complete = false
 				break

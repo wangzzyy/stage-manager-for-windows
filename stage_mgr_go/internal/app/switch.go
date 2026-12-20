@@ -1128,12 +1128,10 @@ func (a *App) pick(d *display, s *set) {
 	if s == nil || len(s.windows) == 0 {
 		return
 	}
-	// Cards without an HWND captured by an actual drag keep the original
-	// card-pick path, including its established front-window selection.
-	if !cardHasDragRestore(s, a.dragRestore, a.dragHints) {
-		a.switchStage(d, s.names(), s.front().HWND, true, false)
-		return
-	}
+	// A card's slice order may predate the latest live stage snapshot.
+	// Resolve its front window from the saved HWND order for every card pick,
+	// not only drag-restore cards: activation promotes focus, so a stale
+	// s.front() would otherwise overwrite the user's most recent Z order.
 	handles := cardWindowOrder(s, d.zOrder, d.cardZOrder)
 	if len(handles) == 0 {
 		return

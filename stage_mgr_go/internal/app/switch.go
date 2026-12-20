@@ -1218,8 +1218,37 @@ func (a *App) requestOverview(d *display) {
 // Shift-clicking it does, to the stage as it will be once the switch
 // running is done.
 func (a *App) join(d *display, s *set) {
+	if s == nil || len(s.windows) == 0 {
+		return
+	}
+	// A joined card may have been parked for a long time. Restore it from
+	// the card's saved HWND order, not from the catalog's parked Z values.
+	handles := cardWindowOrder(s, nil, d.cardZOrder)
+	if len(handles) == 0 {
+		return
+	}
 	next := append(a.heading(d), s.names()...)
-	a.switchStage(d, next, s.front().HWND, true, false)
+	a.start(&switchRequest{
+		d: d, next: next, focus: handles[0], activate: true,
+		restoreHandles: handles,
+	})
+}
+
+// appendUniqueWindowOrder concatenates front-to-back HWND sequences without
+// allowing a window present in both snapshots to appear twice.
+func appendUniqueWindowOrder(orders ...[]winapi.HWND) []winapi.HWND {
+	var out []winapi.HWND
+	seen := make(map[winapi.HWND]bool)
+	for _, order := range orders {
+		for _, h := range order {
+			if h == 0 || seen[h] {
+				continue
+			}
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // closeApps asks every window of a card's apps to close.

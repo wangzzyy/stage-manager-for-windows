@@ -614,10 +614,20 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 		return
 	}
 	if targetSet.staged {
-		// The ghost card is the live stage: bring the dragged apps onto
-		// it through the ordinary window handover, without changing focus.
+		// The ghost card is the live stage: keep its current native order,
+		// then append the dragged card in its saved card order. The ordinary
+		// switch sorter uses catalog Z values, which are not authoritative
+		// for parked members of a merged card.
+		a.windows = a.cat.Windows()
+		a.captureStageZOrder(d)
+		stageOrder := cardWindowOrder(targetSet, d.zOrder, d.cardZOrder)
+		sourceOrder := cardWindowOrder(source, nil, d.cardZOrder)
+		restoreOrder := appendUniqueWindowOrder(stageOrder, sourceOrder)
 		next := append(d.model.Stage(), source.names()...)
-		a.switchStage(d, next, targetSet.front().HWND, false, false)
+		a.start(&switchRequest{
+			d: d, next: next, focus: targetSet.front().HWND,
+			activate: false, restoreHandles: restoreOrder,
+		})
 		return
 	}
 	if !d.model.Merge(source.key, target) {

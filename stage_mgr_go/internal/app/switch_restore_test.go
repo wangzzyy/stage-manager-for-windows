@@ -131,8 +131,16 @@ func TestRememberMergedCardZOrderPreservesEachCardsSavedOrder(t *testing.T) {
 		targetFront: 2, targetBack: 3,
 	}
 	for h, rank := range want {
+		if got := d.cardZOrder[h]; got != rank {
+			t.Fatalf("merged card rank for %x = %d, want %d (all ranks: %v)", h, got, rank, d.cardZOrder)
+		}
+	}
+	for h, rank := range map[winapi.HWND]int{
+		sourceFront: 4, sourceBack: 9,
+		targetFront: 2, targetBack: 7,
+	} {
 		if got := d.zOrder[h]; got != rank {
-			t.Fatalf("merged rank for %x = %d, want %d (all ranks: %v)", h, got, rank, d.zOrder)
+			t.Fatalf("live Z-order for %x changed to %d, want %d", h, got, rank)
 		}
 	}
 }

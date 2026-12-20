@@ -27,6 +27,43 @@ func TestOverviewPhaseCapabilities(t *testing.T) {
 }
 
 
+func TestOverviewLandingOrderPreservesTileOrderAndOnlyPromotesFocus(t *testing.T) {
+	const (
+		first  winapi.HWND = 101
+		second winapi.HWND = 202
+		third  winapi.HWND = 303
+	)
+	tiles := []ovTile{
+		{w: catalog.Window{HWND: first, Z: 2}},
+		{w: catalog.Window{HWND: second, Z: 0}},
+		{w: catalog.Window{HWND: third, Z: 1}},
+	}
+	got := overviewLandingOrder(tiles, third)
+	want := []winapi.HWND{third, first, second}
+	if len(got) != len(want) {
+		t.Fatalf("overviewLandingOrder() length = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].w.HWND != want[i] {
+			t.Fatalf("overviewLandingOrder() = %v, want HWND order %v", hwndsFromTiles(got), want)
+		}
+	}
+	withoutFocus := overviewLandingOrder(tiles, 0)
+	for i := range tiles {
+		if withoutFocus[i].w.HWND != tiles[i].w.HWND {
+			t.Fatalf("overviewLandingOrder() changed tile order without focus: %v", hwndsFromTiles(withoutFocus))
+		}
+	}
+}
+
+func hwndsFromTiles(tiles []ovTile) []winapi.HWND {
+	out := make([]winapi.HWND, len(tiles))
+	for i, tile := range tiles {
+		out[i] = tile.w.HWND
+	}
+	return out
+}
+
 func TestOverviewTileRefreshesLateStill(t *testing.T) {
 	m := newMedia()
 	const h = winapi.HWND(0x7ffffff0)

@@ -957,12 +957,48 @@ func (a *App) captureStageZOrder(d *display) {
 		d.zOrder[w.HWND] = w.Z
 		captured = append(captured, w)
 	}
+	// A merged card's saved order must follow the user's latest native
+	// stacking order, not the order from the original merge. Refresh it while
+	// every departing stage HWND is still live, before parking can reorder it.
+	refreshCardZOrderFromLive(d)
 	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
 	tracked := make([]winapi.HWND, 0, len(captured))
 	for _, w := range captured {
 		tracked = append(tracked, w.HWND)
 	}
 	logZOrderSnapshot("stage-capture/"+d.mon.Device, tracked...)
+}
+
+// refreshCardZOrderFromLive updates each fully visible card's saved order
+// from the native Z-order snapshot taken immediately before parking. Cards
+// that are not wholly on the stage retain their last known order.
+func refreshCardZOrderFromLive(d *display) {
+	if d == nil || len(d.sets) == 0 {
+		return
+	}
+	if d.cardZOrder == nil {
+		d.cardZOrder = make(map[winapi.HWND]int)
+	}
+	for _, card := range d.sets {
+		if card == nil || len(card.windows) == 0 {
+			continue
+		}
+		// Do not infer a complete card order from a partial stage snapshot:
+		// its parked members have no current native rank.
+		complete := true
+		for _, w := range card.windows {
+			if _, ok := d.zOrder[w.HWND]; !ok {
+				complete = false
+				break
+			}
+		}
+		if !complete {
+			continue
+		}
+		for rank, h := range cardWindowOrder(card, d.zOrder, nil) {
+			d.cardZOrder[h] = rank
+		}
+	}
 }
 
 // rememberMergedCardZOrder records the explicit source-then-target order

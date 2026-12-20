@@ -213,9 +213,9 @@ func (a *App) start(r *switchRequest) {
 		if activate && focus != 0 {
 			winapi.Activate(focus)
 		}
-		// No flight/unpark path ran to impose the card order. This occurs
-		// when HideInactive is disabled and the card's HWNDs were already
-		// visible; native-mode restoration and activation may also reorder.
+		// This switch finishes without a handover landing callback. Apply
+		// the complete order after any optional unpark, native-mode restore,
+		// and activation, including when the card was already visible.
 		if len(r.restoreHandles) > 0 {
 			a.park.ApplyCardZOrder(r.restoreHandles)
 		}

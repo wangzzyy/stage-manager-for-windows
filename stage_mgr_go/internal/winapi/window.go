@@ -3,7 +3,6 @@
 package winapi
 
 import (
-	"fmt"
 	"log"
 	"os"
 	"runtime"

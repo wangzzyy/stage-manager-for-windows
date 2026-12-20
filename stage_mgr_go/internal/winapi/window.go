@@ -341,15 +341,8 @@ func traceZOrderMutation(operation, caller string, h, insertAfter HWND, flags ui
 	if os.Getenv("STAGEMANAGER_DEBUG") == "" {
 		return
 	}
-	var top []string
-	EnumWindows(func(hwnd HWND) bool {
-		pid, tid := ProcessID(hwnd)
-		top = append(top, fmt.Sprintf("%x(prev=%x,pid=%d,tid=%d,vis=%v,iconic=%v,cloak=%v,title=%q)",
-			hwnd, PreviousWindow(hwnd), pid, tid, IsWindowVisible(hwnd), IsIconic(hwnd), IsCloaked(hwnd), Title(hwnd)))
-		return len(top) < 32
-	})
-	log.Printf("[ZORDER-MUTATION] op=%s caller=%s hwnd=%x insert_after=%x flags=%08x ok=%v previous_before=%x previous_after=%x foreground=%x top_to_bottom=%v",
-		operation, caller, h, insertAfter, flags, ok, previous, PreviousWindow(h), Foreground(), top)
+	log.Printf("[ZORDER-MUTATION] op=%s caller=%s hwnd=%x insert_after=%x flags=%08x ok=%v previous_before=%x previous_after=%x foreground=%x",
+		operation, caller, h, insertAfter, flags, ok, previous, PreviousWindow(h), Foreground())
 }
 
 func ShowNoActivate(h HWND) {

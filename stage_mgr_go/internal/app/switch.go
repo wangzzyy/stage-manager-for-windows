@@ -995,7 +995,9 @@ func refreshCardZOrderFromLive(d *display) {
 		if !complete {
 			continue
 		}
-		for rank, h := range cardWindowOrder(card, d.zOrder, nil) {
+		liveOrder := cardWindowOrder(card, d.zOrder, nil)
+		debugf("card z-order refresh key=%q previous=%v live=%v", card.key, cardWindowOrder(card, nil, d.cardZOrder), hwndStrings(liveOrder))
+		for rank, h := range liveOrder {
 			d.cardZOrder[h] = rank
 		}
 	}
@@ -1133,6 +1135,7 @@ func (a *App) pick(d *display, s *set) {
 	// not only drag-restore cards: activation promotes focus, so a stale
 	// s.front() would otherwise overwrite the user's most recent Z order.
 	handles := cardWindowOrder(s, d.zOrder, d.cardZOrder)
+	debugf("card pick z-order key=%q saved=%v live=%v", s.key, hwndStrings(cardWindowOrder(s, nil, d.cardZOrder)), hwndStrings(handles))
 	if len(handles) == 0 {
 		return
 	}

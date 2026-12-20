@@ -46,7 +46,7 @@ func CaptureWindowPlacement(h HWND) (WindowPlacementSnapshot, bool) {
 
 // SetWindowPlacementSnapshot applies a previously captured native placement.
 func SetWindowPlacementSnapshot(h HWND, snapshot WindowPlacementSnapshot) (ok bool) {
-	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	trace := os.Getenv("STAGEMANAGER_ZORDER_DEBUG") != ""
 	previous, caller := HWND(0), ""
 	if trace {
 		previous, caller = PreviousWindow(h), zOrderCaller(2)
@@ -70,7 +70,7 @@ func SetWindowPlacementSnapshot(h HWND, snapshot WindowPlacementSnapshot) (ok bo
 
 // MaximizeNoActivate asks Windows to maximize without stealing foreground.
 func MaximizeNoActivate(h HWND) {
-	trace := os.Getenv("STAGEMANAGER_DEBUG") != ""
+	trace := os.Getenv("STAGEMANAGER_ZORDER_DEBUG") != ""
 	previous, caller := HWND(0), ""
 	if trace {
 		previous, caller = PreviousWindow(h), zOrderCaller(2)

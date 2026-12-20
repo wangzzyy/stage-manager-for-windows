@@ -3,6 +3,11 @@
 package winapi
 
 import (
+	"fmt"
+	"log"
+	"os"
+	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -299,8 +304,52 @@ func ShellWindow() HWND {
 // SetWindowPos wraps the Win32 call; insertAfter is a window or one of the
 // Hwnd* constants.
 func SetWindowPos(h, insertAfter HWND, x, y, w, ht int32, flags uint32) bool {
-	return boolCall(procSetWindowPos, uintptr(h), uintptr(insertAfter),
+	trace := os.Getenv("STAGEMANAGER_DEBUG") != "" && flags&SwpNoZOrder == 0
+	previous := HWND(0)
+	caller := ""
+	if trace {
+		previous = PreviousWindow(h)
+		caller = zOrderCaller(2)
+		if strings.HasSuffix(caller, ".Position") {
+			caller = zOrderCaller(3)
+		}
+	}
+	ok := boolCall(procSetWindowPos, uintptr(h), uintptr(insertAfter),
 		uintptr(int64(x)), uintptr(int64(y)), uintptr(int64(w)), uintptr(int64(ht)), uintptr(flags))
+	if trace {
+		traceZOrderMutation("SetWindowPos", caller, h, insertAfter, flags, ok, previous)
+	}
+	return ok
+}
+
+// zOrderCaller names the code that requested a native stacking change.
+func zOrderCaller(skip int) string {
+	pc, _, _, ok := runtime.Caller(skip)
+	if !ok {
+		return "?"
+	}
+	if fn := runtime.FuncForPC(pc); fn != nil {
+		return fn.Name()
+	}
+	return "?"
+}
+
+// traceZOrderMutation records both the immediate neighbor and the resulting
+// desktop stack. It is deliberately gated by STAGEMANAGER_DEBUG because
+// enumerating and naming top-level windows is diagnostic-only work.
+func traceZOrderMutation(operation, caller string, h, insertAfter HWND, flags uint32, ok bool, previous HWND) {
+	if os.Getenv("STAGEMANAGER_DEBUG") == "" {
+		return
+	}
+	var top []string
+	EnumWindows(func(hwnd HWND) bool {
+		pid, tid := ProcessID(hwnd)
+		top = append(top, fmt.Sprintf("%x(prev=%x,pid=%d,tid=%d,vis=%v,iconic=%v,cloak=%v,title=%q)",
+			hwnd, PreviousWindow(hwnd), pid, tid, IsWindowVisible(hwnd), IsIconic(hwnd), IsCloaked(hwnd), Title(hwnd)))
+		return len(top) < 32
+	})
+	log.Printf("[ZORDER-MUTATION] op=%s caller=%s hwnd=%x insert_after=%x flags=%08x ok=%v previous_before=%x previous_after=%x foreground=%x top_to_bottom=%v",
+		operation, caller, h, insertAfter, flags, ok, previous, PreviousWindow(h), Foreground(), top)
 }
 
 func ShowNoActivate(h HWND) { procShowWindowAsync.Call(uintptr(h), swShowNoActivate) }

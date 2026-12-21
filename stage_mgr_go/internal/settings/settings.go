@@ -120,6 +120,8 @@ type Settings struct {
 	ClickDesktopClears bool `json:"clickDesktopClears"`
 	// MinimizeToStrip sends the stage to the strip when a staged window is minimized.
 	MinimizeToStrip bool `json:"minimizeToStrip"`
+	// MinimizeToStripTipShown records that the Shift bypass tip has been shown.
+	MinimizeToStripTipShown bool `json:"minimizeToStripTipShown,omitempty"`
 	// IconScale sizes the app icons on the cards.
 	IconScale float64 `json:"iconScale"`
 	// Spacing is the gap between the cards of a strip, in DIPs at their

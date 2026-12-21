@@ -87,6 +87,7 @@ type parked struct {
 // Service parks and unparks windows. Use it from one goroutine.
 type Service struct {
 	parked      map[winapi.HWND]parked
+	restoreRoots map[winapi.HWND]parked // owners retained for the post-settle shutdown pass
 	escaped     map[winapi.HWND]parked // retains the original home/mode while an app temporarily moves a parked HWND
 	restoreOnly map[winapi.HWND]entry
 	edgeLayout  map[winapi.HWND]edgeSlot
@@ -862,10 +863,32 @@ func (s *Service) RestoreAll() {
 		} else {
 		}
 	}
+	s.restoreRoots = make(map[winapi.HWND]parked)
+	for h, p := range s.parked {
+		if p.Owner == 0 { s.restoreRoots[h] = p }
+	}
 	s.parked = map[winapi.HWND]parked{}
 	s.restoreOnly = pending
 	clear(s.lifted)
 	s.save()
+}
+
+// RestoreLateOwnedWindows brings owner windows created during the shutdown
+// settle period away from the parked owner's former dock position.
+func (s *Service) RestoreLateOwnedWindows() {
+	for h, p := range s.restoreRoots {
+		if !winapi.IsWindow(h) { continue }
+		home := onDesktop(p.Home)
+		dx, dy := home.Left-p.Spot.X, home.Top-p.Spot.Y
+		for _, owned := range catalog.OwnedWindows(h) {
+			if !winapi.IsWindow(owned) || !winapi.MostlyOffscreen(winapi.WindowRect(owned)) {
+				continue
+			}
+			r := winapi.WindowRect(owned)
+			s.sendHome(owned, reachable(r.Offset(dx, dy)))
+		}
+	}
+	s.restoreRoots = nil
 }
 
 // CollectEscaped forgets windows that closed and returns the parked

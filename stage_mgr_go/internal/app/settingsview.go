@@ -265,9 +265,9 @@ func explain(desc string, opts []option) *tip {
 // on, dimmed while it is off, and its control is handed the form, disabled
 // then. It keeps the left edge every row's text shares rather than indent
 // under it.
-func (f form) child(c *ui.Context, on bool, title, desc string, control func(form)) {
+func (f form) child(c *ui.Context, on bool, title, desc string, control func(form), opts ...option) {
 	f.disabled = !on
-	f.rowAt(c, !on, title, "", explain(desc, nil), func() { control(f) })
+	f.rowAt(c, !on, title, "", explain(desc, opts), func() { control(f) })
 }
 
 // rowH is the height of every row, which lines them all up whether their
@@ -933,7 +933,7 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 				}
 				sw.apply()
 			}
-		})
+		}, option{text: tr.MinimizeToStripTip})
 	})
 	sw.groupingSection(c, f, tr)
 	f.section(c, tr.Animation, func() {

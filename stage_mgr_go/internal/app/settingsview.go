@@ -428,6 +428,20 @@ func (sw *settingsWindow) view(c *ui.Context) {
 
 	names := []string{tr.TabGeneral, tr.TabStrip, tr.TabStage, tr.TabOverview, tr.TabCompanions, tr.TabExcluded, tr.TabAbout}
 	w, _ := c.Size()
+	// Use the settings window's surface and text colors for this notice,
+	// with a fully rounded capsule rather than MyGo's inverse-color toast.
+	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
+		viewport.Padding(16).AlignItems(ui.Center).Justify(ui.End).Gap(8)
+		for _, ts := range toasts {
+			toast := ui.ToastBase(c, ts)
+			toast.Root.Row().AlignItems(ui.Center).Padding(9, 18).Radius(999).
+				MaxWidth(max(w-32, float32(1))).Background(f.card).Border(1, t.Border).
+				TextColor(t.Text).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.18))
+			toast.Root.Children(func() {
+				ui.Text(c, ts.Title).SingleLine()
+			})
+		}
+	})
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 		sw.nav(c, t, names, w < compactBelow)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Justify(ui.Start).Children(func() {

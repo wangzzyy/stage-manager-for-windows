@@ -45,11 +45,6 @@ func trimIcon(img *image.NRGBA) *image.NRGBA {
 
 
  
-// trimShellIcon removes a flat, neutral tile background that the Windows 10
-// AppsFolder shell provider may return as opaque pixels around a packaged
-// app's actual artwork. It only removes border-connected pixels close to a
-// neutral corner color, and only when distinct artwork remains; ordinary
-// icons with a real solid background are left intact.
 // trimShellIcon removes a flat, border-connected tile background returned
 // by shell and executable icon providers. The background may be neutral or
 // colored (for example, the blue tile around Calculator's small artwork).

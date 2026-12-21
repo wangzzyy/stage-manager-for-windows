@@ -99,8 +99,8 @@ func TestTrimShellIconRemovesOpaqueColoredTile(t *testing.T) {
 		}
 	}
 	out := trimShellIcon(img)
-	if got := out.Bounds(); got != image.Rect(0, 0, 48, 80) {
-		t.Fatalf("trimmed colored shell tile to %v, want 48x80 artwork", got)
+	if got := iconBounds(out); got != image.Rect(16, 0, 64, 80) {
+		t.Fatalf("trimmed colored shell tile artwork to %v, want centered 48x80 artwork", got)
 	}
 }
 

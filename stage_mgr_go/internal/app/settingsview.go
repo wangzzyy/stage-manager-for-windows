@@ -882,13 +882,15 @@ func (sw *settingsWindow) groupingSection(c *ui.Context, f form, tr *i18n.String
 				sw.apply()
 			}
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(12).MinHeight(40).Padding(6, rowPadX).Children(func() {
-			ui.Row(c).Grow(1).Shrink(1).Children(func() {
-				f.title(c, keepTogether.title, f.t.Text, true, keepTogether.tip)
+		ui.Column(c).Padding(0, rowPadX).Dividers(1, f.t.Border.Alpha(0.5)).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).MinHeight(40).Padding(6, rowPadX).Children(func() {
+				ui.Row(c).Grow(1).Shrink(1).Children(func() {
+					f.title(c, keepTogether.title, f.t.Text, true, keepTogether.tip)
+				})
+				sw.appListAdd(c, tr, keepTogether)()
 			})
-			sw.appListAdd(c, tr, keepTogether)()
+			sw.appListRows(c, f, tr, keepTogether)
 		})
-		sw.appListRows(c, f, tr, keepTogether)
 	})
 }
 

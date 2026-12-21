@@ -248,6 +248,18 @@ func (s *strip) place() {
 
 // animateTaskbarPosition moves a floating strip to the taskbar's settled
 // edge without snapping its native window to the new rectangle.
+const taskbarMoveDuration = 500 * time.Millisecond
+
+// taskbarMoveEase is a cubic ease-in-out curve: it starts and ends gently,
+// with the fastest movement around the middle of the transition.
+func taskbarMoveEase(p float64) float64 {
+	p = min(max(p, 0), 1)
+	if p < 0.5 {
+		return 4 * p * p * p
+	}
+	return 1 - math.Pow(-2*p+2, 3)/2
+}
+
 func (s *strip) animateTaskbarPosition() {
 	if s.a.quitting || s.d.strip != s || s.a.settings.Mode != settings.Floating {
 		return
@@ -266,9 +278,8 @@ func (s *strip) animateTaskbarPosition() {
 	// continuous instead of restarting from a stale starting rectangle.
 	from := s.rect
 	if s.taskbarMoveTimer != nil {
-		p := min(time.Since(s.taskbarMoveStarted).Seconds()/0.22, 1)
-		p = 1 - math.Pow(1-p, 3)
-		from = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, p)
+		p := float64(time.Since(s.taskbarMoveStarted)) / float64(taskbarMoveDuration)
+		from = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, taskbarMoveEase(p))
 		s.taskbarMoveTimer.Stop()
 	}
 	if from == to {
@@ -295,10 +306,10 @@ func (s *strip) taskbarMoveFrame() {
 	if s.a.quitting || s.d.strip != s {
 		return
 	}
-	p := min(time.Since(s.taskbarMoveStarted).Seconds()/0.22, 1)
-	// Ease out while preserving the exact final taskbar-aligned rectangle.
-	e := 1 - math.Pow(1-p, 3)
-	s.rect = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, e)
+	p := float64(time.Since(s.taskbarMoveStarted)) / float64(taskbarMoveDuration)
+	// Ease in and out to avoid abrupt starts/stops while preserving the
+	// exact final taskbar-aligned rectangle.
+	s.rect = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, taskbarMoveEase(p))
 	s.applyBounds()
 	if p < 1 {
 		s.taskbarMoveTimer = after(16*time.Millisecond, s.taskbarMoveFrame)

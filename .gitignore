@@ -39,3 +39,9 @@ Desktop.ini
 
 # Local agent notes
 .codebuddy/
+
+# Native CBT hook build intermediates
+*.obj
+*.lib
+*.exp
+*.pdb

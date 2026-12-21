@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
@@ -16,9 +17,11 @@ import (
 type Window struct {
 	HWND  winapi.HWND
 	Title string
-	// App identifies the application: windows of one app go on and off
-	// the stage together.
+	// App is the grouping identity used by the stage model.
 	App string
+	// Program is the underlying executable/application identity, shared by
+	// windows split into separate cards. It remains the icon/cache identity.
+	Program string
 	Exe string
 	PID uint32
 	// Rect is the window rectangle, invisible resize borders included,
@@ -81,7 +84,7 @@ func New() *Catalog {
 	if f := os.Getenv("STAGEMANAGER_APP_FILTER"); f != "" {
 		c.filter = map[string]bool{}
 		for _, name := range strings.Split(f, ",") {
-			if name = strings.TrimSpace(strings.ToLower(strings.TrimSuffix(name, ".exe"))); name != "" {
+			if name = settings.ExeName(name); name != "" {
 				c.filter[name] = true
 			}
 		}
@@ -193,10 +196,10 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 		return Window{}, false
 	}
 	id := c.resolve(h, class, pid)
-	if c.filter != nil && !c.filter[strings.ToLower(strings.TrimSuffix(filepath.Base(id.exe), filepath.Ext(id.exe)))] {
+	if c.filter != nil && !c.filter[settings.ExeName(id.exe)] {
 		return Window{}, false
 	}
-	w.App, w.Exe, w.PID = id.key, id.exe, id.pid
+	w.App, w.Program, w.Exe, w.PID = id.key, id.key, id.exe, id.pid
 	return w, true
 }
 

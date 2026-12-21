@@ -63,6 +63,16 @@ func findSet(sets []*set, key string) *set {
 	return nil
 }
 
+// liveCardSet resolves a queued card operation against the current display
+// model. A pointer drag can be released just before its display is retired;
+// queued work must not mutate that retired display or an obsolete card set.
+func (a *App) liveCardSet(d *display, key string) *set {
+	if !a.live(d) {
+		return nil
+	}
+	return findSet(d.sets, key)
+}
+
 // A card dragged out of a strip goes, once let go, where it was aimed at
 // as it was last dragged: back to its place, to another place in its strip,
 // onto the stage, or into the strip of another display. The strips that
@@ -367,6 +377,39 @@ func (a *App) cardLanded() {
 	}
 }
 
+// cancelCardDragForDisplay abandons a pointer drag if either strip it
+// depends on is being closed. Otherwise the surviving strip can retain a
+// phantom incoming slot, and flight layers can keep drawing the dragged card.
+func (a *App) cancelCardDragForDisplay(d *display) {
+	c := a.cardDrag
+	if c == nil || (c.from != d && c.to != d) {
+		return
+	}
+	if c.hoverTimer != nil {
+		c.hoverTimer.Stop()
+		c.hoverTimer = nil
+	}
+	if c.from != nil {
+		if c.from.cards != nil {
+			if st := c.from.cards[c.key]; st != nil {
+				st.external = false
+				st.dragging = false
+				st.returning = true
+				st.dx, st.dy = 0, 0
+				st.poses = nil
+			}
+		}
+		if c.from.strip != nil {
+			c.from.strip.setDragging(false)
+			c.from.strip.win.Invalidate()
+		}
+		if a.flights != nil {
+			a.flights.endDrag(c.from, 0)
+		}
+	}
+	a.setCardDrag(nil)
+}
+
 // drag follows card g of the strip as it is held, moved by dx and dy.
 func (s *strip) drag(g *set, st *cardState, dx, dy float32) {
 	a := s.a
@@ -563,15 +606,24 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	if !a.ready || a.quitting || d == nil || source == nil || source.key == target {
 		return
 	}
-	targetSet := findSet(d.sets, target)
-	if targetSet == nil {
+	// requestMerge is queued after mouse release. Resolve both cards again
+	// because a refresh or monitor retirement may have replaced the sets.
+	source = a.liveCardSet(d, source.key)
+	targetSet := a.liveCardSet(d, target)
+	if source == nil || targetSet == nil {
 		return
 	}
 	if targetSet.staged {
-		// The ghost card is the live stage: bring the dragged apps onto
-		// it through the ordinary window handover, without changing focus.
+		a.windows = a.cat.Windows()
+		a.captureStageZOrder(d)
+		stageOrder := cardWindowOrder(targetSet, d.zOrder, d.cardZOrder)
+		sourceOrder := cardWindowOrder(source, nil, d.cardZOrder)
+		restoreOrder := appendUniqueWindowOrder(stageOrder, sourceOrder)
 		next := append(d.model.Stage(), source.names()...)
-		a.switchStage(d, next, targetSet.front().HWND, false, false)
+		a.start(&switchRequest{
+			d: d, next: next, focus: targetSet.front().HWND,
+			activate: false, restoreHandles: restoreOrder,
+		})
 		return
 	}
 	if !d.model.Merge(source.key, target) {
@@ -717,69 +769,7 @@ func (a *App) raiseMergedWindows(d *display, source, target *set) {
 	if source == nil || target == nil {
 		return
 	}
-
-	// Use the same captured front-to-back order that the merge records
-	// below. A set's windows slice is a membership/layout representation;
-	// newSet may have rebuilt it from parked EnumWindows results.
-	ordered := mergedCardWindowOrder(d, source, target)
-	seen := make(map[winapi.HWND]bool, len(ordered))
-	live := ordered[:0]
-	for _, h := range ordered {
-		if h == 0 || seen[h] || !winapi.IsWindow(h) {
-			continue
-		}
-		seen[h] = true
-		live = append(live, h)
-	}
-	ordered = live
-	if len(ordered) < 2 {
-		debugf("merge z-order: not enough live windows (source=%d target=%d live=%d)",
-			len(source.windows), len(target.windows), len(ordered))
-		return
-	}
-
-	// SetWindowPos places each window behind insertAfter. Put the first
-	// source window at the top, then chain every following window behind
-	// the one immediately before it. This produces source -> target,
-	// front-to-back, while preserving each card's internal order.
-	insertAfter := winapi.HwndTop
-	for _, h := range ordered {
-		if !winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0,
-			winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoActivate) {
-			debugf("merge z-order: SetWindowPos failed hwnd=%x insertAfter=%x", h, insertAfter)
-			continue
-		}
-		insertAfter = h
-	}
-
-	// Verify the native order rather than assuming SetWindowPos succeeded.
-	actual := a.cat.Windows()
-	wantIndex := 0
-	var got []winapi.HWND
-	for _, w := range actual {
-		if seen[w.HWND] {
-			got = append(got, w.HWND)
-		}
-	}
-	for _, h := range got {
-		if wantIndex < len(ordered) && h == ordered[wantIndex] {
-			wantIndex++
-		}
-	}
-	if wantIndex != len(ordered) || len(got) != len(ordered) {
-		debugf("merge z-order: verification mismatch want=%v got=%v",
-			hwndsFromHandles(ordered), hwndsFromHandles(got))
-	} else {
-		debugf("merge z-order: verified front-to-back=%v", hwndsFromHandles(got))
-	}
-}
-
-func hwndsFromHandles(hs []winapi.HWND) []uintptr {
-	out := make([]uintptr, len(hs))
-	for i, h := range hs {
-		out[i] = uintptr(h)
-	}
-	return out
+	a.applyCardZOrder(d, mergedCardWindowOrder(d, source, target))
 }
 
 func (a *App) requestReorder(d *display, s *set, at int) {
@@ -794,6 +784,15 @@ func (a *App) requestReorder(d *display, s *set, at int) {
 // already shows it.
 func (a *App) reorder(d *display, s *set, at int) {
 	defer a.cardLanded()
+	if s == nil {
+		return
+	}
+	// A queued release can outlive the display or the card snapshot it came
+	// from. Only reorder a card that is still present on a live display.
+	s = a.liveCardSet(d, s.key)
+	if s == nil {
+		return
+	}
 	debugf("reorder %q to slot %d on %s", s.title(), at, d.mon.Device)
 	now := time.Now()
 	d.model.Move(s.key, at)
@@ -809,12 +808,12 @@ func (a *App) reorder(d *display, s *set, at int) {
 // takes its windows in. The card comes in from drop, where it was let go.
 func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 	defer a.cardLanded()
-	if !a.ready || a.quitting || !a.managed(to) {
+	if !a.ready || a.quitting || !a.live(to) || s == nil {
 		return
 	}
 	a.windows = a.cat.Windows()
 	from := a.displayOf(s.front())
-	if from == nil || from == to || from.landingOf(s) {
+	if from == nil || from == to || !a.live(from) || from.landingOf(s) {
 		return
 	}
 	// Apps on their way onto the stage stay there.
@@ -841,7 +840,7 @@ func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 			}
 			continue
 		}
-		winapi.SetWindowPos(w.HWND, 0, w.Rect.Left+dx, w.Rect.Top+dy, 0, 0,
+		winapi.Position(w.HWND, 0, w.Rect.Left+dx, w.Rect.Top+dy, 0, 0,
 			winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 	}
 	a.park.Unpark(show...)

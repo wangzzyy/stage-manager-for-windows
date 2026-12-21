@@ -10,7 +10,7 @@ Stage Manager for Windows：在 Windows 10/11 上复刻 macOS“台前调度”�
 
 | 路径 | 状态 |
 | --- | --- |
-| `stage_mgr_go/` | **唯一在维护的实现**。纯 Go + [MyGo](https://github.com/egoist/mygo)，无 cgo、无 WebView。 |
+| `stage_mgr_go/` | **唯一在维护的实现**。主体使用 Go + [MyGo](https://github.com/egoist/mygo)，最小化拦截包含嵌入 EXE 的原生 WH_CBT DLL；无 cgo、无 WebView。 |
 | `StageManager/`、`installer/`、`start-stagebar.bat` | 旧的 C# WPF 版，已从工作区删除（git 中为 staged deletion）。不要复活，也不要照着它改。 |
 | `.github/workflows/ci.yml` | **Go 版的 CI**：push 到 `main`、PR、手动触发时跑 build / vet / `mygo vet` / test，再 `mygo build` 并把 exe 与安装包留成 artifact；**推版本 tag 时自动发 release**（见文末“打包”）。 |
 | `.version`（根目录） | 一行版本号（如 `0.2.16`），运行中的应用靠读它的 raw 文件知道最新版本（`update.VersionURL`）。**每次发版必须和 `mygo.json` 的 `version` 一起改**，CI 会核对。 |
@@ -23,9 +23,10 @@ Stage Manager for Windows：在 Windows 10/11 上复刻 macOS“台前调度”�
 
 ## 常用命令
 
-都在 `stage_mgr_go/` 下执行（需要 Go 1.27.3+，`GOTOOLCHAIN=auto` 会自动下载）：
+都在 `stage_mgr_go/` 下执行（需要 Go 1.27.3+、MSVC x64 C++ Build Tools；`GOTOOLCHAIN=auto` 会自动下载）。Go 构建前必须先生成供 `go:embed` 使用的 CBT DLL：
 
 ```powershell
+.\scripts\build-cbt-hook.ps1 # 编译原生 CBT DLL（只作为嵌入资源，不单独发布）
 go build ./...                # 编译
 go vet ./...
 go test ./...                 # 单元测试 + 无头界面测试，几秒内跑完
@@ -66,7 +67,10 @@ stage_mgr_go/
       window.go       HWND/Rect/Point、窗口查询与移动、激活、z 序
       monitor.go      显示器枚举与几何、Scale()
       hooks.go        WinEvent 事件常量与 HookWinEvents
-      keyboard.go     Win+Tab 低级键盘钩子（独立线程，只 post 回主线程；回调会被自己注入的按键重入，状态只用原子变量、不加锁，有单测）
+      keyboard.go     Win+Tab / Win+D / Win+M 低级键盘钩子（独立线程，只 post 回主线程；回调会被自己注入的按键重入，状态只用原子变量、不加锁，有单测）
+      cbt.go          WH_CBT 目标线程钩子管理；messagewindow.go 是主线程 message-only 通知窗口
+  scripts/
+    cbt_hook.c        原生 WH_CBT DLL 源码；build-cbt-hook.ps1 用 MSVC 构建到 internal/winapi，Go 再将其嵌入 EXE
       capture.go      PrintWindow 静帧、`CaptureScreen`（读 DWM 合成后的屏幕，舞台窗口列表取色用）；thumbnail.go 是 DWM 缩略图（自绘阴影、peek）
       taskbar.go      任务栏按钮（peek 用）；taskbarcorner.go 是 WindowsBuild / TaskbarCornerFree / IsTaskbar
       process.go / version.go / locale.go；proxy.go 读注册表里的系统代理（SystemProxy）
@@ -113,12 +117,12 @@ stage_mgr_go/
 
 ## 必须遵守的约束
 
-- **线程模型**：`App` 的所有状态只在 MyGo 主线程读写。后台 goroutine 的结果必须用 `post(fn)` / `after(d, fn)`（内部是 `mygo.RunOnMain`）回到主线程。WinEvent 钩子在主线程安装和回调。唯一例外是 Win+Tab 的低级键盘钩子（`winapi/keyboard.go`）：它在自己的线程里跑消息循环，免得主线程一忙全系统打字卡顿，回调里只 `post`，且回调会被它自己注入的按键重入，所以里面不能加锁或等待（状态用原子变量）。不要加锁来“修”并发，正确做法是回到主线程。
+- **线程模型**：`App` 的所有状态只在 MyGo 主线程读写。后台 goroutine 的结果必须用 `post(fn)` / `after(d, fn)`（内部是 `mygo.RunOnMain`）回到主线程。WinEvent 钩子在主线程安装和回调。低级键盘钩子（`winapi/keyboard.go`）在独立线程跑消息循环；`WH_CBT` 的原生 DLL 回调由 Windows 按目标进程位数决定在目标线程或安装线程执行，只做目标匹配和 `PostMessage`，绝不调用 Go、截图、等待或执行动画；通知由主线程的 message-only window 接收后再处理。不要加锁来“修”跨线程状态，CBT 目标通过原子共享槽发布，App 状态只在主线程读写。
 - **不要在主线程做可能阻塞的事**：`PrintWindow` 会等目标应用自己绘制，只能在 goroutine 里做并带超时。看门狗在主线程 5 秒无响应时会直接按日志放回所有窗口。
 - **坐标**：与系统打交道一律是物理像素（进程是 Per-Monitor V2，`winapi.Rect`）；MyGo 在窗口内按 DIP 绘制（`ui.Rect`）。两者之间的换算集中在 `strip.toScreen`、`display.mon.Scale()` 一类地方，别在别处随手乘 DPI。
-- **停放而不是最小化**：隐藏窗口一律走 `parking.Service`（移到同一显示器旁的桌面外，保持 DPI），每次变动写日志。绕过它直接 `SetWindowPos` 移走窗口，崩溃后窗口就回不来了。用户手动最小化的窗口交给任务栏，不进侧边栏。
+- **停放而不是最小化**：隐藏窗口一律走 `parking.Service`（移到同一显示器旁的桌面外，保持 DPI），每次变动写日志。绕过它直接 `SetWindowPos` 移走窗口，崩溃后窗口就回不来了。开启 `HideInactive` 时，用户最小化台前窗口默认遵循 Windows 行为进入任务栏；只有开启 `MinimizeToStrip` 才会把整个舞台组合收进侧边栏。`events.go` 负责原生最小化交接，`syncCalm` 管理 DWM 过渡动画，`cbt.go` 在 `MinimizeToStrip` 下按目标 GUI 线程安装 `WH_CBT`，统一拦截标题栏、任务栏、键盘、系统菜单与程序发起的 `SW_MINIMIZE`，`peek.go` 后台识别单窗口任务栏按钮。Win+D / Win+M 通过独立低级键盘钩子清空受管理舞台。关闭 `HideInactive` 时，系统快捷键和原生最小化行为恢复原样。
 - **分层**：`winapi` 不持有应用状态；`stage` 不认识 HWND（规则改动先在 `stage` 里写测试）；纯几何放 `layout.go`。新逻辑放进对应层，别把 Win32 调用塞进 `stage`/`settings`。
-- **依赖**：除 MyGo 外不引入第三方依赖，不用 cgo。Windows 专用文件加 `//go:build windows`。
+- **依赖**：除 MyGo 外不引入第三方依赖，不用 cgo。Windows 专用文件加 `//go:build windows`；仅限特定架构的文件可进一步收窄，例如 `//go:build windows && amd64`。
 - **设置**：新增设置项要同时改 `Settings`、`Default()`、`Normalize()`（如有范围）、`Equal/Clone`（如是引用类型）、`settingsview.go` 和 `applySettings`。
 - **界面文字**：用户看得到的字一律走 `a.tr()`（`i18n.Strings`），不要在代码里写死中文。新增文字要在 `i18n.Strings` 加字段并补齐四种语言，`TestComplete` 会检查缺失和格式动词是否一致。设置里语言为空表示跟随 Windows 显示语言。
 

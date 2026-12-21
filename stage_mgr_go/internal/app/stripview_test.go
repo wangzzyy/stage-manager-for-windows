@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -590,3 +591,38 @@ func TestCardIconOverlayKeysAreUniquePerWindow(t *testing.T) {
 		t.Fatalf("two windows in one merged card share overlay key %q", first)
 	}
 }
+
+func TestSplitWindowCard(t *testing.T) {
+	s, got, tt := testStrip(t)
+	g := s.d.sets[0].apps[0]
+	for _, ws := range [][]catalog.Window{g.windows, s.d.sets[0].windows} {
+		ws[0].Exe, ws[0].Program, ws[0].Title = `C:\Tools\mail.exe`, `C:\TOOLS\MAIL.EXE`, "Inbox"
+		ws[0].App = fmt.Sprintf("window:%x", ws[0].HWND)
+	}
+	// This test uses a synthetic executable path; do not ask Explorer's
+	// shell icon resolver to look it up while the UI tester renders cards.
+	s.a.media.icons[s.a.media.iconKey(g.front())] = nil
+	if key:=groupKeyFor(s.a.settings,g.front()); key!=g.front().App {
+		t.Fatalf("group key while split mode is off: %q",key)
+	}
+	x, y := center(s.d.layout.cards[0])
+	tt.RightClickAt(x, y)
+	tt.Frame()
+	if err := tt.ChooseMenuItem(s.a.tr().KeepTogetherLabel); err == nil {
+		t.Fatal("the menu keeps windows together while they are not split")
+	}
+	s.a.settings.SeparateWindows = true
+	if key:=groupKeyFor(s.a.settings,g.front()); key!=fmt.Sprintf("window:%x",g.front().HWND) {
+		t.Fatalf("split group key %q",key)
+	}
+	tt.RightClickAt(x, y)
+	tt.Frame()
+	if err := tt.ChooseMenuItem(s.a.tr().KeepTogetherLabel); err != nil {
+		t.Fatalf("%v; menu %v", err, tt.Menu())
+	}
+	tt.Frame()
+	if len(*got) != 1 || (*got)[0] != (request{actKeepTogether, "mail"}) {
+		t.Fatalf("requests %v", *got)
+	}
+}
+

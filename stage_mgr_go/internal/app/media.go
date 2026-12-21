@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"slices"
 	"sync"
 	"time"
 
@@ -74,12 +75,14 @@ type media struct {
 	stills   map[winapi.HWND]*still
 	pending  map[winapi.HWND]bool
 	captureSeq map[winapi.HWND]uint64 // newer captures supersede older in-flight ones
+	captureSerial uint64 // globally unique, including after an HWND value is reused
 	readyWaiters map[winapi.HWND][]func()
 	skipActive func(winapi.HWND) bool
 	tried    map[winapi.HWND]time.Time
 	icons       map[string]*ui.Bitmap // by app
 	iconShadows map[string]*ui.Bitmap // alpha-shaped shadows, by app
 	sem         chan struct{}
+	shoot       func(h winapi.HWND, maxHeight int) *image.RGBA
 	flyBytes int // what all the flight pictures take, against budget
 	budget   int
 	// full takes every still at the size the window shows, so that windows
@@ -101,6 +104,7 @@ func newMedia() *media {
 		iconShadows: map[string]*ui.Bitmap{},
 		// A few at a time: each asks an app to draw itself.
 		sem: make(chan struct{}, 3),
+		shoot: winapi.Capture,
 	}
 	m.apply(settings.Default())
 	return m
@@ -148,6 +152,9 @@ func maximizedStillMatches(st *still, frame winapi.Rect) bool {
 func (m *media) preview(ws []catalog.Window) {
 	var hs []winapi.HWND
 	for _, w := range ws {
+		// Hover can fire repeatedly while a capture is in flight. Keep this
+		// de-duplication local to previews: explicit captures must be allowed
+		// to supersede an older request for the same HWND.
 		if m.pending[w.HWND] {
 			continue
 		}
@@ -202,37 +209,27 @@ func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout 
 }
 
 func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect) {
-	if len(hs) == 0 {
-		if done != nil {
-			done()
-		}
-		return
+	if !allowActive {
+		hs = slices.DeleteFunc(slices.Clone(hs), func(h winapi.HWND) bool {
+			return winapi.IsHung(h) || (m.skipActive != nil && m.skipActive(h))
+		})
 	}
-	if !allowActive && m.skipActive != nil {
-		filtered := make([]winapi.HWND, 0, len(hs))
-		for _, h := range hs {
-			if !m.skipActive(h) {
-				filtered = append(filtered, h)
-			}
-		}
-		hs = filtered
-		if len(hs) == 0 {
-			if done != nil {
-				done()
-			}
-			return
-		}
+	if len(hs) == 0 {
+		if done != nil { done() }
+		return
 	}
 	// Read here: the goroutines must not touch the media.
 	full = full || m.full
-	light := m.light
+	light, shoot := m.light, m.shoot
+	if shoot == nil { shoot = winapi.Capture }
 	debugf("capture %x full=%v", hs, full)
 	var mu sync.Mutex
 	var got []shot
 	var wg sync.WaitGroup
 	for _, h := range hs {
-		m.captureSeq[h]++
-		seq := m.captureSeq[h]
+		m.captureSerial++
+		seq := m.captureSerial
+		m.captureSeq[h] = seq
 		m.pending[h] = true
 		m.tried[h] = time.Now()
 		if heightOverride > 0 { logWindowDragState(fmt.Sprintf("capture/native-start seq=%d height=%d", seq, heightOverride), h, time.Now(), nil) }
@@ -249,7 +246,7 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 			m.sem <- struct{}{}
 			var img *image.RGBA
 			if expectedFrame.Empty() {
-				img = winapi.Capture(h, height)
+				img = shoot(h, height)
 			} else {
 				img = captureStableMaximizedFrame(h, expectedFrame, height)
 			}
@@ -500,37 +497,55 @@ func (m *media) forget(alive map[winapi.HWND]bool) {
 			delete(m.tried, h)
 		}
 	}
+	for h := range m.pending {
+		if !alive[h] {
+			delete(m.pending, h)
+			delete(m.captureSeq, h)
+			m.notifyReady(h)
+		}
+	}
 }
 
 // icon returns the icon of an app, loading it on first use. Main thread:
 // the shell draws icons there, in a few milliseconds each.
+func (m *media) iconKey(w catalog.Window) string {
+	if w.Program!="" { return w.Program }
+	return w.App
+}
+
 func (m *media) icon(w catalog.Window) *ui.Bitmap {
-	if b, ok := m.icons[w.App]; ok {
-		return b
-	}
+	key:=m.iconKey(w)
+	if b,ok:=m.icons[key];ok { return b }
 	var img *image.NRGBA
-	if w.Exe != "" {
-		// The program's own icon, drawn from its largest image: the shell
-		// would put that of an app with no large one, as Q-Dir, small in
-		// the middle of a tile.
-		img = winapi.FileIcon(w.Exe, 256)
-		if img == nil {
-			if data, err := mygo.Shell.FileIcon(w.Exe, 256); err == nil {
-				if d, err := png.Decode(bytes.NewReader(data)); err == nil {
-					img = toNRGBA(d)
-				}
-			}
-		}
+	// Packaged apps keep their icons among package assets, not in the EXE.
+	// A suspended UWP frame may have no hosted process, so read its window ID.
+	id:=""
+	if w.PID!=0 { id=winapi.PackageAppID(w.PID) }
+	if id==""&&w.PID!=0&&w.Exe==""&&w.HWND!=0&&winapi.IsWindow(w.HWND) {
+		id=winapi.WindowAppID(w.HWND)
 	}
-	if img == nil {
-		img = winapi.WindowIcon(w.HWND)
+	if id!="" { img=shellIcon(`shell:AppsFolder\`+id) }
+	if img==nil&&w.Exe!="" {
+		img=winapi.FileIcon(w.Exe,256)
+		if img==nil { img=shellIcon(w.Exe) }
 	}
+	if img==nil { img=winapi.WindowIcon(w.HWND) }
 	var b *ui.Bitmap
-	if img != nil {
-		trimmed := trimIcon(img)
-		b = ui.NewBitmap(trimmed)
-		m.iconShadows[w.App] = ui.NewBitmap(iconShadow(trimmed))
+	if img!=nil {
+		trimmed:=trimShellIcon(img)
+		b=ui.NewBitmap(trimmed)
+		m.iconShadows[key]=ui.NewBitmap(iconShadow(trimmed))
 	}
-	m.icons[w.App] = b
+	m.icons[key]=b
 	return b
+}
+
+// shellIcon returns the icon Explorer shows for a file or shell item at
+// 256 pixels, or nil.
+func shellIcon(path string) *image.NRGBA {
+	data,err:=mygo.Shell.FileIcon(path,256)
+	if err!=nil { return nil }
+	d,err:=png.Decode(bytes.NewReader(data))
+	if err!=nil { return nil }
+	return trimShellIcon(toNRGBA(d))
 }

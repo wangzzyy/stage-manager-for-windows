@@ -458,3 +458,14 @@ func TestAllStages(t *testing.T) {
 		t.Fatalf("normalized %v", n.StagedOpacity)
 	}
 }
+
+func TestKeepTogetherPreference(t *testing.T) {
+	s := Default()
+	if !s.KeptTogether(`C:\Windows\explorer.exe`) { t.Fatal("Explorer should stay grouped by default") }
+	s = s.WithKeepTogether(`C:\Tools\mail.exe`, true)
+	if !s.KeptTogether(`C:\Tools\mail.exe`) { t.Fatal("added app was not grouped") }
+	s = s.WithKeepTogether(`C:\Tools\mail.exe`, false)
+	if s.KeptTogether(`C:\Tools\mail.exe`) { t.Fatal("removed app remained grouped") }
+	s.SeparateWindows = true
+	if !s.Splits("other.exe") || s.Splits("explorer.exe") { t.Fatal("split policy mismatch") }
+}

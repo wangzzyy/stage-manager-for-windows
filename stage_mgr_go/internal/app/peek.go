@@ -24,6 +24,8 @@ type taskbarPoint struct {
 func (a *App) watchTaskbar(cur winapi.Point) {
 	root := winapi.Root(winapi.WindowFromPoint(cur))
 	if winapi.IsTaskbar(root) {
+		// Remember the last taskbar button under the pointer for the shell's
+		// later thumbnail-peek event. Minimize interception is handled by CBT.
 		a.taskbar = taskbarPoint{tray: root, at: cur}
 	}
 }

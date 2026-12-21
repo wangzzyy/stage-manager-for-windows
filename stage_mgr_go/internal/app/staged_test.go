@@ -88,6 +88,7 @@ func TestSplitStagedCard(t *testing.T) {
 		a.flights = newFlights(a)
 		a.settings.AllStages = true
 		d := &display{cards: map[string]*cardState{}, landing: map[string]bool{}}
+		a.displays = []*display{d}
 		d.model.Init("a", now)
 		a.arrange(d, groups, now)
 		d.model.Switch([]string{"a", "b"}, now)

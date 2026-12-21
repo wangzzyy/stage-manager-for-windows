@@ -2,7 +2,7 @@
 
 在 Windows 10/11 上实现 macOS“台前调度”：你正在用的应用留在中间的舞台上，其他应用按应用分组，收进屏幕左侧（可按显示器改到右侧）的侧边栏。**每台显示器都有自己的舞台和侧边栏。**
 
-用 [MyGo](https://github.com/egoist/mygo) 写成，纯 Go、无 cgo、无 WebView2。界面由 MyGo 原生 UI（Direct3D 11）绘制，与系统交互的部分直接调用 Win32。
+主体使用 [MyGo](https://github.com/egoist/mygo) 和 Go 实现，无 cgo、无 WebView2。界面由 MyGo 原生 UI（Direct3D 11）绘制；最小化拦截使用小型原生 WH_CBT DLL，由构建脚本编译并嵌入 EXE，不作为独立发行文件。
 
 ## 它是怎么工作的
 
@@ -48,7 +48,8 @@
 main.go                     入口：单实例、--quit、启动 app
 internal/
   winapi/    Win32 薄封装（syscall，无状态）：窗口、显示器、WinEvent 钩子、
-             子类化、AppBar、PrintWindow 静帧、截屏、DWM 缩略图、系统代理、图标、版本信息
+             子类化、AppBar、PrintWindow 静帧、截屏、DWM 缩略图、CBT 钩子管理、系统代理、图标、版本信息
+             cbt.go / messagewindow.go 管理 WH_CBT 与主线程通知窗口；scripts/cbt_hook.c 是嵌入 EXE 的原生 Hook 源码
   catalog/   枚举并过滤应用窗口，识别所属应用（含 UWP 宿主），应用名
   parking/   把窗口停到桌面之外 / 放回，带崩溃恢复日志
   stage/     纯逻辑：每台显示器的舞台与侧边栏顺序（有单元测试）
@@ -82,7 +83,7 @@ internal/
 
 要改代码先读 [../docs/CODEMAP.md](../docs/CODEMAP.md)：那里有逐文件的符号表、核心数据结构、一次切换/一次拖动/概览/舞台窗口列表/检查更新的完整流程，以及“想改什么该动哪里”的对照表。
 
-**线程模型。** 所有状态只在 MyGo 主线程上读写：WinEvent 钩子在主线程安装、在主线程回调；定时器、截图 goroutine 的结果都通过 `mygo.RunOnMain` 回到主线程。截图（`PrintWindow` 会等目标应用自己绘制）只在 goroutine 里做，并有超时，卡死的应用不会拖住切换。接管 Win+Tab 的低级键盘钩子是例外：它在独立线程上跑自己的消息循环，回调只把按键 `post` 回主线程，主线程再忙也不会拖慢全系统的键盘输入。
+**线程模型。** 所有状态只在 MyGo 主线程上读写：WinEvent 钩子在主线程安装、在主线程回调；定时器、截图 goroutine 的结果都通过 `mygo.RunOnMain` 回到主线程。截图（`PrintWindow` 会等目标应用自己绘制）只在 goroutine 里做，并有超时，卡死的应用不会拖住切换。Win+Tab / Win+D / Win+M 的低级键盘钩子在独立线程跑消息循环。`WH_CBT` 的原生 DLL 回调由 Windows 根据目标进程位数在目标进程或安装线程中执行，只匹配 `HCBT_MINMAX` 并 `PostMessage` 到主线程的 message-only window；绝不在回调里调用 Go、截图或等待。Go 主线程校验通知后才进入舞台切换。DLL 源码由 MSVC 单独编译并通过 `go:embed` 嵌入 EXE，运行时释放到临时目录加载，发行包不单独携带 DLL。
 
 **看门狗。** 一个后台 goroutine 每 2 秒确认主线程是否响应。若 5 秒无响应，它直接按磁盘上的停放日志把所有停放的窗口放回桌面（不经过主线程），并把所有 goroutine 的堆栈写到数据目录的 `hang-*.log`；主线程恢复后，Stage Manager for Windows 会按当前舞台重新收起该收的窗口。
 
@@ -92,10 +93,11 @@ internal/
 
 ## 构建与运行
 
-需要 Go 1.27.3 以上（`GOTOOLCHAIN=auto` 时会自动下载），MyGo 版本见 `go.mod`。
+需要 Go 1.27.3 以上（`GOTOOLCHAIN=auto` 时会自动下载）和 Visual Studio 的 MSVC x64 C++ Build Tools，MyGo 版本见 `go.mod`。CI 会先构建 CBT DLL 再执行 Go 检查。
 
 ```powershell
 cd stage_mgr_go
+.\scripts\build-cbt-hook.ps1 # MSVC 构建 CBT DLL，供 go:embed 嵌入 EXE
 go build ./...                # 编译
 go vet ./...                  # 静态检查
 go test ./...                 # 单元测试与无头界面测试

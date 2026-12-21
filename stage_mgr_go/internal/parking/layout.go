@@ -334,6 +334,135 @@ func (s *Service) EndEdgeZOrderBatch() {
 	}
 }
 
+func splitCardZOrderBands(handles []winapi.HWND, isTopmost func(winapi.HWND) bool) (topmost, ordinary []winapi.HWND) {
+	for _, h := range handles {
+		if isTopmost(h) {
+			topmost = append(topmost, h)
+		} else {
+			ordinary = append(ordinary, h)
+		}
+	}
+	return topmost, ordinary
+}
+
+func edgeLayoutOwnsCardOrder(handles []winapi.HWND, parkedWindows map[winapi.HWND]parked, layout map[winapi.HWND]edgeSlot) bool {
+	for _, h := range handles {
+		if _, parked := parkedWindows[h]; parked {
+			if _, managed := layout[h]; managed {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ApplyCardZOrder applies a card's logical order through the same serialized
+// native Z-order path used by parking and edge layout.
+func (s *Service) ApplyCardZOrder(handles []winapi.HWND, done func()) {
+	ordered := make([]winapi.HWND, 0, len(handles))
+	seen := make(map[winapi.HWND]bool, len(handles))
+	for _, h := range handles {
+		if h == 0 || seen[h] || !winapi.IsWindow(h) {
+			continue
+		}
+		seen[h] = true
+		ordered = append(ordered, h)
+	}
+	if len(ordered) < 2 {
+		if done != nil {
+			done()
+		}
+		return
+	}
+
+	gen := raising.Add(1)
+	if edgeLayoutOwnsCardOrder(ordered, s.parked, s.edgeLayout) {
+		s.applyEdgeZOrder()
+		if done != nil {
+			done()
+		}
+		return
+	}
+	for _, h := range ordered {
+		s.invalidateEdgeZ(h)
+	}
+
+	go func() {
+		raiseOrder.Lock()
+		defer raiseOrder.Unlock()
+		if raising.Load() != gen {
+			if done != nil {
+				done()
+			}
+			return
+		}
+		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
+			winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
+		topmostBand, ordinaryBand := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
+			return winapi.ExStyle(h)&winapi.WsExTopmost != 0
+		})
+		asyncUsed := false
+		for _, band := range [][]winapi.HWND{topmostBand, ordinaryBand} {
+			if len(band) < 2 {
+				continue
+			}
+			insertAfter := winapi.HwndTop
+			if winapi.ExStyle(band[0])&winapi.WsExTopmost != 0 {
+				insertAfter = winapi.HwndTopmost
+			}
+			for _, h := range band {
+				ok := false
+				if !winapi.IsHung(h) {
+					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags)
+				} else {
+					asyncUsed = true
+				}
+				if !ok {
+					asyncUsed = true
+					ok = winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+				}
+				if ok {
+					insertAfter = h
+				}
+			}
+		}
+
+		actual := make([]winapi.HWND, 0, len(ordered))
+		winapi.EnumWindows(func(h winapi.HWND) bool {
+			if seen[h] {
+				actual = append(actual, h)
+			}
+			return true
+		})
+		verified := true
+		for _, topmost := range []bool{true, false} {
+			want, _ := splitCardZOrderBands(ordered, func(h winapi.HWND) bool {
+				return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
+			})
+			got, _ := splitCardZOrderBands(actual, func(h winapi.HWND) bool {
+				return (winapi.ExStyle(h)&winapi.WsExTopmost != 0) == topmost
+			})
+			if len(want) != len(got) {
+				verified = false
+				continue
+			}
+			for i := range want {
+				if want[i] != got[i] {
+					verified = false
+					break
+				}
+			}
+		}
+		if done != nil {
+			if asyncUsed || !verified {
+				time.AfterFunc(500*time.Millisecond, done)
+			} else {
+				done()
+			}
+		}
+	}()
+}
+
 // applyEdgeZOrder changes only parked root windows. The parked stack stays
 // below every non-parked window in its Z band; within that stack, lower
 // title-bar slots sit above the ones before them.

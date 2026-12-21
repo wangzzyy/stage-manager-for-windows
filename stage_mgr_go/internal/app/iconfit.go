@@ -43,6 +43,97 @@ func trimIcon(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
+
+ 
+// trimShellIcon removes a flat, border-connected tile background returned
+// by shell and executable icon providers. The background may be neutral or
+// colored (for example, the blue tile around Calculator's small artwork).
+// It is removed only when a distinct foreground remains; a solid-color icon
+// is kept intact.
+func trimShellIcon(img *image.NRGBA) *image.NRGBA {
+	if img == nil || img.Bounds().Empty() {
+		return img
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	type point struct{ x, y int }
+	seed := -1
+	for _, p := range []point{{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}} {
+		i := img.PixOffset(b.Min.X+p.x, b.Min.Y+p.y)
+		if img.Pix[i+3] >= iconAlpha {
+			seed = i
+			break
+		}
+	}
+	if seed < 0 {
+		return trimIcon(img)
+	}
+	sr, sg, sb := int(img.Pix[seed]), int(img.Pix[seed+1]), int(img.Pix[seed+2])
+	seen := make([]bool, w*h)
+	queue := make([]int, 0, w*4+h*4)
+	push := func(x, y int) {
+		if x < 0 || x >= w || y < 0 || y >= h {
+			return
+		}
+		n := y*w + x
+		if seen[n] {
+			return
+		}
+		i := img.PixOffset(b.Min.X+x, b.Min.Y+y)
+		r, g, bl, a := int(img.Pix[i]), int(img.Pix[i+1]), int(img.Pix[i+2]), img.Pix[i+3]
+		if a < iconAlpha ||
+			max(absInt(r-sr), absInt(g-sg), absInt(bl-sb)) > 28 {
+			return
+		}
+		seen[n] = true
+		queue = append(queue, n)
+	}
+	for x := 0; x < w; x++ {
+		push(x, 0)
+		push(x, h-1)
+	}
+	for y := 0; y < h; y++ {
+		push(0, y)
+		push(w-1, y)
+	}
+	for head := 0; head < len(queue); head++ {
+		n := queue[head]
+		x, y := n%w, n/w
+		push(x-1, y)
+		push(x+1, y)
+		push(x, y-1)
+		push(x, y+1)
+	}
+	removed, remaining := 0, 0
+	for n, remove := range seen {
+		if remove {
+			removed++
+			continue
+		}
+		x, y := n%w, n/w
+		off := img.PixOffset(b.Min.X+x, b.Min.Y+y)
+		if img.Pix[off+3] >= iconAlpha {
+			remaining++
+		}
+	}
+	// A small matching patch at a corner is part of the artwork, not a
+	// provider tile. Likewise, do not erase an icon that is all background.
+	if removed < w*h/10 || remaining < w*h/100 {
+		return trimIcon(img)
+	}
+	out := image.NewNRGBA(b)
+	copy(out.Pix, img.Pix)
+	for n, remove := range seen {
+		if remove {
+			x, y := n%w, n/w
+			out.Pix[out.PixOffset(b.Min.X+x, b.Min.Y+y)+3] = 0
+		}
+	}
+	return trimIcon(out)
+}
+
+func absInt(v int) int { if v < 0 { return -v }; return v }
+
 // toNRGBA converts a decoded image.
 func toNRGBA(img image.Image) *image.NRGBA {
 	if n, ok := img.(*image.NRGBA); ok {

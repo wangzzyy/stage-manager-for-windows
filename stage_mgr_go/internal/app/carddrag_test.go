@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -155,5 +157,36 @@ func TestMergeReflowTargetIndexUsesPostMergeCardOrder(t *testing.T) {
 		if got := mergeReflowTargetIndex(sets, tc.key); got != tc.want {
 			t.Errorf("mergeReflowTargetIndex(sets, %q) = %d, want %d", tc.key, got, tc.want)
 		}
+	}
+}
+
+
+func TestMergedCardWindowOrderKeepsDraggedSourceAheadOfTarget(t *testing.T) {
+	source := &set{windows: []catalog.Window{{HWND: 1}, {HWND: 2}}}
+	target := &set{windows: []catalog.Window{{HWND: 3}, {HWND: 4}}}
+	d := &display{zOrder: map[winapi.HWND]int{
+		2: 0, 1: 1, // source card's captured front-to-back order
+		4: 2, 3: 3, // target card's captured front-to-back order
+	}}
+
+	got := mergedCardWindowOrder(d, source, target)
+	want := []winapi.HWND{2, 1, 4, 3}
+	if !slices.Equal(got, want) {
+		t.Fatalf("mergedCardWindowOrder(source, target) = %v, want %v", got, want)
+	}
+}
+
+func TestMergedCardWindowOrderWhenAnotherCardIsDraggedIntoGroup(t *testing.T) {
+	other := &set{windows: []catalog.Window{{HWND: 5}, {HWND: 6}}}
+	group := &set{windows: []catalog.Window{{HWND: 7}, {HWND: 8}}}
+	d := &display{zOrder: map[winapi.HWND]int{
+		6: 0, 5: 1, // dragged card is the source and stays in front
+		8: 2, 7: 3, // receiving group is the target
+	}}
+
+	got := mergedCardWindowOrder(d, other, group)
+	want := []winapi.HWND{6, 5, 8, 7}
+	if !slices.Equal(got, want) {
+		t.Fatalf("mergedCardWindowOrder(other, group) = %v, want %v", got, want)
 	}
 }

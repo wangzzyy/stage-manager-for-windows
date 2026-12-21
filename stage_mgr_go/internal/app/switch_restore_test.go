@@ -76,7 +76,7 @@ func TestCardWindowOrderUsesCapturedStageZOrder(t *testing.T) {
 		target winapi.HWND = 202
 	)
 	s := &set{windows: []catalog.Window{{HWND: target, Z: 0}, {HWND: source, Z: 1}}}
-	got := cardWindowOrder(s, map[winapi.HWND]int{source: 0, target: 1})
+	got := cardWindowOrder(s, map[winapi.HWND]int{source: 0, target: 1}, nil)
 	if len(got) != 2 || got[0] != source || got[1] != target {
 		t.Fatalf("cardWindowOrder() = %v, want captured order [%x %x]", got, source, target)
 	}
@@ -131,8 +131,16 @@ func TestRememberMergedCardZOrderPreservesEachCardsSavedOrder(t *testing.T) {
 		targetFront: 2, targetBack: 3,
 	}
 	for h, rank := range want {
+		if got := d.cardZOrder[h]; got != rank {
+			t.Fatalf("merged card rank for %x = %d, want %d (all ranks: %v)", h, got, rank, d.cardZOrder)
+		}
+	}
+	for h, rank := range map[winapi.HWND]int{
+		sourceFront: 4, sourceBack: 9,
+		targetFront: 2, targetBack: 7,
+	} {
 		if got := d.zOrder[h]; got != rank {
-			t.Fatalf("merged rank for %x = %d, want %d (all ranks: %v)", h, got, rank, d.zOrder)
+			t.Fatalf("live Z-order for %x changed to %d, want %d", h, got, rank)
 		}
 	}
 }

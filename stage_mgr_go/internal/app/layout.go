@@ -313,8 +313,11 @@ func markRect(stack []ui.Rect) (ui.Rect, float32) {
 	}
 	pad := max(stack[0].H*0.07, 6)
 	r := ui.Rect{X: x0 - pad, Y: y0 - pad, W: x1 - x0 + 2*pad, H: y1 - y0 + 2*pad}
-	return r, max(stack[0].H*0.045, 3) + pad
+	return r, stillRadius(stack[0].H) + pad
 }
+
+// stillRadius keeps window corners consistent between cards and flights.
+func stillRadius(h float32) float32 { return max(min(h*0.045,8),3) }
 
 // badgeRect places the badge that marks the card of the stage: a small
 // circle over the inner bottom corner of the frame markRect puts round the
@@ -425,6 +428,26 @@ func jointButton(width, height float32, p panel) ui.Rect {
 func jointBand(width, height float32, p panel) ui.Rect {
 	r := jointButton(width, height, p)
 	return ui.Rect{X: 0, Y: r.Y - footerInset, W: min(r.W+footerInset, width), H: r.H + footerInset}
+}
+
+// inside reports whether a point is in r grown by slop on every side.
+func inside(r ui.Rect,x,y,slop float32) bool {
+	return r.W>0 && x>=r.X-slop && x<r.X+r.W+slop && y>=r.Y-slop && y<r.Y+r.H+slop
+}
+
+// glyphAspect is how tall the overview mark is for its width.
+const glyphAspect = 0.78
+
+// jointGlyphBox sizes the overview mark shared by the panel and corner button.
+func jointGlyphBox(top,below,width float32)(g,gh,y float32) {
+	g=min(18,(top+below)*0.42,width*0.6)
+	gh=g*glyphAspect
+	return g,gh,jointGlyph(top,below,gh)
+}
+
+// settledNear suppresses imperceptible pointer-motion frames but not endpoints.
+func settledNear(next,cur float32) bool {
+	return next==cur || next!=0 && next!=1 && math.Abs(float64(next-cur))<0.03
 }
 
 // jointGlyph is the top of the overview's mark, gh tall, in a joined
@@ -577,8 +600,9 @@ func splitRows(byY []int, n int, items []overviewItem) [][]int {
 // reads as a column rather than a jumble of shapes.
 const (
 	lineupTop      = 12   // from the strip's top edge
-	lineupCaption  = 20   // a tile's line of place, icon and title
+	lineupCaption  = 20   // a tile's line of place and title
 	lineupInset    = 4    // between a tile's edge and its picture
+	lineupIcon     = 18   // the app's icon in a tile's bottom corner
 	lineupGap      = 6    // between tiles
 	lineupMore     = 24   // the line that counts those with no room
 	lineupThumbMax = 64   // a picture's height, at most
@@ -619,10 +643,12 @@ func layoutLineup(n int, width, height float32, right bool) lineupLayout {
 	x := float32(stripPadLeft)
 	var l lineupLayout
 	y := float32(lineupTop)
+	side := float32(lineupInset)
+	if cw-2*(lineupInset+lineupIcon+2) >= lineupThumbMin { side = lineupInset+lineupIcon+2 }
 	for i := 0; i < shown; i++ {
 		t := ui.Rect{X: x, Y: y, W: cw, H: tile(th)}
 		l.tiles = append(l.tiles, t)
-		l.thumbs = append(l.thumbs, ui.Rect{X: t.X + lineupInset, Y: t.Y + lineupCaption, W: t.W - 2*lineupInset, H: th})
+		l.thumbs = append(l.thumbs, ui.Rect{X: t.X + side, Y: t.Y + lineupCaption, W: t.W - 2*side, H: th})
 		y += t.H + lineupGap
 	}
 	if shown < n {

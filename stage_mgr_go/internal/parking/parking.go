@@ -9,10 +9,12 @@ package parking
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -92,11 +94,15 @@ type Service struct {
 	edgeZBatch  int
 	edgeZDirty  bool
 	journal     string
+	closed      bool
 	lifted      map[winapi.HWND]bool // parked windows home for a moment, see Lift
 	homing      map[winapi.HWND]homing
 	// Logf, when set, is told where windows go, for debug runs.
 	Logf func(format string, args ...any)
 }
+
+// Close prevents new parking transactions while allowing existing windows to be restored.
+func (s *Service) Close() { s.closed = true }
 
 func (s *Service) logf(format string, args ...any) {
 	if s.Logf != nil {
@@ -331,7 +337,7 @@ func (s *Service) parkAtEdge(h winapi.HWND, display winapi.Rect, right bool, mov
 }
 
 func (s *Service) parkUsing(h winapi.HWND, place func(winapi.Rect) (winapi.Rect, winapi.Point), mover func(winapi.HWND, winapi.Point) bool, edge bool) bool {
-	if s.IsParked(h) {
+	if s.closed || s.IsParked(h) {
 		return false
 	}
 	from := winapi.WindowRect(h)
@@ -388,7 +394,7 @@ func (s *Service) UnparkUnder(front winapi.HWND, hs ...winapi.HWND) map[winapi.H
 	if front != 0 {
 		home = append([]winapi.HWND{front}, home...)
 	}
-	raise(home, s.logf)
+	raise(home)
 	return restored
 }
 
@@ -567,7 +573,7 @@ func reachable(r winapi.Rect) winapi.Point {
 // gets there (Chase).
 func (s *Service) sendHome(h winapi.HWND, p winapi.Point) {
 	s.logf("home %x %q from %v to %v", h, winapi.Title(h), at(h), p)
-	place(h, p)
+	if !place(h, p) { s.logf("home %x %q: move deferred; will retry", h, winapi.Title(h)) }
 	s.homing[h] = homing{to: p, at: time.Now()}
 }
 
@@ -653,16 +659,16 @@ func fit(h winapi.HWND) {
 }
 
 // place moves a window home to p, or a minimized one to come back there.
-func place(h winapi.HWND, p winapi.Point) {
+func place(h winapi.HWND, p winapi.Point) bool {
 	if winapi.IsIconic(h) {
-		winapi.MoveRestored(h, p)
-		return
+		return winapi.MoveRestored(h, p)
 	}
-	land(h, p)
+	if !land(h, p) { return false }
 	// Parking uses SWP_NOREDRAW to preserve the last composed frame while
 	// windows are off-screen. Invalidate on return so apps that discarded
 	// their surface while hidden repaint without waiting for pointer input.
 	winapi.Redraw(h)
+	return true
 }
 
 // raising counts the calls to raise: the last one asked for is the order
@@ -685,41 +691,32 @@ var raiseOrder sync.Mutex
 // after they land. These wait for each app in turn instead, on a goroutine
 // of their own so that a slow app cannot hold the main thread; an app
 // that hangs gets its move sent off, not to hold up the windows after it.
-func raise(hs []winapi.HWND, logf func(string, ...any)) {
+func raise(hs []winapi.HWND) {
 	const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate | winapi.SwpNoRedraw
 	gen := raising.Add(1)
 	go func() {
 		raiseOrder.Lock()
 		defer raiseOrder.Unlock()
-		// A newer raise was asked for since, whose order is the one that
-		// counts: this one would only flash its windows above before it.
 		if raising.Load() != gen {
-			if logf != nil {
-				logf("parking raise superseded requested=%x", hs)
-			}
 			return
 		}
-		for _, h := range slices.Backward(hs) {
-			if winapi.IsHung(h) || !winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags) {
-				winapi.SetWindowPos(h, winapi.HwndTop, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
-			}
-		}
-		// EnumWindows is the authoritative live desktop order. The card's
-		// thumbnail registration order is not evidence that the HWND Z order
-		// was applied, so record the resulting order of this exact batch.
-		wanted := make(map[winapi.HWND]bool, len(hs))
-		for _, h := range hs {
-			wanted[h] = true
-		}
-		var actual []winapi.HWND
-		winapi.EnumWindows(func(h winapi.HWND) bool {
-			if wanted[h] {
-				actual = append(actual, h)
-			}
-			return true
+		topmostBand, ordinaryBand := splitCardZOrderBands(hs, func(h winapi.HWND) bool {
+			return winapi.ExStyle(h)&winapi.WsExTopmost != 0
 		})
-		if logf != nil {
-			logf("parking raise applied requested=%x actual=%x", hs, actual)
+		for _, band := range [][]winapi.HWND{topmostBand, ordinaryBand} {
+			if len(band) == 0 {
+				continue
+			}
+			insertAfter := winapi.HwndTop
+			if winapi.ExStyle(band[0])&winapi.WsExTopmost != 0 {
+				insertAfter = winapi.HwndTopmost
+			}
+			for _, h := range band {
+				if winapi.IsHung(h) || !winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags) {
+					winapi.SetWindowPos(h, insertAfter, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
+				}
+				insertAfter = h
+			}
 		}
 	}()
 }
@@ -729,6 +726,7 @@ func raise(hs []winapi.HWND, logf func(string, ...any)) {
 // to wait by that one instead, so that it takes that display's DPI while
 // out of sight rather than rescale as it lands.
 func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
+	if s.closed { return }
 	p, ok := s.parked[h]
 	if !ok {
 		return
@@ -763,20 +761,36 @@ func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
 // where they stay parked and keep their place in the z-order, until Lower.
 // Windows' peek at a window from its taskbar thumbnail shows it where it
 // is, so one off the desktop would show nothing.
-func (s *Service) Lift(h winapi.HWND) {
+type homeMove struct {
+	h winapi.HWND
+	rect winapi.Rect
+	at winapi.Point
+}
+
+// homes keeps an owner and its parked windows together when moving them home.
+func (s *Service) homes(h winapi.HWND) []homeMove {
 	root, ok := s.parked[h]
-	if !ok {
-		return
-	}
+	if !ok { return nil }
 	home := onDesktop(root.Home)
 	dx, dy := home.Left-root.Home.Left, home.Top-root.Home.Top
-	for w, p := range s.parked {
-		if (w == h || p.Owner == h) && !s.lifted[w] {
-			land(w, winapi.Point{X: p.Home.Left + dx, Y: p.Home.Top + dy})
-			p.At = time.Now()
-			s.parked[w] = p
-			s.lifted[w] = true
+	out := []homeMove{{h:h, rect:home, at:winapi.Point{X:home.Left,Y:home.Top}}}
+	for w,p := range s.parked {
+		if p.Owner == h {
+			r := p.Home.Offset(dx,dy)
+			out = append(out,homeMove{h:w,rect:r,at:reachable(r)})
 		}
+	}
+	return out
+}
+
+func (s *Service) Lift(h winapi.HWND) {
+	for _, item := range s.homes(h) {
+		p, ok := s.parked[item.h]
+		if !ok || s.lifted[item.h] { continue }
+		land(item.h,item.at)
+		p.At=time.Now()
+		s.parked[item.h]=p
+		s.lifted[item.h]=true
 	}
 }
 
@@ -796,27 +810,34 @@ func (s *Service) Lower() {
 // RestoreAll brings every parked window home. It is safe while quitting.
 func (s *Service) RestoreAll() {
 	pending := make(map[winapi.HWND]entry)
-	for h, p := range s.parked {
+	var homes []homeMove
+	seen := map[winapi.HWND]bool{}
+	for h,p := range s.parked {
+		if p.Owner != 0 { continue }
+		for _, item := range s.homes(h) {
+			if !seen[item.h] { homes=append(homes,item); seen[item.h]=true }
+		}
+	}
+	for h,p := range s.parked {
+		if !seen[h] {
+			home:=onDesktop(p.Home)
+			homes=append(homes,homeMove{h:h,rect:home,at:reachable(home)})
+			seen[h]=true
+		}
+	}
+	for _, item := range homes {
+		h:=item.h
+		p,ok:=s.parked[h]
+		if !ok || !winapi.IsWindow(h) { continue }
 		s.invalidateEdgeZ(h)
-		if !winapi.IsWindow(h) {
-			continue
-		}
-		home := onDesktop(p.Home)
-		s.sendHome(h, winapi.Point{X: home.Left, Y: home.Top})
+		home:=item.rect
+		s.sendHome(h,item.at)
 		winapi.Redraw(h)
-		if p.Restore == nil {
-			continue
-		}
-		state := *p.Restore
-		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) {
-			state = relocateRestoreState(state, home)
-		}
-		if !s.restoreWindowState(h, state) {
-			pending[h] = entry{
-				Handle:uint64(h), HomeX:home.Left, HomeY:home.Top,
-				SpotX:home.Left, SpotY:home.Top, Restore:&state,
-			}
-		} else {
+		if p.Restore == nil { continue }
+		state:=*p.Restore
+		if !state.Monitor.Empty() && !winapi.OnAnyMonitor(state.Monitor) { state=relocateRestoreState(state,home) }
+		if !s.restoreWindowState(h,state) {
+			pending[h]=entry{Handle:uint64(h),HomeX:home.Left,HomeY:home.Top,SpotX:home.Left,SpotY:home.Top,Restore:&state}
 		}
 	}
 	for h, e := range s.restoreOnly {
@@ -861,7 +882,7 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			changed = true
 			continue
 		}
-		if time.Since(p.At) < settle {
+		if s.lifted[h] || time.Since(p.At) < settle {
 			continue
 		}
 		r := winapi.WindowRect(h)
@@ -925,10 +946,16 @@ func Rescue(dir string) int {
 func restoreJournal(path string, removeWhenDone bool, service *Service) int {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if !errors.Is(err,fs.ErrNotExist) {
+			bad:=asideJournal(path)
+			log.Printf("stagebar: parking journal unreadable; moved aside to %s: %v",bad,err)
+		}
 		return 0
 	}
 	var entries []entry
-	if json.Unmarshal(data, &entries) != nil {
+	if err := json.Unmarshal(data, &entries); err != nil {
+		bad:=asideJournal(path)
+		log.Printf("stagebar: parking journal invalid; moved aside to %s: %v",bad,err)
 		return 0
 	}
 	n := 0
@@ -962,7 +989,8 @@ func restoreJournal(path string, removeWhenDone bool, service *Service) int {
 	}
 	if len(pending) > 0 {
 		if data, err := json.Marshal(pending); err == nil {
-			_ = os.WriteFile(path, data, 0o644)
+			tmp:=path+".tmp"
+			if writeSynced(tmp,data,0o644)==nil { _ = os.Rename(tmp,path) }
 		}
 	} else if removeWhenDone {
 		_ = os.Remove(path)
@@ -1449,10 +1477,9 @@ func moveImmediate(h winapi.HWND, p winapi.Point) bool {
 func land(h winapi.HWND, p winapi.Point) bool {
 	return winapi.SetWindowPos(h, 0, p.X, p.Y, 0, 0, homeFlags)
 }
-
 func (s *Service) save() {
 	if len(s.parked) == 0 && len(s.escaped) == 0 && len(s.restoreOnly) == 0 {
-		os.Remove(s.journal)
+		_ = os.Remove(s.journal)
 		return
 	}
 	entries := make([]entry, 0, len(s.parked)+len(s.escaped)+len(s.restoreOnly))
@@ -1477,9 +1504,28 @@ func (s *Service) save() {
 			entries = append(entries, e)
 		}
 	}
-	data, _ := json.Marshal(entries)
-	// Parking still works without the journal; only recovery is lost.
-	if os.MkdirAll(filepath.Dir(s.journal), 0o755) == nil {
-		os.WriteFile(s.journal, data, 0o644)
-	}
+	data, err := json.Marshal(entries)
+	if err != nil { s.logf("parking journal: encode: %v",err); return }
+	if err := os.MkdirAll(filepath.Dir(s.journal),0o755); err != nil { s.logf("parking journal: mkdir: %v",err); return }
+	tmp:=s.journal+".tmp"
+	if err:=writeSynced(tmp,data,0o644); err != nil { s.logf("parking journal: write: %v",err); return }
+	if err:=os.Rename(tmp,s.journal); err != nil { s.logf("parking journal: replace: %v",err); _=os.Remove(tmp) }
+}
+
+func writeSynced(path string,data []byte,mode fs.FileMode) error {
+	f,err:=os.OpenFile(path,os.O_CREATE|os.O_TRUNC|os.O_WRONLY,mode)
+	if err!=nil{return err}
+	_,err=f.Write(data)
+	if err==nil{err=f.Sync()}
+	closeErr:=f.Close()
+	if err!=nil{return err}
+	return closeErr
+}
+
+func asideJournal(path string) string {
+	bad:=path+".bad"
+	if _,err:=os.Stat(bad);err==nil{bad=fmt.Sprintf("%s.bad.%d",path,time.Now().UnixNano())}
+	if err:=os.Rename(path,bad);err==nil{return bad}
+	if data,err:=os.ReadFile(path);err==nil{_ = os.WriteFile(bad,data,0o600)}
+	return bad
 }

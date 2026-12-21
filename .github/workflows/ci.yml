@@ -83,6 +83,10 @@ jobs:
             }
           }
 
+      - name: Build embedded CBT hook DLL
+        shell: pwsh
+        run: ./scripts/build-cbt-hook.ps1
+
       - name: Build
         run: go build ./...
 

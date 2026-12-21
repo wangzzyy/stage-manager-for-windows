@@ -143,6 +143,7 @@ func (sh shade) cast(el ui.Element) ui.Element {
 // flight carries one window's still between the strip and the stage.
 type flight struct {
 	still          *ui.Bitmap
+	stillAt        time.Time // capture time of the bitmap currently used by this flight
 	hwnd           winapi.HWND
 	from, to       pose
 	shade, toShade shade
@@ -174,6 +175,33 @@ type badge struct {
 	covered bool // a returning stage window will occupy this icon's area
 }
 
+func (f *flight) refreshStill(m *media) bool {
+	if f == nil || m == nil {
+		return false
+	}
+	st := m.still(f.hwnd)
+	if st == nil || !st.at.After(f.stillAt) {
+		return false
+	}
+	still := st.fly
+	if still == nil {
+		still = st.card
+	}
+	if still == nil {
+		return false
+	}
+	f.still = still
+	f.stillAt = st.at
+	return true
+}
+
+func flightStillTime(st *still) time.Time {
+	if st == nil {
+		return time.Time{}
+	}
+	return st.at
+}
+
 // toward is the shadow f casts where it lands, as things stand now, with
 // fg in the foreground: only that window may have its frame drawn active.
 func (f *flight) toward(fg winapi.HWND) shade {
@@ -199,39 +227,67 @@ func (f *flight) opacity(p, e float64) float32 {
 	return f.fromOp + (f.toOp-f.fromOp)*float32(e)
 }
 
+type tripPhase uint8
+
+const (
+	tripPending tripPhase = iota
+	tripHolding
+	tripFlying
+	tripArrived
+	tripLanded
+	tripStopped
+	tripDone
+)
+
+var tripNext = map[tripPhase]map[tripPhase]bool{
+	tripPending: {tripHolding:true,tripFlying:true},
+	tripHolding: {tripFlying:true},
+	tripFlying: {tripArrived:true,tripStopped:true,tripLanded:true},
+	tripArrived: {tripStopped:true,tripLanded:true},
+	tripLanded: {tripDone:true},
+	tripStopped: {tripDone:true},
+}
+
+func (p tripPhase) String() string {
+	return [...]string{"pending","holding","flying","arrived","landed","stopped","done"}[p]
+}
+func (p tripPhase) leadsTo(next tripPhase) bool { return tripNext[p][next] }
+func (p *tripPhase) to(next tripPhase) bool {
+	if !p.leadsTo(next) { return false }
+	*p=next
+	return true
+}
+func (p tripPhase) flown() bool {
+	// A stopped trip is still in flight: main kept t.flying true while
+	// holding its poses for the queued switch, including its shadows.
+	return p == tripFlying || p == tripArrived || p == tripStopped || p == tripLanded || p == tripDone
+}
+func (p tripPhase) down() bool { return p==tripLanded || p==tripDone }
+
 // trip is the course of one switch's flights: they show at their start,
 // take off once they cover the real windows, and land.
 type trip struct {
-	hold    time.Duration // how long they show at their start
-	held    bool          // the flights were drawn at their start
-	flying  bool          // they took off
-	start   time.Time     // the frame they left in; zero until it is drawn
-	arrived bool          // they were drawn where they land
-	landed  bool          // the real windows and cards under them cast their own shadows
-	// Another switch took over mid-way: the flights hold at stoppedAt of
-	// the way until it flies them on.
-	stopped   bool
+	phase tripPhase
+	hold time.Duration
+	start time.Time
 	stoppedAt float64
-	span      time.Duration // App.flightSpan, or fadeTime with nothing but fades
-	// stats measures the frames drawn while flying, for the debug log.
+	span time.Duration
 	stats frameStats
-
-	// handoff runs only after a frame without flight shadows has been built,
-	// so the real windows can take over without briefly doubling their shadows.
 	handoff func()
-
 	takeOff, land, stop func()
+	cancel func()
 }
 
 // progress is how far into its flight time a trip is at now.
 func (t *trip) progress(now time.Time) float64 {
-	switch {
-	case t.stopped:
+	switch t.phase {
+	case tripStopped:
 		return t.stoppedAt
-	case !t.flying || t.start.IsZero():
+	case tripPending,tripHolding:
 		return 0
 	}
-	return min(float64(now.Sub(t.start))/float64(t.span), 1)
+	if t.start.IsZero() { return 0 }
+	return min(float64(now.Sub(t.start))/float64(t.span),1)
 }
 
 // aloft is where a flight stopped mid-way shows, the shadow it casts and
@@ -311,6 +367,7 @@ type cardLanding struct {
 	rollback      func()
 	handoffPosted bool
 	handoffDone   bool
+	cancelled     bool
 }
 
 type layer struct {
@@ -338,6 +395,7 @@ type layer struct {
 	// name is its display's, and frames measures the frames of a card
 	// dragged on it, for the debug log.
 	name   string
+	dropped bool
 	frames frameStats
 	pace   pacer
 }
@@ -349,6 +407,99 @@ type flights struct {
 }
 
 func newFlights(a *App) *flights { return &flights{a: a, layers: map[string]*layer{}} }
+
+func (f *flights) drop(device string) bool {
+	l := f.layers[device]
+	if l == nil {
+		return false
+	}
+	delete(f.layers, device)
+	l.dropped = true
+	hadTrip := l.trip != nil
+	l.release()
+	for _, fl := range l.drag {
+		if fl.own != nil {
+			fl.own.release()
+		}
+	}
+	if landing := l.landing; landing != nil {
+		landing.cancelled = true
+		l.landing = nil
+		clearLandingCardState(landing)
+		// Before the first overlay frame, the native handoff has not begun:
+		// it is safe to roll the model transaction back immediately. Once
+		// posted, its completion callback owns recovery of the real HWND.
+		if !landing.handoffPosted && landing.rollback != nil {
+			landing.rollback()
+		}
+	}
+	if l.trip != nil && l.trip.cancel != nil {
+		l.trip.cancel()
+	}
+	if l.win != nil {
+		l.win.Destroy()
+	}
+	if l.under != nil {
+		l.under.Destroy()
+	}
+	return hadTrip
+}
+
+// clearLandingCardState releases the hidden-card flags when its flight layer
+// is retired, so re-enabling that display cannot leave an invisible card.
+func clearLandingCardState(landing *cardLanding) {
+	if landing == nil || landing.d == nil || landing.d.cards == nil {
+		return
+	}
+	if st := landing.d.cards[landing.key]; st != nil {
+		st.externalLayer = false
+		st.externalPresented = false
+		st.externalAnimating = false
+		st.externalFrom = pose{}
+		st.externalStarted = time.Time{}
+	}
+}
+
+// recoverDroppedLanding returns a completed handoff to the desktop when its
+// destination display disappeared before the overlay could finish presenting.
+func (f *flights) recoverDroppedLanding(landing *cardLanding, ok bool) {
+	if landing == nil {
+		return
+	}
+	if !ok {
+		if landing.rollback != nil {
+			landing.rollback()
+		}
+		return
+	}
+	a := f.a
+	if a == nil || !winapi.IsWindow(landing.hwnd) {
+		return
+	}
+	// A successful in-drag handoff may still own its native drag session
+	// until Windows posts MOVE-SIZE-END. The destination no longer exists,
+	// so retire that session before asking the restore path to run.
+	if g := a.drag; g != nil && g.h == landing.hwnd && g.toStrip {
+		if g.dwell != nil {
+			g.dwell.Stop()
+		}
+		a.drag = nil
+	}
+	restored := false
+	if a.park != nil && a.park.IsParked(landing.hwnd) {
+		restored = a.park.UnparkUnder(0, landing.hwnd)[landing.hwnd]
+	}
+	if state, exists := a.dragRestore[landing.hwnd]; exists {
+		// The native restore transaction knows how to adapt maximized,
+		// snapped and fullscreen placement to a surviving monitor. Do not
+		// move its HWND with an ordinary rectangle while that retry is owned.
+		a.restoreCardWindowMode(landing.hwnd, state, restored, 0)
+	} else if frame := winapi.FrameBounds(landing.hwnd); winapi.MostlyOffscreen(frame) {
+		bringOnScreen(landing.hwnd, frame)
+	}
+	delete(a.dropHomes, landing.hwnd)
+	a.refreshSoon()
+}
 
 func (f *flights) layer(d *display) *layer {
 	l := f.layers[d.mon.Device]
@@ -495,14 +646,7 @@ func (f *flights) cardPoses(d *display, ws []catalog.Window, live bool) map[wina
 		want[w.HWND] = true
 	}
 	right := s.right()
-	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
-	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
-	// Match strip.view: the layout includes absorbed logical slots, but
-	// only live sets have cards to address. Without this, flight endpoints
-	// use a denser layout than the visible cards and visibly jump at landing.
-	if len(l.cards) > len(d.sets) {
-		l.cards = l.cards[:len(d.sets)]
-	}
+	l:=s.restingLayout()
 	rest, _ := cardTilts(f.a.settings.Tilt)
 	for i, set := range d.sets {
 		st := d.cards[set.key]
@@ -552,14 +696,7 @@ func (f *flights) landingIcons(d *display) []badge {
 		return nil
 	}
 	right := s.right()
-	layoutCount := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
-	l := layoutStrip(layoutCount, d.viewW, d.viewH, d.scroll, float32(f.a.settings.Spacing), f.a.panel(), s.lineupFor(d.viewW, d.viewH).extent, float32(f.a.settings.CardsAt), right)
-	// Match strip.view: the layout includes absorbed logical slots, but
-	// only live sets have cards to address. Without this, flight endpoints
-	// use a denser layout than the visible cards and visibly jump at landing.
-	if len(l.cards) > len(d.sets) {
-		l.cards = l.cards[:len(d.sets)]
-	}
+	l:=s.restingLayout()
 	var out []badge
 	for i, set := range d.sets {
 		if !d.landingOf(set) {
@@ -599,6 +736,8 @@ func (f *flights) run(d *display, departing, arriving []catalog.Window, from map
 	f.runWithAir(d, departing, arriving, from, f.airborne(d), fade, below, hole, takeOff, land, stop, done)
 }
 
+const iconFly = 96 // fallback icon still size in DIPs
+
 // runWithAir uses the flight poses captured when the previous switch was
 // interrupted. The old layer trip is cleared as soon as its stop callback
 // starts the queued switch, while that switch may still be waiting for
@@ -623,11 +762,16 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	var list []flight
 	for _, w := range slices.Backward(departing) {
 		st := f.a.media.still(w.HWND)
-		if st == nil {
-			continue
-		}
+		var still *ui.Bitmap
+		if st!=nil { still=st.fly } else { still=f.a.media.icon(w) }
+		if still==nil { continue }
 		casts := castsShadow(w.HWND)
-		fl := flight{still: st.fly, hwnd: w.HWND, from: poseOf(w.Frame), shade: ownShade(casts, winapi.HasActiveFrame(w.HWND)), casts: casts, holdsShadow: true, fromOp: 1, toOp: 1}
+		start:=poseOf(w.Frame)
+		if st==nil {
+			size:=min(float64(iconFly),start.w,start.h)
+			start=pose{x:start.x+(start.w-size)/2,y:start.y+(start.h-size)/2,w:size,h:size}
+		}
+		fl := flight{still: still, stillAt: flightStillTime(st), hwnd: w.HWND, from: start, shade: ownShade(casts, winapi.HasActiveFrame(w.HWND)), casts: casts, holdsShadow: true, fromOp: 1, toOp: 1}
 		// A window handed from a native move into its card flies from the
 		// actual drop point, not the stale catalog frame from before the drag.
 		if p, ok := d.dropPoses[w.HWND]; ok {
@@ -635,7 +779,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		}
 		if target, ok := to[w.HWND]; ok {
 			fl.to = target
-		} else if p, ok := to[front[w.App]]; ok {
+		} else if p, ok := to[front[f.a.groupKey(w)]]; ok {
 			fl.to, fl.toOp = p, 0
 		} else {
 			fl.to, fl.toOp = f.collapse(d, fl.from), 0
@@ -657,13 +801,18 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	fg := winapi.Foreground()
 	for _, w := range slices.Backward(arriving) {
 		st := f.a.media.still(w.HWND)
-		if st == nil {
-			continue
-		}
+		var still *ui.Bitmap
+		if st!=nil { still=st.fly } else { still=f.a.media.icon(w) }
+		if still==nil { continue }
 		home := poseOf(f.a.home(w))
 		start, ok := from[w.HWND]
+		if st==nil&&!ok {
+			size:=min(float64(iconFly),home.w,home.h)
+			start=pose{x:home.x+(home.w-size)/2,y:home.y+(home.h-size)/2,w:size,h:size}
+			ok=true
+		}
 		casts := castsShadow(w.HWND)
-		fl := flight{still: st.fly, hwnd: w.HWND, from: start, to: home, shade: arrivalShade(cardShadeAt(start), casts), lands: true, casts: casts, fromOp: 1, toOp: 1}
+		fl := flight{still: still, stillAt: flightStillTime(st), hwnd: w.HWND, from: start, to: home, shade: arrivalShade(cardShadeAt(start), casts), lands: true, casts: casts, fromOp: 1, toOp: 1}
 		if a, aloft := air[w.HWND]; aloft {
 			// Turned back on its way into its card.
 			fl.from, fl.shade, fl.fromOp = a.at, a.shade, a.op
@@ -758,22 +907,22 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// at once rather than stop in the air.
 		t.hold = 0
 	}
-	finished := false
 	finish := func() {
-		if finished {
-			return
-		}
-		finished = true
+		if t.phase==tripDone { return }
+		t.phase=tripDone // also permits cancelling a trip dropped with its display
 		if l.trip == t {
-			l.release()
+			if !l.dropped {
+				l.release()
+				l.win.Invalidate()
+				f.hideLater(l)
+			}
 			l.trip, l.list, l.badges = nil, nil, nil
-			l.win.Invalidate()
-			f.hideLater(l)
 		}
 		done()
 	}
+	t.cancel = finish
 	t.takeOff = func() {
-		if t.flying || finished {
+		if !t.phase.leadsTo(tripFlying) || l.trip!=t || l.dropped {
 			return
 		}
 		takeOff()
@@ -784,7 +933,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 				fl.own.show(l.rect, fl.from, 1)
 			}
 		}
-		t.flying = true
+		t.phase.to(tripFlying)
 		l.win.Invalidate()
 		// A switch requested meanwhile takes over now that every window
 		// is on the layer; the next transaction reuses the in-air state.
@@ -796,11 +945,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// Before take-off the real windows are still where they were, and
 		// once landed they are home again: the switch after picks up as
 		// this one takes off or is done.
-		if !t.flying || t.landed || finished {
-			return
-		}
-		finished = true
-		t.stoppedAt, t.stopped = t.progress(time.Now()), true
+		at:=t.progress(time.Now())
+		if !t.phase.to(tripStopped) || l.dropped { return }
+		t.stoppedAt=at
 		l.badges = nil
 		l.win.Invalidate()
 		stop()
@@ -810,18 +957,16 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		// duration of the capture wait.
 	}
 	t.land = func() {
-		if t.landed || finished {
-			return
-		}
+		if !t.phase.to(tripLanded) || l.dropped { return }
 		// First present a frame without flight shadows. Only then reveal the
 		// real windows, whose DWM shadows take over without being doubled.
-		t.landed = true
 		for _, fl := range list {
 			if fl.own != nil {
 				fl.own.hide()
 			}
 		}
 		t.handoff = func() {
+			if l.dropped { return }
 			land()
 			l.win.Invalidate()
 			after(landingDelay, finish)
@@ -835,8 +980,8 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	l.win.Invalidate()
 	// Should the layer not draw, the windows still change places.
 	after(takeOffDelay+t.span+flightTimeout, func() {
-		if !finished {
-			debugf("flights: timed out, held=%v flying=%v arrived=%v", t.held, t.flying, t.arrived)
+		if l.trip==t && t.phase!=tripDone && t.phase!=tripStopped {
+			debugf("flights: timed out, phase=%s",t.phase)
 			t.takeOff()
 			t.land()
 		}
@@ -847,7 +992,7 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 // meanwhile (App.queued) to fly its windows on from where they are. One on
 // another display runs its course.
 func (f *flights) interrupt(d *display) {
-	if l := f.layers[d.mon.Device]; l != nil && l.trip != nil {
+	if l := f.layers[d.mon.Device]; l != nil && l.trip != nil && l.trip.phase!=tripStopped && l.trip.phase!=tripDone {
 		l.trip.stop()
 	}
 }
@@ -856,7 +1001,7 @@ func (f *flights) interrupt(d *display) {
 func (f *flights) airborne(d *display) map[winapi.HWND]aloft {
 	out := map[winapi.HWND]aloft{}
 	l := f.layers[d.mon.Device]
-	if l == nil || l.trip == nil || !l.trip.stopped {
+	if l == nil || l.trip == nil || l.trip.phase != tripStopped {
 		return out
 	}
 	p := l.trip.stoppedAt
@@ -911,7 +1056,7 @@ const layerLinger = 2 * time.Second
 // the card may come back over its display.
 func (f *flights) hideLater(l *layer) {
 	after(layerLinger, func() {
-		if l.list != nil || l.drag != nil || l.landing != nil || !l.shown {
+		if l.dropped || l.list != nil || l.drag != nil || l.landing != nil || !l.shown {
 			return
 		}
 		if f.a.cardDrag != nil {
@@ -1062,7 +1207,7 @@ func (l *layer) view(c *ui.Context) {
 	}
 	if debugOn {
 		t0 := time.Now()
-		if t := l.trip; t != nil && t.flying {
+		if t := l.trip; t != nil && t.phase.flown() {
 			defer func() { t.stats.built(time.Since(t0)) }()
 		}
 		if len(l.drag) > 0 {
@@ -1070,6 +1215,13 @@ func (l *layer) view(c *ui.Context) {
 			l.frames.frame(c.Now(), "card dragged")
 			l.frames.burst("flight layer " + l.name)
 			defer func() { l.frames.built(time.Since(t0)) }()
+		}
+	}
+	// A bounded capture can finish after the switch timeout and after the
+	// flight has started. Rebind its bitmap when that newer result arrives.
+	if l.owner != nil && l.owner.a != nil {
+		for i := range l.list {
+			l.list[i].refreshStill(l.owner.a.media)
 		}
 	}
 	for i, f := range l.drag {
@@ -1148,6 +1300,11 @@ func (l *layer) view(c *ui.Context) {
 				post(func() {
 					handoff(func(ok bool) {
 						post(func() {
+							if landing.cancelled || l.dropped {
+								clearLandingCardState(landing)
+								l.owner.recoverDroppedLanding(landing, ok)
+								return
+							}
 							if l.landing != landing {
 								return
 							}
@@ -1212,31 +1369,24 @@ func (l *layer) view(c *ui.Context) {
 	t := l.trip
 	now := c.Now()
 	p := 0.0
-	switch {
-	case !t.held:
+	switch t.phase {
+	case tripPending:
 		// The flights show where they start; once they surely cover
 		// the real windows, those may go.
-		t.held = true
-		after(t.hold, t.takeOff)
-	case t.stopped:
-		p = t.stoppedAt
-	case t.flying:
+		t.phase.to(tripHolding)
+		after(t.hold,t.takeOff)
+	case tripStopped:
+		p=t.stoppedAt
+	case tripFlying,tripArrived,tripLanded:
 		// The clock starts with the first frame that moves, so a late
 		// frame cannot eat into the flight and make it jump.
-		if t.start.IsZero() {
-			t.start = now
-		}
-		p = t.progress(now)
-		if debugOn {
-			t.stats.frame(now, progress(p))
-		}
-		if p < 1 {
+		if t.phase==tripFlying&&t.start.IsZero(){t.start=now}
+		p=t.progress(now)
+		if debugOn { t.stats.frame(now,progress(p)) }
+		if p<1 {
 			l.pace.frame(l.win)
-		} else if !t.arrived {
-			t.arrived = true
-			if debugOn {
-				l.reportTrip(t)
-			}
+		} else if t.phase.to(tripArrived) {
+			if debugOn { l.reportTrip(t) }
 			post(t.land)
 		}
 	}
@@ -1253,7 +1403,7 @@ func (l *layer) view(c *ui.Context) {
 		at := f.at(e)
 		op := f.opacity(p, e)
 		var sh shade
-		casting := !t.landed && (t.flying || !f.holdsShadow)
+		casting := !t.phase.down() && (t.phase.flown() || !f.holdsShadow)
 		if casting {
 			sh = lerpShade(f.shade, f.toward(fg), float32(e))
 		}
@@ -1320,7 +1470,7 @@ func (l *layer) view(c *ui.Context) {
 	}
 	// post runs after this shadowless frame has been built, rather than
 	// when Invalidate merely requests it. The real windows can now appear.
-	if t.landed && t.handoff != nil {
+	if t.phase==tripLanded && t.handoff != nil {
 		handoff := t.handoff
 		t.handoff = nil
 		post(handoff)
@@ -1380,7 +1530,7 @@ func (l *layer) draw(c *ui.Context, key int, still *ui.Bitmap, at pose, op float
 	x := float32((at.x-float64(l.rect.Left))/l.scale) - ox
 	y := float32((at.y-float64(l.rect.Top))/l.scale) - oy
 	w, h := float32(at.w/l.scale), float32(at.h/l.scale)
-	radius := max(min(h*0.045, 8), 3)
+	radius := stillRadius(h)
 	img := sh.cast(ui.Image(c.Key(key), still).Absolute().Left(x).Top(y).Size(w, h).Fit(ui.FillBox).Radius(radius))
 	// Cards turn about their outer edge: a negative tilt is a card of a
 	// strip on the right, turned about its right edge.

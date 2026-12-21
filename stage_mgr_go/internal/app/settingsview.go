@@ -868,6 +868,30 @@ func (sw *settingsWindow) highlightRow(c *ui.Context, f form, tr *i18n.Strings) 
 	})
 }
 
+// groupingSection keeps the global grouping switch first, then gives the
+// applications that stay grouped their own heading and add action inside
+// the same card.
+func (sw *settingsWindow) groupingSection(c *ui.Context, f form, tr *i18n.Strings) {
+	keepTogether := appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
+		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
+		remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }}
+
+	f.group(c, tr.Grouping, nil, func() {
+		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
+			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
+				sw.apply()
+			}
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(12).MinHeight(40).Padding(6, rowPadX).Children(func() {
+			ui.Row(c).Grow(1).Shrink(1).Children(func() {
+				f.title(c, keepTogether.title, f.t.Text, true, keepTogether.tip)
+			})
+			sw.appListAdd(c, tr, keepTogether)()
+		})
+		sw.appListRows(c, f, tr, keepTogether)
+	})
+}
+
 func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 	def := settings.Default()
 	f.section(c, "", func() {
@@ -889,17 +913,7 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 			if ui.Switch(c, &sw.s.MinimizeToStrip).Disabled(f.disabled).Changed() { sw.apply() }
 		})
 	})
-	keepTogether := appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
-		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
-		remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }}
-	f.group(c, tr.Grouping, nil, func() {
-		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
-			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
-				sw.apply()
-			}
-		})
-		sw.appListRows(c, f, tr, keepTogether)
-	}, sw.appListAdd(c, tr, keepTogether))
+	sw.groupingSection(c, f, tr)
 	f.section(c, tr.Animation, func() {
 		f.row(c, tr.FlightSpeed, tr.FlightSpeedDesc, func() {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }

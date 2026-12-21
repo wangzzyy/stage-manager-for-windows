@@ -9,6 +9,7 @@ typedef struct CbtTarget {
     volatile LONG64 token;
     volatile LONG bypass;
     volatile LONG pending;
+    volatile LONG native_minimize;
 } CbtTarget;
 #pragma section(".shared", read, write, shared)
 __declspec(allocate(".shared")) static CbtTarget g_targets[CBT_TARGET_CAPACITY] = { 0 };
@@ -39,6 +40,7 @@ __declspec(dllexport) BOOL WINAPI CbtSetTarget(DWORD thread_id, HWND hwnd, HWND 
     InterlockedExchange64(&target->token, (LONG64)token);
     InterlockedExchange(&target->bypass, 0);
     InterlockedExchange(&target->pending, 0);
+    InterlockedExchange(&target->native_minimize, 0);
     InterlockedExchange(&target->thread_id, (LONG)thread_id);
     return TRUE;
 }
@@ -54,6 +56,7 @@ __declspec(dllexport) BOOL WINAPI CbtClearTarget(DWORD thread_id, HWND hwnd) {
         InterlockedExchange64(&target->token, 0);
         InterlockedExchange(&target->bypass, 0);
         InterlockedExchange(&target->pending, 0);
+        InterlockedExchange(&target->native_minimize, 0);
         return TRUE;
     }
     return FALSE;
@@ -68,12 +71,19 @@ __declspec(dllexport) BOOL WINAPI CbtPassNext(HWND hwnd) {
     }
     return FALSE;
 }
+__declspec(dllexport) BOOL WINAPI CbtConsumeNativeMinimize(HWND hwnd) {
+    if (!hwnd) return FALSE;
+    for (LONG i = 0; i < CBT_TARGET_CAPACITY; ++i) {
+        CbtTarget *target = &g_targets[i];
+        if (!InterlockedCompareExchange(&target->thread_id, 0, 0)) continue;
+        HWND current_hwnd = (HWND)InterlockedCompareExchangePointer((PVOID volatile *)&target->hwnd, NULL, NULL);
+        if (current_hwnd != hwnd) continue;
+        return InterlockedExchange(&target->native_minimize, 0) != 0;
+    }
+    return FALSE;
+}
 __declspec(dllexport) LRESULT CALLBACK CbtHookProc(int code, WPARAM wParam, LPARAM lParam) {
     if (code == HCBT_MINMAX && (UINT_PTR)lParam == SW_MINIMIZE) {
-        // Shift+minimize is an explicit request for native minimization.
-        // Let Windows handle it without posting a Stage Manager notification.
-        if (GetAsyncKeyState(VK_SHIFT) & 0x8000)
-            return CallNextHookEx(NULL, code, wParam, lParam);
         HWND hwnd = (HWND)wParam;
         HWND root = GetAncestor(hwnd, GA_ROOTOWNER);
         if (!root) root = hwnd;
@@ -84,6 +94,14 @@ __declspec(dllexport) LRESULT CALLBACK CbtHookProc(int code, WPARAM wParam, LPAR
                 if (InterlockedCompareExchange(&target->thread_id, 0, 0) != (LONG)thread_id) continue;
                 HWND current_hwnd = (HWND)InterlockedCompareExchangePointer((PVOID volatile *)&target->hwnd, NULL, NULL);
                 if (current_hwnd != root) continue;
+                // Record the native-minimize intent for the later out-of-context
+                // WinEvent callback too; otherwise that callback starts the
+                // ordinary minimize-to-sidebar state machine after this hook
+                // has correctly allowed Windows to minimize the window.
+                if (GetAsyncKeyState(VK_SHIFT) & 0x8000) {
+                    InterlockedExchange(&target->native_minimize, 1);
+                    break;
+                }
                 if (ConsumeBypass(target)) break;
                 if (InterlockedCompareExchange(&target->pending, 1, 0) != 0) return 1;
                 HWND notify = (HWND)InterlockedCompareExchangePointer((PVOID volatile *)&target->notify, NULL, NULL);

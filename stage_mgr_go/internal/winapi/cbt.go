@@ -28,6 +28,7 @@ type CBTHook struct {
 	set      uintptr
 	clear    uintptr
 	passNext uintptr
+	consumeNative uintptr
 	notify   HWND
 	path     string
 	hooks    map[uint32]uintptr
@@ -75,7 +76,7 @@ func NewCBTHook(notify HWND) (*CBTHook, error) {
 	if module == 0 { os.Remove(path); return nil, fmt.Errorf("LoadLibrary embedded CBT DLL: %w", loadErr) }
 	h := &CBTHook{module:module, notify:notify, path:path, hooks:map[uint32]uintptr{}, targets:map[HWND]cbtTarget{}, next:1}
 	for name, dst := range map[string]*uintptr{
-		"CbtHookProc": &h.proc, "CbtSetTarget": &h.set, "CbtClearTarget": &h.clear, "CbtPassNext": &h.passNext,
+		"CbtHookProc": &h.proc, "CbtSetTarget": &h.set, "CbtClearTarget": &h.clear, "CbtPassNext": &h.passNext, "CbtConsumeNativeMinimize": &h.consumeNative,
 	} {
 		*dst, err = exportAddress(module, name)
 		if err != nil { h.Close(); return nil, err }
@@ -172,4 +173,14 @@ func (h *CBTHook) Close() {
 	h.targets = nil
 	if h.module != 0 { cbtFreeLibrary.Call(h.module); h.module = 0 }
 	if h.path != "" { _ = os.Remove(h.path); h.path = "" }
+}
+
+// ConsumeNativeMinimize reports that this HWND's last minimize request was
+// explicitly passed through because Shift was held in the CBT callback.
+func (h *CBTHook) ConsumeNativeMinimize(hwnd HWND) bool {
+    h.mu.Lock()
+    defer h.mu.Unlock()
+    if h.closed || h.consumeNative == 0 { return false }
+    r, _, _ := syscall.SyscallN(h.consumeNative, uintptr(hwnd))
+    return r != 0
 }

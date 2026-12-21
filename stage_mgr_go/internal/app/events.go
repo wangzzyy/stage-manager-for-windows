@@ -107,6 +107,12 @@ func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
 	return false,t.step==minimizeDone
 }
 func (a *App) onMinimizeStart(h winapi.HWND) {
+	// WH_CBT has already allowed Shift+minimize through. Suppress the
+	// asynchronous WinEvent path as well, or it would park the window anyway.
+	if a.cbtHook != nil && a.cbtHook.ConsumeNativeMinimize(catalog.RootOwner(h)) {
+		debugf("minimize %x: Shift held, keep native minimization", h)
+		return
+	}
 	mode:=a.minimizeMode()
 	if !a.ready || mode==minimizeOff || a.park.IsParked(h) || a.minimizing[h]!=nil { return }
 	root:=catalog.RootOwner(h)

@@ -69,6 +69,10 @@ type strip struct {
 	lastBar      time.Time
 	lastTaskbarCheck time.Time // throttle fallback checks for taskbar geometry changes
 	taskbarLayoutTimer *time.Timer // debounce repeated taskbar location notifications
+	taskbarMoveTimer *time.Timer
+	taskbarMoveFrom winapi.Rect
+	taskbarMoveTo winapi.Rect
+	taskbarMoveStarted time.Time
 	unhookTaskbar func()
 	wasInside    bool
 	coverageKnown bool // whether the previous poll measured full coverage
@@ -188,7 +192,7 @@ func newStrip(a *App, d *display) *strip {
 						s.d.mon.Device, observedAt.Format("15:04:05.000000"), cur.X, cur.Y, fg,
 						taskbarTop, ok, s.rect, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.zOrderTopmost)
 					if ok && s.rect.Bottom != taskbarTop {
-						s.place()
+						s.animateTaskbarPosition()
 					}
 				})
 			})
@@ -240,6 +244,65 @@ func (s *strip) place() {
 		s.visible = true
 	}
 	s.applyBounds()
+}
+
+// animateTaskbarPosition moves a floating strip to the taskbar's settled
+// edge without snapping its native window to the new rectangle.
+func (s *strip) animateTaskbarPosition() {
+	if s.a.quitting || s.d.strip != s || s.a.settings.Mode != settings.Floating {
+		return
+	}
+	mon := winapi.MonitorInfo(s.d.mon.Handle)
+	width := int32(math.Round(s.a.settings.Width * mon.Scale()))
+	to := winapi.Rect{Left: mon.Work.Left, Top: mon.Work.Top, Right: mon.Work.Left + width, Bottom: mon.Work.Bottom}
+	if s.right() {
+		to.Left, to.Right = mon.Work.Right-width, mon.Work.Right
+	}
+	if top, ok := winapi.BottomTaskbarTop(mon); ok {
+		to.Bottom = top
+	}
+	// If another taskbar event arrives during a move, sample the current
+	// interpolated rectangle first. Retargeting then remains position-
+	// continuous instead of restarting from a stale starting rectangle.
+	from := s.rect
+	if s.taskbarMoveTimer != nil {
+		p := min(time.Since(s.taskbarMoveStarted).Seconds()/0.22, 1)
+		p = 1 - math.Pow(1-p, 3)
+		from = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, p)
+		s.taskbarMoveTimer.Stop()
+	}
+	if from == to {
+		s.rect = to
+		s.applyBounds()
+		s.taskbarMoveTimer = nil
+		return
+	}
+	s.taskbarMoveFrom, s.taskbarMoveTo = from, to
+	s.taskbarMoveStarted = time.Now()
+	s.taskbarMoveTimer = after(16*time.Millisecond, s.taskbarMoveFrame)
+}
+
+func interpolateRect(a, b winapi.Rect, p float64) winapi.Rect {
+	mix := func(x, y int32) int32 { return int32(math.Round(float64(x) + float64(y-x)*p)) }
+	return winapi.Rect{
+		Left: mix(a.Left, b.Left), Top: mix(a.Top, b.Top),
+		Right: mix(a.Right, b.Right), Bottom: mix(a.Bottom, b.Bottom),
+	}
+}
+
+func (s *strip) taskbarMoveFrame() {
+	s.taskbarMoveTimer = nil
+	if s.a.quitting || s.d.strip != s {
+		return
+	}
+	p := min(time.Since(s.taskbarMoveStarted).Seconds()/0.22, 1)
+	// Ease out while preserving the exact final taskbar-aligned rectangle.
+	e := 1 - math.Pow(1-p, 3)
+	s.rect = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, e)
+	s.applyBounds()
+	if p < 1 {
+		s.taskbarMoveTimer = after(16*time.Millisecond, s.taskbarMoveFrame)
+	}
 }
 
 // applyBounds moves the strip and its icon overlay without changing either
@@ -486,7 +549,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	if s.a.settings.Mode == settings.Floating && now.Sub(s.lastTaskbarCheck) >= 2*time.Second {
 		s.lastTaskbarCheck = now
 		if taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); ok && s.rect.Bottom != taskbarTop {
-			s.place()
+			s.animateTaskbarPosition()
 		}
 	}
 	// Remember whether the sidebar was already topmost before this poll.
@@ -925,6 +988,10 @@ func (s *strip) close() {
 	if s.taskbarLayoutTimer != nil {
 		s.taskbarLayoutTimer.Stop()
 		s.taskbarLayoutTimer = nil
+	}
+	if s.taskbarMoveTimer != nil {
+		s.taskbarMoveTimer.Stop()
+		s.taskbarMoveTimer = nil
 	}
 	if s.unhookTaskbar != nil {
 		s.unhookTaskbar()

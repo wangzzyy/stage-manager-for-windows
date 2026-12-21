@@ -70,6 +70,10 @@ __declspec(dllexport) BOOL WINAPI CbtPassNext(HWND hwnd) {
 }
 __declspec(dllexport) LRESULT CALLBACK CbtHookProc(int code, WPARAM wParam, LPARAM lParam) {
     if (code == HCBT_MINMAX && (UINT_PTR)lParam == SW_MINIMIZE) {
+        // Shift+minimize is an explicit request for native minimization.
+        // Let Windows handle it without posting a Stage Manager notification.
+        if (GetAsyncKeyState(VK_SHIFT) & 0x8000)
+            return CallNextHookEx(NULL, code, wParam, lParam);
         HWND hwnd = (HWND)wParam;
         HWND root = GetAncestor(hwnd, GA_ROOTOWNER);
         if (!root) root = hwnd;

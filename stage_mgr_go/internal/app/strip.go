@@ -68,6 +68,7 @@ type strip struct {
 	zOrderTopmost  bool
 	lastBar      time.Time
 	lastTaskbarCheck time.Time // throttle fallback checks for taskbar geometry changes
+	taskbarLayoutTimer *time.Timer // debounce repeated taskbar location notifications
 	unhookTaskbar func()
 	wasInside    bool
 	coverageKnown bool // whether the previous poll measured full coverage
@@ -171,13 +172,25 @@ func newStrip(a *App, d *display) *strip {
 				if s.a.quitting || s.d.strip != s {
 					return
 				}
-				taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
-				debugf("taskbar location event strip=%s observed=%s cursor={%d,%d} foreground=%x top=%d found=%v stripRect=%+v shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v topmost=%v",
-					s.d.mon.Device, observedAt.Format("15:04:05.000000"), cur.X, cur.Y, fg,
-					taskbarTop, ok, s.rect, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.zOrderTopmost)
-				if ok && s.rect.Bottom != taskbarTop {
-					s.place()
+				// Explorer can emit a burst of location changes while the
+				// taskbar is animating. Wait for notifications to settle
+				// before measuring and moving the floating strip.
+				if s.taskbarLayoutTimer != nil {
+					s.taskbarLayoutTimer.Stop()
 				}
+				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {
+					s.taskbarLayoutTimer = nil
+					if s.a.quitting || s.d.strip != s {
+						return
+					}
+					taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
+					debugf("taskbar location settled strip=%s observed=%s cursor={%d,%d} foreground=%x top=%d found=%v stripRect=%+v shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v topmost=%v",
+						s.d.mon.Device, observedAt.Format("15:04:05.000000"), cur.X, cur.Y, fg,
+						taskbarTop, ok, s.rect, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.zOrderTopmost)
+					if ok && s.rect.Bottom != taskbarTop {
+						s.place()
+					}
+				})
 			})
 		})
 	}
@@ -909,6 +922,10 @@ func (s *strip) toPixels(r ui.Rect) winapi.Rect {
 }
 
 func (s *strip) close() {
+	if s.taskbarLayoutTimer != nil {
+		s.taskbarLayoutTimer.Stop()
+		s.taskbarLayoutTimer = nil
+	}
 	if s.unhookTaskbar != nil {
 		s.unhookTaskbar()
 		s.unhookTaskbar = nil

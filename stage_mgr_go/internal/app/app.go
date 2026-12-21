@@ -1586,6 +1586,9 @@ func (a *App) shutdown() {
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(quitSettle)
+	// Apps may create owner windows while the restored stage settles.
+	// Recheck those HWNDs after the settle interval, not only in RestoreAll.
+	a.park.RestoreLateOwnedWindows()
 	for _, d := range a.displays {
 		if d.strip != nil {
 			d.strip.bar.Remove()

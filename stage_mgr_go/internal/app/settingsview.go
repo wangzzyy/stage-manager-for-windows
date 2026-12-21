@@ -889,18 +889,17 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 			if ui.Switch(c, &sw.s.MinimizeToStrip).Disabled(f.disabled).Changed() { sw.apply() }
 		})
 	})
+	keepTogether := appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
+		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
+		remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }}
 	f.group(c, tr.Grouping, nil, func() {
 		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
 			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
 				sw.apply()
 			}
 		})
-		l := appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
-			add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
-			remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }}
-		sw.appListRows(c, f, tr, l)
-	}, sw.appListAdd(c, tr, appList{entries: sw.s.KeepTogether, has: sw.s.KeptTogether,
-		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) }}))
+		sw.appListRows(c, f, tr, keepTogether)
+	}, sw.appListAdd(c, tr, keepTogether))
 	f.section(c, tr.Animation, func() {
 		f.row(c, tr.FlightSpeed, tr.FlightSpeedDesc, func() {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }

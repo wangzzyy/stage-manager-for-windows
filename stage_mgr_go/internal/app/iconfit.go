@@ -50,6 +50,11 @@ func trimIcon(img *image.NRGBA) *image.NRGBA {
 // app's actual artwork. It only removes border-connected pixels close to a
 // neutral corner color, and only when distinct artwork remains; ordinary
 // icons with a real solid background are left intact.
+// trimShellIcon removes a flat, border-connected tile background returned
+// by shell and executable icon providers. The background may be neutral or
+// colored (for example, the blue tile around Calculator's small artwork).
+// It is removed only when a distinct foreground remains; a solid-color icon
+// is kept intact.
 func trimShellIcon(img *image.NRGBA) *image.NRGBA {
 	if img == nil || img.Bounds().Empty() {
 		return img
@@ -60,8 +65,7 @@ func trimShellIcon(img *image.NRGBA) *image.NRGBA {
 	seed := -1
 	for _, p := range []point{{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}} {
 		i := img.PixOffset(b.Min.X+p.x, b.Min.Y+p.y)
-		r, g, bl, a := img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]
-		if a >= iconAlpha && max(r, g, bl)-min(r, g, bl) <= 24 {
+		if img.Pix[i+3] >= iconAlpha {
 			seed = i
 			break
 		}
@@ -82,7 +86,7 @@ func trimShellIcon(img *image.NRGBA) *image.NRGBA {
 		}
 		i := img.PixOffset(b.Min.X+x, b.Min.Y+y)
 		r, g, bl, a := int(img.Pix[i]), int(img.Pix[i+1]), int(img.Pix[i+2]), img.Pix[i+3]
-		if a < iconAlpha || max(r, g, bl)-min(r, g, bl) > 30 ||
+		if a < iconAlpha ||
 			max(absInt(r-sr), absInt(g-sg), absInt(bl-sb)) > 28 {
 			return
 		}
@@ -105,18 +109,21 @@ func trimShellIcon(img *image.NRGBA) *image.NRGBA {
 		push(x, y-1)
 		push(x, y+1)
 	}
-	// Do not turn a genuinely gray icon into transparency.
-	remaining := 0
-	for i := range seen {
-		if !seen[i] {
-			x, y := i%w, i/w
-			off := img.PixOffset(b.Min.X+x, b.Min.Y+y)
-			if img.Pix[off+3] >= iconAlpha {
-				remaining++
-			}
+	removed, remaining := 0, 0
+	for n, remove := range seen {
+		if remove {
+			removed++
+			continue
+		}
+		x, y := n%w, n/w
+		off := img.PixOffset(b.Min.X+x, b.Min.Y+y)
+		if img.Pix[off+3] >= iconAlpha {
+			remaining++
 		}
 	}
-	if remaining < w*h/100 {
+	// A small matching patch at a corner is part of the artwork, not a
+	// provider tile. Likewise, do not erase an icon that is all background.
+	if removed < w*h/10 || remaining < w*h/100 {
 		return trimIcon(img)
 	}
 	out := image.NewNRGBA(b)

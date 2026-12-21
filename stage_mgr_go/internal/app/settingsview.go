@@ -889,16 +889,18 @@ func (sw *settingsWindow) stagePane(c *ui.Context, f form, tr *i18n.Strings) {
 			if ui.Switch(c, &sw.s.MinimizeToStrip).Disabled(f.disabled).Changed() { sw.apply() }
 		})
 	})
-	f.section(c, tr.Grouping, func() {
+	f.group(c, tr.Grouping, nil, func() {
 		f.row(c, tr.SeparateWindows, tr.SeparateWindowsDesc, func() {
 			if ui.Switch(c, &sw.s.SeparateWindows).Changed() {
 				sw.apply()
 			}
 		})
-	})
-	sw.apps(c, f, tr, appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
-		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
-		remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }})
+		l := appList{title: tr.KeepTogether, tip: &tip{lead: tr.KeepTogetherTip}, entries: sw.s.KeepTogether, empty: tr.KeepTogetherEmpty, has: sw.s.KeptTogether,
+			add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) },
+			remove: func(e string) { sw.s.KeepTogether = slices.DeleteFunc(slices.Clone(sw.s.KeepTogether), func(x string) bool { return x == e }) }}
+		sw.appListRows(c, f, tr, l)
+	}, sw.appListAdd(c, tr, appList{entries: sw.s.KeepTogether, has: sw.s.KeptTogether,
+		add: func(exe string) { sw.s = sw.s.WithKeepTogether(exe, true) }}))
 	f.section(c, tr.Animation, func() {
 		f.row(c, tr.FlightSpeed, tr.FlightSpeedDesc, func() {
 			times := func(v float64) string { return fmt.Sprintf("%.1f×", v) }
@@ -936,7 +938,7 @@ func (sw *settingsWindow) appItems(entries []string, tr *i18n.Strings) []appItem
 			if b, ok := sw.fileIcons[e]; ok {
 				it.icon = b
 			} else if img := winapi.FileIcon(e, 64); img != nil {
-				it.icon = ui.NewBitmap(trimIcon(img))
+				it.icon = ui.NewBitmap(trimShellIcon(img))
 				sw.fileIcons[e] = it.icon
 			} else {
 				sw.fileIcons[e] = nil
@@ -961,21 +963,56 @@ func (sw *settingsWindow) appItems(entries []string, tr *i18n.Strings) []appItem
 // when the list is empty or long.
 type appList struct { title string; tip *tip; entries []string; empty string; has func(exe string) bool; add func(exe string); remove func(entry string) }
 func (sw *settingsWindow) apps(c *ui.Context, f form, tr *i18n.Strings, l appList) {
-	t := f.t
-	add := func() { ui.MenuButton(c, tr.AddCompanion, func(m *ui.Menu) {
-		for _, g := range sw.running() { if exe := g.front().Exe; exe != "" && !l.has(exe) && m.Item(g.name).Chosen() { l.add(exe); sw.apply() } }
-		m.Separator(); if m.Item(tr.Browse).Chosen() { sw.browse(tr, l.add) }
-	}) }
 	f.group(c, l.title, l.tip, func() {
-		items := sw.appItems(l.entries, tr)
-		if len(items) == 0 { ui.Text(c, l.empty).FontSize(12).TextColor(t.TextMuted).Padding(14, rowPadX) }
-		for _, it := range items { ui.Row(c).Key(it.entry).Padding(7, rowPadX).Gap(10).AlignItems(ui.Center).Children(func() {
-			if it.icon != nil { ui.Image(c, it.icon).Size(24, 24) } else { ui.Box(c).Size(24, 24).Center().Children(func() { ui.Icon(c, appIcon).FontSize(20).TextColor(t.TextMuted) }) }
-			ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() { ui.Text(c, it.name).SingleLine(); ui.Text(c, it.detail).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(it.detail) })
+		sw.appListRows(c, f, tr, l)
+	}, sw.appListAdd(c, tr, l))
+}
+
+func (sw *settingsWindow) appListAdd(c *ui.Context, tr *i18n.Strings, l appList) func() {
+	return func() {
+		ui.MenuButton(c, tr.AddCompanion, func(m *ui.Menu) {
+			for _, g := range sw.running() {
+				if exe := g.front().Exe; exe != "" && !l.has(exe) && m.Item(g.name).Chosen() {
+					l.add(exe)
+					sw.apply()
+				}
+			}
+			m.Separator()
+			if m.Item(tr.Browse).Chosen() {
+				sw.browse(tr, l.add)
+			}
+		})
+	}
+}
+
+func (sw *settingsWindow) appListRows(c *ui.Context, f form, tr *i18n.Strings, l appList) {
+	t := f.t
+	items := sw.appItems(l.entries, tr)
+	if len(items) == 0 {
+		ui.Text(c, l.empty).FontSize(12).TextColor(t.TextMuted).Padding(14, rowPadX)
+	}
+	for _, it := range items {
+		ui.Row(c).Key(it.entry).Padding(7, rowPadX).Gap(10).AlignItems(ui.Center).Children(func() {
+			if it.icon != nil {
+				ui.Image(c, it.icon).Size(24, 24)
+			} else {
+				ui.Box(c).Size(24, 24).Center().Children(func() {
+					ui.Icon(c, appIcon).FontSize(20).TextColor(t.TextMuted)
+				})
+			}
+			ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+				ui.Text(c, it.name).SingleLine()
+				ui.Text(c, it.detail).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(it.detail)
+			})
 			c.Key(it.entry)
-			if ui.Button(c, "").Label(tr.Remove).Tooltip(tr.Remove).Children(func() { ui.Icon(c, removeIcon).FontSize(14) }).Clicked() { l.remove(it.entry); sw.apply() }
-		}) }
-	}, add)
+			if ui.Button(c, "").Label(tr.Remove).Tooltip(tr.Remove).Children(func() {
+				ui.Icon(c, removeIcon).FontSize(14)
+			}).Clicked() {
+				l.remove(it.entry)
+				sw.apply()
+			}
+		})
+	}
 }
 func (sw *settingsWindow) companionsPane(c *ui.Context, f form, tr *i18n.Strings) {
 	sw.apps(c, f, tr, appList{title: tr.CompanionLabel, tip: &tip{lead: tr.CompanionTip}, entries: sw.s.Companions, empty: tr.CompanionsEmpty, has: sw.s.Companion,

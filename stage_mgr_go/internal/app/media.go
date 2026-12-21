@@ -532,7 +532,7 @@ func (m *media) icon(w catalog.Window) *ui.Bitmap {
 	if img==nil { img=winapi.WindowIcon(w.HWND) }
 	var b *ui.Bitmap
 	if img!=nil {
-		trimmed:=trimIcon(img)
+		trimmed:=trimShellIcon(img)
 		b=ui.NewBitmap(trimmed)
 		m.iconShadows[key]=ui.NewBitmap(iconShadow(trimmed))
 	}

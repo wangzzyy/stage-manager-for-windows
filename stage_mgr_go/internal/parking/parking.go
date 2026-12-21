@@ -862,6 +862,23 @@ func (s *Service) RestoreAll() {
 		} else {
 		}
 	}
+	// A parked owner can open a new dialog after shutdown starts. Such a
+	// window was not in the parking journal snapshot, but Windows may place it
+	// beside the owner's still-parked HWND. Bring these late-owned windows
+	// along using the same owner-relative offset as UnparkUnder.
+	for h, p := range s.parked {
+		if p.Owner != 0 || !winapi.IsWindow(h) {
+			continue
+		}
+		home := onDesktop(p.Home)
+		dx, dy := home.Left-p.Spot.X, home.Top-p.Spot.Y
+		for _, owned := range catalog.OwnedWindows(h) {
+			if !winapi.IsWindow(owned) || !winapi.MostlyOffscreen(winapi.WindowRect(owned)) {
+				continue
+			}
+			s.sendHome(owned, reachable(winapi.WindowRect(owned).Offset(dx, dy)))
+		}
+	}
 	s.parked = map[winapi.HWND]parked{}
 	s.restoreOnly = pending
 	clear(s.lifted)

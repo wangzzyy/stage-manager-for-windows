@@ -612,6 +612,19 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		}
 	case winapi.EventSystemMoveSizeEnd:
 		a.windowMoved(h)
+		if a.settings.Mode == settings.Floating {
+			// A native window drag can change the real HWND stacking order
+			// without changing the strip's cached desired z-order. Refresh
+			// coverage and invalidate that cache so the next pointer poll can
+			// raise the strip over an exposed part without requiring a click.
+			a.updateCovered()
+			for _, d := range a.displays {
+				if d.strip != nil {
+					d.strip.zOrderKnown = false
+					d.strip.syncZOrder()
+				}
+			}
+		}
 	case winapi.EventObjectLocationChange:
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()

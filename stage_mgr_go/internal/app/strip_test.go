@@ -46,3 +46,27 @@ func TestCoveredAutoHideShouldLockZOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestCoveredAutoHideShouldKeepShown(t *testing.T) {
+	tests := []struct {
+		name         string
+		fullyCovered bool
+		switching    bool
+		inStrip      bool
+		wantShown    bool
+		want         bool
+	}{
+		{name: "wait for stage flights", fullyCovered: true, switching: true, want: true},
+		{name: "hover keeps it shown", fullyCovered: true, inStrip: true, want: true},
+		{name: "start hiding after flights and pointer leave", fullyCovered: true, want: false},
+		{name: "partial coverage keeps prior decision", switching: true, want: false},
+		{name: "existing reason to show remains", wantShown: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldKeepShown(tt.fullyCovered, tt.switching, tt.inStrip, tt.wantShown); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldKeepShown() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

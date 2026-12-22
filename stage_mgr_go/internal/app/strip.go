@@ -365,6 +365,12 @@ func (s *strip) placeThumbOverlay() {
 // always stay above it.
 // coveredAutoHideShouldLockZOrder starts a temporary z-order lock only
 // when a fully covered, currently shown strip is actually beginning to hide.
+// coveredAutoHideShouldKeepShown defers a fully covered strip's hide
+// decision until stage flights finish, and keeps it open while hovered.
+func coveredAutoHideShouldKeepShown(fullyCovered, switching, inStrip, wantShown bool) bool {
+	return wantShown || fullyCovered && (switching || inStrip)
+}
+
 func coveredAutoHideShouldLockZOrder(fullyCovered, shown, wantShown bool) bool {
 	return fullyCovered && shown && !wantShown
 }
@@ -381,10 +387,8 @@ func (s *strip) zOrder() winapi.HWND {
 	if s.switching {
 		return winapi.HwndTopmost
 	}
-	// Once a fully covered strip has been revealed from the screen edge,
-	// keep it topmost for the whole reveal lifetime. In particular, do not
-	// let the covered-sidebar policy lower it while the slide-out is running;
-	// poll clears edgeRevealZOrder only after the final frame has settled.
+	// A fully covered strip keeps this temporary topmost lock from its
+	// edge reveal or auto-hide request until the slide-out's final frame.
 	if s.edgeRevealZOrder && !s.away {
 		return winapi.HwndTopmost
 	}
@@ -718,9 +722,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 				// A stage's card flights must finish before a fully covered
 				// strip starts sliding away. Hover also keeps it shown, so the
 				// pointer remains the owner of its resting z-order.
-				if fullyCovered && (s.switching || inStrip) {
-					want = true
-				}
+				want = coveredAutoHideShouldKeepShown(fullyCovered, s.switching, inStrip, want)
 			} else if s.shown {
 				// A partly exposed strip remains visible underneath the
 				// covering window, so its uncovered area can still be hovered.

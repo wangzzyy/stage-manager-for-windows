@@ -402,8 +402,8 @@ func coveredStripShouldStayShown(hideWhenCovered, shown bool) bool {
 
 // cardRestoreZOrderLock may acquire a lock for a qualifying restore, but
 // must not clear a lock already protecting an in-progress slide-out.
-func cardRestoreZOrderLock(locked, floating, covered, fullyCovered bool) bool {
-	return locked || cardRestoreShouldLockZOrder(floating, covered, fullyCovered)
+func cardRestoreZOrderLock(locked, floating, hideWhenCovered, covered, fullyCovered bool) bool {
+	return locked || cardRestoreShouldLockZOrder(floating, hideWhenCovered, covered, fullyCovered)
 }
 
 func (s *strip) zOrder() winapi.HWND {

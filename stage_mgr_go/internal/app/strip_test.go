@@ -158,7 +158,7 @@ func TestCardRestoreZOrderLock(t *testing.T) {
 		{name: "acquire for floating auto-hide fully covered restore", floating: true, hideWhenCovered: true, covered: true, full: true, want: true},
 		{name: "do not acquire when covered auto-hide is disabled", floating: true, covered: true, full: true, want: false},
 		{name: "do not acquire for fixed restore", hideWhenCovered: true, covered: true, full: true, want: false},
-		{name: "do not acquire for partial coverage", floating: true, hideWhenCovered: true, covered: true, full: true, want: false},
+		{name: "do not acquire for partial coverage", floating: true, hideWhenCovered: true, covered: true, full: false, want: false},
 		{name: "preserve existing lock through partial coverage", locked: true, floating: true, covered: true, want: true},
 		{name: "preserve existing lock through fixed-mode restore until mode transition clears it", locked: true, covered: true, full: true, want: true},
 	}

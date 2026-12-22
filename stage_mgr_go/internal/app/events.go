@@ -32,6 +32,7 @@ func (a *App) hookEvents() {
 		[2]uint32{winapi.EventSystemMinimizeEnd, winapi.EventSystemMinimizeEnd},
 		[2]uint32{winapi.EventObjectCreate, winapi.EventObjectHide},
 		[2]uint32{winapi.EventObjectLocationChange, winapi.EventObjectNameChange},
+		[2]uint32{winapi.EventObjectStateChange, winapi.EventObjectStateChange},
 		[2]uint32{winapi.EventObjectCloaked, winapi.EventObjectUncloaked},
 	)
 	a.syncHooks()
@@ -623,6 +624,18 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 					d.strip.zOrderKnown = false
 					d.strip.syncZOrder()
 				}
+			}
+		}
+	case winapi.EventObjectStateChange:
+		// Maximize and restore can change the native window stack without
+		// ending a move/size loop. Reconcile only the strip on this window's
+		// display, using the same cached-Z-order invalidation as drag-end.
+		if a.settings.Mode == settings.Floating && winapi.Root(h) == h {
+			d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
+			if d != nil && d.strip != nil {
+				d.covered = a.covered(d)
+				d.strip.zOrderKnown = false
+				d.strip.syncZOrder()
 			}
 		}
 	case winapi.EventObjectLocationChange:

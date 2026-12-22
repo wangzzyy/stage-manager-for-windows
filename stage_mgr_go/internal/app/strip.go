@@ -390,8 +390,14 @@ func coveredAutoHideShouldReleaseZOrder(locked, fullyCovered, switching bool) bo
 // cardRestoreShouldLockZOrder is limited to the floating, fully-covered
 // auto-hide case. Fixed strips do not run the floating slide-out lifecycle,
 // and partially covered strips use the ordinary pointer/coverage policy.
-func cardRestoreShouldLockZOrder(floating, covered, fullyCovered bool) bool {
-	return floating && covered && fullyCovered
+func cardRestoreShouldLockZOrder(floating, hideWhenCovered, covered, fullyCovered bool) bool {
+	return floating && hideWhenCovered && covered && fullyCovered
+}
+
+// coveredStripShouldStayShown preserves a visible covered strip when the
+// covered-window auto-hide setting is disabled.
+func coveredStripShouldStayShown(hideWhenCovered, shown bool) bool {
+	return !hideWhenCovered && shown
 }
 
 // cardRestoreZOrderLock may acquire a lock for a qualifying restore, but
@@ -526,7 +532,8 @@ func (s *strip) keepVisibleForCardRestore() {
 	// animation. Setting it for fixed or partly covered strips creates a
 	// topmost lock with no matching slide-out completion to release it.
 	s.edgeRevealZOrder = cardRestoreZOrderLock(
-		s.edgeRevealZOrder, s.a.settings.Mode == settings.Floating, s.d.covered, s.fullyCovered(),
+		s.edgeRevealZOrder, s.a.settings.Mode == settings.Floating, s.a.settings.HideWhenCovered,
+		s.d.covered, s.fullyCovered(),
 	)
 	s.zOrderKnown = false
 	s.syncZOrder()
@@ -716,11 +723,10 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			s.overviewLowered = false
 		}
 		if edgeWake && s.d.covered && !s.a.settings.HideWhenCovered {
-			if fullyCovered {
-				s.edgeRevealZOrder = true
-			} else {
-				s.edgeRaise = true
-			}
+			// With covered auto-hide disabled, edge wake is only a temporary
+			// reveal; it must not acquire the slide-out z-order lock because
+			// this mode deliberately has no covered slide-out to release it.
+			s.edgeRaise = true
 		}
 		// Keep the strip above the covering window through the entire
 		// slide-out. view() marks away only after its final frame settles.
@@ -750,21 +756,17 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			s.edgeReveal = false
 		}
 		if s.d.covered {
-			if s.a.settings.HideWhenCovered || fullyCovered {
-				// A fully covered strip is normally slid out. Reaching the
-				// screen edge starts the same slide-in used by the original
-				// auto-hide path; leaving the strip lets it slide out again.
+			if s.a.settings.HideWhenCovered {
+				// Covered-window auto-hide is controlled by this setting.
+				// Reaching the screen edge starts the slide-in; leaving the
+				// strip lets it slide out again after any stage flights finish.
 				want = (s.edgeReveal && (edgeWake || inStrip)) ||
 					s.dragging || now.Before(s.holdUntil)
-				// A stage's card flights must finish before a fully covered
-				// strip starts sliding away. Hover also keeps it shown, so the
-				// pointer remains the owner of its resting z-order.
 				want = coveredAutoHideShouldKeepShown(fullyCovered, s.switching, inStrip, want)
-			} else if s.shown {
-				// A partly exposed strip remains visible underneath the
-				// covering window, so its uncovered area can still be hovered.
-				// Do not clear edgeReveal here: coverage can be transiently
-				// partial during a stage switch or card zoom.
+			} else if coveredStripShouldStayShown(s.a.settings.HideWhenCovered, s.shown) {
+				// With auto-hide disabled, coverage affects stacking only:
+				// keep an already visible strip in place beneath the covering
+				// window, including when the card band is fully covered.
 				want = true
 			}
 		}

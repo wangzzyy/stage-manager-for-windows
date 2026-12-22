@@ -1533,6 +1533,26 @@ func (a *App) applySettings(s settings.Settings) {
 			}
 		}
 	}
+	if old.HideWhenCovered && !s.HideWhenCovered {
+		for _, d := range a.displays {
+			if d.strip == nil {
+				continue
+			}
+			strip := d.strip
+			// Disabling covered auto-hide cancels a slide-out that was
+			// started solely by that policy. Reverse it before dropping the
+			// lock, otherwise the strip can finish hiding under the new
+			// setting and leave no visible strip to hover.
+			if strip.edgeRevealZOrder && strip.visible && !strip.away {
+				strip.lastInside = time.Now()
+				strip.setShown(true)
+			}
+			strip.edgeRevealZOrder = false
+			strip.edgeRaise = false
+			strip.zOrderKnown = false
+			strip.syncZOrder()
+		}
+	}
 	if old.Mode != s.Mode {
 		for _, d := range a.displays {
 			if d.strip == nil {

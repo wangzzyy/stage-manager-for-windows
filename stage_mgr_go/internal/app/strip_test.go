@@ -120,19 +120,21 @@ func TestCoveredAutoHideShouldReleaseZOrder(t *testing.T) {
 func TestCardRestoreShouldLockZOrder(t *testing.T) {
 	tests := []struct {
 		name         string
-		floating     bool
-		covered      bool
-		fullyCovered bool
-		want         bool
+		floating        bool
+		hideWhenCovered bool
+		covered         bool
+		fullyCovered    bool
+		want            bool
 	}{
-		{name: "floating fully covered strip", floating: true, covered: true, fullyCovered: true, want: true},
-		{name: "fixed fully covered strip", covered: true, fullyCovered: true, want: false},
-		{name: "floating partially covered strip", floating: true, covered: true, want: false},
-		{name: "floating uncovered strip", floating: true, want: false},
+		{name: "floating auto-hide fully covered strip", floating: true, hideWhenCovered: true, covered: true, fullyCovered: true, want: true},
+		{name: "floating fully covered with auto-hide disabled", floating: true, covered: true, fullyCovered: true, want: false},
+		{name: "fixed fully covered strip", hideWhenCovered: true, covered: true, fullyCovered: true, want: false},
+		{name: "floating partially covered strip", floating: true, hideWhenCovered: true, covered: true, want: false},
+		{name: "floating uncovered strip", floating: true, hideWhenCovered: true, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := cardRestoreShouldLockZOrder(tt.floating, tt.covered, tt.fullyCovered); got != tt.want {
+			if got := cardRestoreShouldLockZOrder(tt.floating, tt.hideWhenCovered, tt.covered, tt.fullyCovered); got != tt.want {
 				t.Fatalf("cardRestoreShouldLockZOrder() = %v, want %v", got, tt.want)
 			}
 		})
@@ -143,21 +145,43 @@ func TestCardRestoreZOrderLock(t *testing.T) {
 	tests := []struct {
 		name     string
 		locked   bool
-		floating bool
-		covered  bool
-		full     bool
-		want     bool
+		floating        bool
+		hideWhenCovered bool
+		covered         bool
+		full            bool
+		want            bool
 	}{
-		{name: "acquire for floating fully covered restore", floating: true, covered: true, full: true, want: true},
-		{name: "do not acquire for fixed restore", covered: true, full: true, want: false},
-		{name: "do not acquire for partial coverage", floating: true, covered: true, want: false},
+		{name: "acquire for floating auto-hide fully covered restore", floating: true, hideWhenCovered: true, covered: true, full: true, want: true},
+		{name: "do not acquire when covered auto-hide is disabled", floating: true, covered: true, full: true, want: false},
+		{name: "do not acquire for fixed restore", hideWhenCovered: true, covered: true, full: true, want: false},
+		{name: "do not acquire for partial coverage", floating: true, hideWhenCovered: true, covered: true, full: true, want: false},
 		{name: "preserve existing lock through partial coverage", locked: true, floating: true, covered: true, want: true},
 		{name: "preserve existing lock through fixed-mode restore until mode transition clears it", locked: true, covered: true, full: true, want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := cardRestoreZOrderLock(tt.locked, tt.floating, tt.covered, tt.full); got != tt.want {
+			if got := cardRestoreZOrderLock(tt.locked, tt.floating, tt.hideWhenCovered, tt.covered, tt.full); got != tt.want {
 				t.Fatalf("cardRestoreZOrderLock() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoveredStripShouldStayShown(t *testing.T) {
+	tests := []struct {
+		name            string
+		hideWhenCovered bool
+		shown           bool
+		want            bool
+	}{
+		{name: "disabled auto-hide keeps visible covered strip", shown: true, want: true},
+		{name: "enabled auto-hide may hide covered strip", hideWhenCovered: true, shown: true, want: false},
+		{name: "disabled auto-hide does not force a hidden strip open", shown: false, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredStripShouldStayShown(tt.hideWhenCovered, tt.shown); got != tt.want {
+				t.Fatalf("coveredStripShouldStayShown() = %v, want %v", got, tt.want)
 			}
 		})
 	}

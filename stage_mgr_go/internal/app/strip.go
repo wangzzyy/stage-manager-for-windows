@@ -436,7 +436,7 @@ func (s *strip) zOrder() winapi.HWND {
 	// With covered-sidebar auto-hide disabled, a partly covered strip stays
 	// below the covering window until the pointer reaches an exposed part.
 	// A fully covered strip instead follows the normal slide-out lifecycle.
-	if s.d.covered && !s.a.settings.HideWhenCovered && !s.wasFullyCovered && !s.pointerOnExposedStrip && !s.edgeRaise && !s.edgeRevealZOrder {
+	if s.d.covered && !s.a.settings.HideWhenCovered && !s.pointerOnExposedStrip && !s.edgeRaise && !s.edgeRevealZOrder {
 		return winapi.HwndBottom
 	}
 	// A floating strip stays topmost for its entire visible lifetime. Its
@@ -699,7 +699,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// A partially covered sidebar stays in place underneath the
 		// covering window. A fully covered one uses the original edge-reveal
 		// animation, without conflating its resting visibility with z-order.
-		fullyCovered := s.d.covered && s.fullyCovered()
+		fullyCovered := s.d.covered && !s.a.settings.HideWhenCovered && s.fullyCovered()
 		// The temporary lock belongs only to the fully-covered stage.
 		// Once a transition lands on a stage that is not fully covered,
 		// restore the normal pointer/coverage z-order policy. Keep the lock
@@ -732,10 +732,12 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			// sidebar again after an overview has lowered it.
 			s.overviewLowered = false
 		}
-		if edgeWake && s.d.covered && !fullyCovered && !s.a.settings.HideWhenCovered {
-			// A partly covered strip has no slide-out in this setting, so its
-			// edge wake is only a temporary reveal and uses edgeRaise.
-			s.edgeRaise = true
+		if edgeWake && s.d.covered && !s.a.settings.HideWhenCovered {
+			if fullyCovered {
+				s.edgeRevealZOrder = true
+			} else {
+				s.edgeRaise = true
+			}
 		}
 		// Keep the strip above the covering window through the entire
 		// slide-out. view() marks away only after its final frame settles.
@@ -827,7 +829,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// Determine exposure from the geometry of visible top-level windows,
 	// rather than WindowFromPoint: the strip is layered and click-through,
 	// which makes hit-test results dependent on its current z-order/styles.
-	eligibleExposedStrip := s.d.covered && !s.a.settings.HideWhenCovered && !s.wasFullyCovered && s.visible && s.shown && !s.d.inOverview && s.rect.Contains(cur)
+	eligibleExposedStrip := s.d.covered && !s.a.settings.HideWhenCovered && s.visible && s.shown && !s.d.inOverview && s.rect.Contains(cur)
 	// Once the pointer has entered an exposed part and raised the strip,
 	// latch that state for the whole time it remains inside the strip.
 	// Rechecking window coverage after raising would see the window behind

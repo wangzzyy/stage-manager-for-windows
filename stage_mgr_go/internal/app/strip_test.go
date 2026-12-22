@@ -70,6 +70,26 @@ func TestCoveredAutoHideShouldLockZOrder(t *testing.T) {
 	}
 }
 
+func TestCoveredAutoHideShouldHonorHold(t *testing.T) {
+	tests := []struct {
+		name            string
+		hideWhenCovered bool
+		fullyCovered    bool
+		want            bool
+	}{
+		{name: "enabled setting honors hold", hideWhenCovered: true, fullyCovered: true, want: true},
+		{name: "disabled fully covered starts hiding without hold", fullyCovered: true, want: false},
+		{name: "disabled partial coverage keeps normal hold", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldHonorHold(tt.hideWhenCovered, tt.fullyCovered); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldHonorHold() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCoveredAutoHideShouldKeepShown(t *testing.T) {
 	tests := []struct {
 		name         string

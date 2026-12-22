@@ -377,6 +377,13 @@ func coveredAutoHideApplies(hideWhenCovered, fullyCovered bool) bool {
 	return hideWhenCovered || fullyCovered
 }
 
+// A fully covered strip with the setting disabled must begin sliding out
+// as soon as the pointer leaves. The regular hold timer remains in effect
+// for the enabled policy and for partially covered strips.
+func coveredAutoHideShouldHonorHold(hideWhenCovered, fullyCovered bool) bool {
+	return hideWhenCovered || !fullyCovered
+}
+
 // coveredAutoHideShouldLatchDuringFlight hands the z-order lock across
 // the exact tick when stage flights finish and switching releases its lock.
 func coveredAutoHideShouldLatchDuringFlight(autoHideCovered, fullyCovered, switching, shown, inStrip bool) bool {
@@ -761,8 +768,10 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			if coveredAutoHideApplies(s.a.settings.HideWhenCovered, fullyCovered) {
 				// The setting enables auto-hide for any overlap. With it off,
 				// only complete coverage uses this same slide-out/reveal path.
-				want = (s.edgeReveal && (edgeWake || inStrip)) ||
-					s.dragging || now.Before(s.holdUntil)
+				want = (s.edgeReveal && (edgeWake || inStrip)) || s.dragging
+				if coveredAutoHideShouldHonorHold(s.a.settings.HideWhenCovered, fullyCovered) && now.Before(s.holdUntil) {
+					want = true
+				}
 				want = coveredAutoHideShouldKeepShown(fullyCovered, s.switching, inStrip, want)
 			} else if s.shown {
 				// A partly exposed strip remains visible beneath the covering

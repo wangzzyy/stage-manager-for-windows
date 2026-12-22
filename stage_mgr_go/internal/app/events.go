@@ -627,16 +627,11 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			}
 		}
 	case winapi.EventObjectStateChange:
-		// Maximize and restore can change the native window stack without
-		// ending a move/size loop. Reconcile only the strip on this window's
-		// display, using the same cached-Z-order invalidation as drag-end.
-		if a.settings.Mode == settings.Floating && winapi.Root(h) == h {
-			d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
-			if d != nil && d.strip != nil {
-				d.covered = a.covered(d)
-				d.strip.zOrderKnown = false
-				d.strip.syncZOrder()
-			}
+		// Maximize can change the native window stack before its final
+		// geometry notification. Refresh this display using the same
+		// cached-Z-order invalidation as drag-end.
+		if a.settings.Mode == settings.Floating {
+			a.refreshStripZOrderForWindow(h)
 		}
 	case winapi.EventObjectLocationChange:
 		if a.drag != nil && h == a.drag.h {
@@ -706,8 +701,17 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		}
 		// Moves of parked windows are ours. Others only matter for whether
 		// a floating strip is covered.
-		if !a.park.IsParked(h) && a.settings.Mode == settings.Floating && a.coverTimer == nil && winapi.Root(h) == h {
-			a.coverTimer = after(50*time.Millisecond, a.updateCovered)
+		if !a.park.IsParked(h) && a.settings.Mode == settings.Floating && winapi.Root(h) == h {
+			// Restore may report LOCATIONCHANGE after STATECHANGE. Debounce
+			// to the final restored geometry, then reconcile the affected
+			// display's coverage and native stacking order.
+			if a.coverTimer != nil {
+				a.coverTimer.Stop()
+			}
+			a.coverTimer = after(50*time.Millisecond, func() {
+				a.coverTimer = nil
+				a.refreshStripZOrderForWindow(h)
+			})
 		}
 		return
 	}
@@ -727,6 +731,22 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 
 func (a *App) isListed(h winapi.HWND) bool {
 	return slices.ContainsFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+}
+
+func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
+	if a.quitting || !winapi.IsWindow(h) || winapi.Root(h) != h {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
+	if d == nil || d.strip == nil {
+		return
+	}
+	if covered := a.covered(d); covered != d.covered {
+		d.covered = covered
+		a.redraw()
+	}
+	d.strip.zOrderKnown = false
+	d.strip.syncZOrder()
 }
 
 func (a *App) updateCovered() {

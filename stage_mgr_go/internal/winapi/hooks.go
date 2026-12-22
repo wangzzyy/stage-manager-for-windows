@@ -22,6 +22,7 @@ const (
 	EventObjectHide           = 0x8003
 	EventObjectLocationChange = 0x800B
 	EventObjectNameChange     = 0x800C
+	EventObjectStateChange    = 0x800A
 	EventObjectCloaked        = 0x8017
 	EventObjectUncloaked      = 0x8018
 

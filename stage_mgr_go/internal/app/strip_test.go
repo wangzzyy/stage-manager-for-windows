@@ -70,3 +70,27 @@ func TestCoveredAutoHideShouldKeepShown(t *testing.T) {
 		})
 	}
 }
+
+func TestCoveredAutoHideShouldLatchDuringFlight(t *testing.T) {
+	tests := []struct {
+		name         string
+		fullyCovered bool
+		switching    bool
+		shown        bool
+		inStrip      bool
+		want         bool
+	}{
+		{name: "latch before flight handoff", fullyCovered: true, switching: true, shown: true, want: true},
+		{name: "pointer over strip does not latch auto-hide", fullyCovered: true, switching: true, shown: true, inStrip: true, want: false},
+		{name: "not fully covered", switching: true, shown: true, want: false},
+		{name: "not switching", fullyCovered: true, shown: true, want: false},
+		{name: "not shown", fullyCovered: true, switching: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldLatchDuringFlight(tt.fullyCovered, tt.switching, tt.shown, tt.inStrip); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldLatchDuringFlight() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

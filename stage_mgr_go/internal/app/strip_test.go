@@ -116,3 +116,25 @@ func TestCoveredAutoHideShouldReleaseZOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestCardRestoreShouldLockZOrder(t *testing.T) {
+	tests := []struct {
+		name         string
+		floating     bool
+		covered      bool
+		fullyCovered bool
+		want         bool
+	}{
+		{name: "floating fully covered strip", floating: true, covered: true, fullyCovered: true, want: true},
+		{name: "fixed fully covered strip", covered: true, fullyCovered: true, want: false},
+		{name: "floating partially covered strip", floating: true, covered: true, want: false},
+		{name: "floating uncovered strip", floating: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cardRestoreShouldLockZOrder(tt.floating, tt.covered, tt.fullyCovered); got != tt.want {
+				t.Fatalf("cardRestoreShouldLockZOrder() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

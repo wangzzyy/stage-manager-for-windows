@@ -20,9 +20,9 @@ const (
 	EventObjectDestroy        = 0x8001
 	EventObjectShow           = 0x8002
 	EventObjectHide           = 0x8003
+	EventObjectStateChange    = 0x800A
 	EventObjectLocationChange = 0x800B
 	EventObjectNameChange     = 0x800C
-	EventObjectStateChange    = 0x800A
 	EventObjectCloaked        = 0x8017
 	EventObjectUncloaked      = 0x8018
 

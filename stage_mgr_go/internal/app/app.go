@@ -1543,7 +1543,7 @@ func (a *App) applySettings(s settings.Settings) {
 			// started solely by that policy. Reverse it before dropping the
 			// lock, otherwise the strip can finish hiding under the new
 			// setting and leave no visible strip to hover.
-			if strip.edgeRevealZOrder && strip.visible && !strip.away {
+			if strip.d.covered && strip.visible && !strip.away {
 				strip.lastInside = time.Now()
 				strip.setShown(true)
 			}

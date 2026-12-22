@@ -27,20 +27,22 @@ func TestEdgeWakeAllowed(t *testing.T) {
 func TestCoveredAutoHideShouldLockZOrder(t *testing.T) {
 	tests := []struct {
 		name         string
-		fullyCovered bool
-		shown        bool
-		wantShown    bool
-		want         bool
+		hideWhenCovered bool
+		fullyCovered    bool
+		shown           bool
+		wantShown       bool
+		want            bool
 	}{
-		{name: "fully covered strip begins hiding", fullyCovered: true, shown: true, wantShown: false, want: true},
-		{name: "keep lock off during flight while shown", fullyCovered: true, shown: true, wantShown: true, want: false},
-		{name: "hover keeps strip shown", fullyCovered: true, shown: true, wantShown: true, want: false},
-		{name: "partially covered behavior unchanged", fullyCovered: false, shown: true, wantShown: false, want: false},
-		{name: "already hidden strip needs no new lock", fullyCovered: true, shown: false, wantShown: false, want: false},
+		{name: "fully covered strip begins hiding", hideWhenCovered: true, fullyCovered: true, shown: true, wantShown: false, want: true},
+		{name: "disabled setting never acquires hide lock", fullyCovered: true, shown: true, wantShown: false, want: false},
+		{name: "keep lock off during flight while shown", hideWhenCovered: true, fullyCovered: true, shown: true, wantShown: true, want: false},
+		{name: "hover keeps strip shown", hideWhenCovered: true, fullyCovered: true, shown: true, wantShown: true, want: false},
+		{name: "partially covered behavior unchanged", hideWhenCovered: true, fullyCovered: false, shown: true, wantShown: false, want: false},
+		{name: "already hidden strip needs no new lock", hideWhenCovered: true, fullyCovered: true, shown: false, wantShown: false, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := coveredAutoHideShouldLockZOrder(tt.fullyCovered, tt.shown, tt.wantShown); got != tt.want {
+			if got := coveredAutoHideShouldLockZOrder(tt.hideWhenCovered, tt.fullyCovered, tt.shown, tt.wantShown); got != tt.want {
 				t.Fatalf("coveredAutoHideShouldLockZOrder() = %v, want %v", got, tt.want)
 			}
 		})
@@ -74,21 +76,23 @@ func TestCoveredAutoHideShouldKeepShown(t *testing.T) {
 func TestCoveredAutoHideShouldLatchDuringFlight(t *testing.T) {
 	tests := []struct {
 		name         string
-		fullyCovered bool
-		switching    bool
-		shown        bool
-		inStrip      bool
-		want         bool
+		hideWhenCovered bool
+		fullyCovered    bool
+		switching       bool
+		shown           bool
+		inStrip         bool
+		want            bool
 	}{
-		{name: "latch before flight handoff", fullyCovered: true, switching: true, shown: true, want: true},
-		{name: "pointer over strip does not latch auto-hide", fullyCovered: true, switching: true, shown: true, inStrip: true, want: false},
-		{name: "not fully covered", switching: true, shown: true, want: false},
-		{name: "not switching", fullyCovered: true, shown: true, want: false},
-		{name: "not shown", fullyCovered: true, switching: true, want: false},
+		{name: "latch before flight handoff", hideWhenCovered: true, fullyCovered: true, switching: true, shown: true, want: true},
+		{name: "disabled setting never latches flight lock", fullyCovered: true, switching: true, shown: true, want: false},
+		{name: "pointer over strip does not latch auto-hide", hideWhenCovered: true, fullyCovered: true, switching: true, shown: true, inStrip: true, want: false},
+		{name: "not fully covered", hideWhenCovered: true, switching: true, shown: true, want: false},
+		{name: "not switching", hideWhenCovered: true, fullyCovered: true, shown: true, want: false},
+		{name: "not shown", hideWhenCovered: true, fullyCovered: true, switching: true, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := coveredAutoHideShouldLatchDuringFlight(tt.fullyCovered, tt.switching, tt.shown, tt.inStrip); got != tt.want {
+			if got := coveredAutoHideShouldLatchDuringFlight(tt.hideWhenCovered, tt.fullyCovered, tt.switching, tt.shown, tt.inStrip); got != tt.want {
 				t.Fatalf("coveredAutoHideShouldLatchDuringFlight() = %v, want %v", got, tt.want)
 			}
 		})

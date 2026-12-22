@@ -373,12 +373,12 @@ func coveredAutoHideShouldKeepShown(fullyCovered, switching, inStrip, wantShown 
 
 // coveredAutoHideShouldLatchDuringFlight hands the z-order lock across
 // the exact tick when stage flights finish and switching releases its lock.
-func coveredAutoHideShouldLatchDuringFlight(fullyCovered, switching, shown, inStrip bool) bool {
-	return fullyCovered && switching && shown && !inStrip
+func coveredAutoHideShouldLatchDuringFlight(hideWhenCovered, fullyCovered, switching, shown, inStrip bool) bool {
+	return hideWhenCovered && fullyCovered && switching && shown && !inStrip
 }
 
-func coveredAutoHideShouldLockZOrder(fullyCovered, shown, wantShown bool) bool {
-	return fullyCovered && shown && !wantShown
+func coveredAutoHideShouldLockZOrder(hideWhenCovered, fullyCovered, shown, wantShown bool) bool {
+	return hideWhenCovered && fullyCovered && shown && !wantShown
 }
 
 // coveredAutoHideShouldReleaseZOrder drops the fully-covered-only lock when
@@ -775,8 +775,8 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// slide-out frame. The flight lock (switching) is released only
 		// after flights finish, so this lock then carries the z-order through
 		// the sidebar's own shrink animation.
-		if coveredAutoHideShouldLockZOrder(fullyCovered, s.shown, want) ||
-			coveredAutoHideShouldLatchDuringFlight(fullyCovered, s.switching, s.shown, inStrip) {
+		if coveredAutoHideShouldLockZOrder(s.a.settings.HideWhenCovered, fullyCovered, s.shown, want) ||
+			coveredAutoHideShouldLatchDuringFlight(s.a.settings.HideWhenCovered, fullyCovered, s.switching, s.shown, inStrip) {
 			s.edgeRevealZOrder = true
 		}
 		s.setShown(want)

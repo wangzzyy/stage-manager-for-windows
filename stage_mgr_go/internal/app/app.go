@@ -1533,6 +1533,23 @@ func (a *App) applySettings(s settings.Settings) {
 			}
 		}
 	}
+	if old.Mode != s.Mode {
+		for _, d := range a.displays {
+			if d.strip == nil {
+				continue
+			}
+			// Floating-only coverage/reveal state must not survive into Fixed
+			// mode (or be reused stale when switching back to Floating).
+			d.strip.edgeRevealZOrder = false
+			d.strip.edgeRaise = false
+			d.strip.edgeReveal = false
+			d.strip.edgeSince = time.Time{}
+			d.strip.coverageKnown = false
+			d.strip.wasFullyCovered = false
+			d.strip.zOrderKnown = false
+			d.strip.syncZOrder()
+		}
+	}
 	if old.Mode != s.Mode || old.Width != s.Width {
 		for _, d := range a.displays {
 			if d.strip != nil {

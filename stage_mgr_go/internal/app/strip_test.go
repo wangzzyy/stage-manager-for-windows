@@ -138,3 +138,27 @@ func TestCardRestoreShouldLockZOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestCardRestoreZOrderLock(t *testing.T) {
+	tests := []struct {
+		name     string
+		locked   bool
+		floating bool
+		covered  bool
+		full     bool
+		want     bool
+	}{
+		{name: "acquire for floating fully covered restore", floating: true, covered: true, full: true, want: true},
+		{name: "do not acquire for fixed restore", covered: true, full: true, want: false},
+		{name: "do not acquire for partial coverage", floating: true, covered: true, want: false},
+		{name: "preserve existing lock through partial coverage", locked: true, floating: true, covered: true, want: true},
+		{name: "preserve existing lock through fixed-mode restore until mode transition clears it", locked: true, covered: true, full: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cardRestoreZOrderLock(tt.locked, tt.floating, tt.covered, tt.full); got != tt.want {
+				t.Fatalf("cardRestoreZOrderLock() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

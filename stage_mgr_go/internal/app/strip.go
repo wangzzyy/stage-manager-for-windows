@@ -394,6 +394,12 @@ func cardRestoreShouldLockZOrder(floating, covered, fullyCovered bool) bool {
 	return floating && covered && fullyCovered
 }
 
+// cardRestoreZOrderLock may acquire a lock for a qualifying restore, but
+// must not clear a lock already protecting an in-progress slide-out.
+func cardRestoreZOrderLock(locked, floating, covered, fullyCovered bool) bool {
+	return locked || cardRestoreShouldLockZOrder(floating, covered, fullyCovered)
+}
+
 func (s *strip) zOrder() winapi.HWND {
 	// During overview closing, the strip must stay below the stage windows
 	// and their shrink animation, regardless of pointer or coverage changes.
@@ -519,8 +525,8 @@ func (s *strip) keepVisibleForCardRestore() {
 	// This latch is consumed by the floating fully-covered auto-hide
 	// animation. Setting it for fixed or partly covered strips creates a
 	// topmost lock with no matching slide-out completion to release it.
-	s.edgeRevealZOrder = cardRestoreShouldLockZOrder(
-		s.a.settings.Mode == settings.Floating, s.d.covered, s.fullyCovered(),
+	s.edgeRevealZOrder = cardRestoreZOrderLock(
+		s.edgeRevealZOrder, s.a.settings.Mode == settings.Floating, s.d.covered, s.fullyCovered(),
 	)
 	s.zOrderKnown = false
 	s.syncZOrder()

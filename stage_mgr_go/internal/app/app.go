@@ -1539,15 +1539,17 @@ func (a *App) applySettings(s settings.Settings) {
 				continue
 			}
 			strip := d.strip
-			// Disabling covered auto-hide cancels a slide-out that was
-			// started solely by that policy. Reverse it before dropping the
-			// lock, otherwise the strip can finish hiding under the new
-			// setting and leave no visible strip to hover.
-			if strip.d.covered && strip.visible && !strip.away {
+			// After disabling the setting, partial coverage no longer hides
+			// the strip. Fully covered strips still use the original
+			// auto-hide branch, so do not cancel their slide-out or its lock.
+			fullyCovered := strip.d.covered && strip.fullyCovered()
+			if strip.d.covered && !fullyCovered && strip.visible && !strip.away {
 				strip.lastInside = time.Now()
 				strip.setShown(true)
 			}
-			strip.edgeRevealZOrder = false
+			if !fullyCovered {
+				strip.edgeRevealZOrder = false
+			}
 			strip.edgeRaise = false
 			strip.zOrderKnown = false
 			strip.syncZOrder()

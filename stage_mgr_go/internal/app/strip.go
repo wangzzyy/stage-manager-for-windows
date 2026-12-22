@@ -381,6 +381,12 @@ func coveredAutoHideShouldLockZOrder(fullyCovered, shown, wantShown bool) bool {
 	return fullyCovered && shown && !wantShown
 }
 
+// coveredAutoHideShouldReleaseZOrder drops the fully-covered-only lock when
+// the new stage is no longer fully covered, but preserves it during flights.
+func coveredAutoHideShouldReleaseZOrder(locked, fullyCovered, switching bool) bool {
+	return locked && !fullyCovered && !switching
+}
+
 func (s *strip) zOrder() winapi.HWND {
 	// During overview closing, the strip must stay below the stage windows
 	// and their shrink animation, regardless of pointer or coverage changes.
@@ -659,6 +665,13 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// covering window. A fully covered one uses the original edge-reveal
 		// animation, without conflating its resting visibility with z-order.
 		fullyCovered := s.d.covered && s.fullyCovered()
+		// The temporary lock belongs only to the fully-covered stage.
+		// Once a transition lands on a stage that is not fully covered,
+		// restore the normal pointer/coverage z-order policy. Keep the lock
+		// until switching ends so card flights cannot expose the strip.
+		if coveredAutoHideShouldReleaseZOrder(s.edgeRevealZOrder, fullyCovered, s.switching) {
+			s.edgeRevealZOrder = false
+		}
 		// With covered-sidebar auto-hide disabled, a hidden sidebar should
 		// animate in on startup, and again when a fully covering window
 		// moves away enough to expose part of the sidebar. Start the normal

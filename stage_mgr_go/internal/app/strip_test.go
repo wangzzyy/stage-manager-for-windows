@@ -94,3 +94,25 @@ func TestCoveredAutoHideShouldLatchDuringFlight(t *testing.T) {
 		})
 	}
 }
+
+func TestCoveredAutoHideShouldReleaseZOrder(t *testing.T) {
+	tests := []struct {
+		name         string
+		locked       bool
+		fullyCovered bool
+		switching    bool
+		want         bool
+	}{
+		{name: "release after landing on non-fully-covered stage", locked: true, want: true},
+		{name: "keep lock while fully covered", locked: true, fullyCovered: true, want: false},
+		{name: "keep lock until flight handoff finishes", locked: true, switching: true, want: false},
+		{name: "no lock to release", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldReleaseZOrder(tt.locked, tt.fullyCovered, tt.switching); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldReleaseZOrder() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

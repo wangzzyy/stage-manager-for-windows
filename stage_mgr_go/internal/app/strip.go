@@ -60,7 +60,7 @@ type strip struct {
 	pointerOnExposedStrip bool // the pointer is over an uncovered part of the visible strip
 	edgeRaise bool // the screen edge explicitly revealed a partly covered sidebar
 	edgeReveal bool // the strip was explicitly revealed from the screen edge while covered
-	edgeRevealZOrder bool // keep the strip above the covering window until its slide-out finishes
+	edgeRevealZOrder bool // temporary covered-strip lock, released after its slide-out finishes
 	overviewClosing bool // keep the strip below stage windows throughout overview's closing animation
 	overviewLowered bool // keep it below the stage after overview closes, until the user reveals it
 	switching      bool // a stage transition is in progress
@@ -363,6 +363,12 @@ func (s *strip) placeThumbOverlay() {
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises
 // above them only while the pointer is over its band; full-screen apps
 // always stay above it.
+// coveredAutoHideShouldLockZOrder starts a temporary z-order lock only
+// when a fully covered, currently shown strip is actually beginning to hide.
+func coveredAutoHideShouldLockZOrder(fullyCovered, shown, wantShown bool) bool {
+	return fullyCovered && shown && !wantShown
+}
+
 func (s *strip) zOrder() winapi.HWND {
 	// During overview closing, the strip must stay below the stage windows
 	// and their shrink animation, regardless of pointer or coverage changes.
@@ -642,7 +648,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// A partially covered sidebar stays in place underneath the
 		// covering window. A fully covered one uses the original edge-reveal
 		// animation, without conflating its resting visibility with z-order.
-		fullyCovered := s.d.covered && !s.a.settings.HideWhenCovered && s.fullyCovered()
+		fullyCovered := s.d.covered && s.fullyCovered()
 		// With covered-sidebar auto-hide disabled, a hidden sidebar should
 		// animate in on startup, and again when a fully covering window
 		// moves away enough to expose part of the sidebar. Start the normal
@@ -709,6 +715,12 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 				// auto-hide path; leaving the strip lets it slide out again.
 				want = (s.edgeReveal && (edgeWake || inStrip)) ||
 					s.dragging || now.Before(s.holdUntil)
+				// A stage's card flights must finish before a fully covered
+				// strip starts sliding away. Hover also keeps it shown, so the
+				// pointer remains the owner of its resting z-order.
+				if fullyCovered && (s.switching || inStrip) {
+					want = true
+				}
 			} else if s.shown {
 				// A partly exposed strip remains visible underneath the
 				// covering window, so its uncovered area can still be hovered.
@@ -716,6 +728,14 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 				// partial during a stage switch or card zoom.
 				want = true
 			}
+		}
+		// Once a fully covered strip is asked to slide out, keep it above
+		// the covering stage window until the renderer confirms the final
+		// slide-out frame. The flight lock (switching) is released only
+		// after flights finish, so this lock then carries the z-order through
+		// the sidebar's own shrink animation.
+		if coveredAutoHideShouldLockZOrder(fullyCovered, s.shown, want) {
+			s.edgeRevealZOrder = true
 		}
 		s.setShown(want)
 		// The window hides only once the slide has stopped. Hidden while

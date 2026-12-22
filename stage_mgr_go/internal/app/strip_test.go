@@ -23,3 +23,26 @@ func TestEdgeWakeAllowed(t *testing.T) {
 		})
 	}
 }
+
+func TestCoveredAutoHideShouldLockZOrder(t *testing.T) {
+	tests := []struct {
+		name         string
+		fullyCovered bool
+		shown        bool
+		wantShown    bool
+		want         bool
+	}{
+		{name: "fully covered strip begins hiding", fullyCovered: true, shown: true, wantShown: false, want: true},
+		{name: "keep lock off during flight while shown", fullyCovered: true, shown: true, wantShown: true, want: false},
+		{name: "hover keeps strip shown", fullyCovered: true, shown: true, wantShown: true, want: false},
+		{name: "partially covered behavior unchanged", fullyCovered: false, shown: true, wantShown: false, want: false},
+		{name: "already hidden strip needs no new lock", fullyCovered: true, shown: false, wantShown: false, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldLockZOrder(tt.fullyCovered, tt.shown, tt.wantShown); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldLockZOrder() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

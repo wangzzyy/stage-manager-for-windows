@@ -154,8 +154,8 @@ var settingsIcons = []*ui.SVG{
 	lineIcon(`<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>`),
 	lineIcon(`<path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/><rect x="9" y="9" width="12" height="12" rx="2"/>`),
 	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>`),
-	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/>`),
 	lineIcon(`<path d="M6 7h12l2 10H4L6 7Z"/><path d="M8 11h4M10 9v4M16 11h.01M18 14h.01"/>`),
+	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/>`),
 }
 
 // The panes' indexes in settingsIcons. The overview's has its own pane, as

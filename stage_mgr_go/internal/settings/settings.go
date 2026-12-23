@@ -451,14 +451,39 @@ func (s Settings) WithExcluded(exe string, on bool) Settings {
 	return s.Normalize()
 }
 
-// GameExe reports whether an executable is explicitly configured as a fullscreen game.
-func (s Settings) GameExe(exe string) bool { return exe != "" && slices.ContainsFunc(s.Games, func(e string) bool { return CompanionMatches(e, exe) }) }
+// GameExe reports whether exe belongs to an explicitly configured fullscreen
+// game. New entries are full executable paths, so another application with
+// the same filename cannot inherit the rule. Bare executable names remain
+// supported for settings written by older versions.
+func (s Settings) GameExe(exe string) bool {
+	if exe == "" {
+		return false
+	}
+	return slices.ContainsFunc(s.Games, func(entry string) bool {
+		if strings.ContainsAny(entry, `\\/`) {
+			return companion(entry) == companion(exe)
+		}
+		return entry == exeName(exe)
+	})
+}
 
 // WithGame adds or removes an executable from the fullscreen game list.
+// When given a path it stores that exact application identity; a bare name
+// is retained only when no path is available. This keeps manually added apps
+// isolated while preserving compatibility with older name-based entries.
 func (s Settings) WithGame(exe string, on bool) Settings {
-	path, name := companion(exe), exeName(exe)
-	s.Games = slices.DeleteFunc(slices.Clone(s.Games), func(e string) bool { return e == path || e == name })
-	if on && name != "" { s.Games = append(s.Games, name) }
+	entry := companion(exe)
+	if entry == "" {
+		return s.Normalize()
+	}
+	s.Games = slices.DeleteFunc(slices.Clone(s.Games), func(existing string) bool {
+		// Remove the exact entry, plus a legacy name entry for this same app,
+		// so upgrading an old setting does not leave a duplicate rule.
+		return existing == entry || existing == exeName(entry) || (!strings.ContainsAny(existing, `\\/`) && existing == exeName(exe))
+	})
+	if on {
+		s.Games = append(s.Games, entry)
+	}
 	return s.Normalize()
 }
 

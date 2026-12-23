@@ -169,6 +169,7 @@ type App struct {
 	seen     map[winapi.HWND]time.Time // when a window was first listed
 	lost     map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
 	zoomed   map[winapi.HWND]bool      // last observed maximize state, for one-shot z-order refreshes
+	snapped  map[winapi.HWND]bool      // last observed Snap Layout state, for one-shot z-order refreshes
 
 	parkingLayoutKey   string
 	parkingLayoutDirty bool

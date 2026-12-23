@@ -706,8 +706,8 @@ func sameProcessFullscreenOwner(foreground, owner winapi.HWND, foregroundPID, ow
 // lifecycle. The candidate and PID are tracked separately because a popup
 // can temporarily become foreground while its fullscreen root owner remains
 // the actual suppression owner.
-func gameFullscreenIdentityChanged(foreground, previousForeground, candidate, previousCandidate winapi.HWND, pid, previousPID uint32) bool {
-	return foreground != previousForeground || candidate != previousCandidate || pid != previousPID
+func gameFullscreenIdentityChanged(foreground, previousForeground winapi.HWND, pid, previousPID uint32) bool {
+	return foreground != previousForeground || pid != previousPID
 }
 
 // refreshGameFullscreenAfterSettingsChange invalidates both the module cache
@@ -862,7 +862,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			candidatePID, _ = winapi.ProcessID(s.gameCandidate)
 		}
 		if !candidateValid || gameFullscreenIdentityChanged(
-			fg, s.gameForeground, s.gameCandidate, s.gameCandidate, candidatePID, s.gamePID,
+			fg, s.gameForeground, candidatePID, s.gamePID,
 		) {
 			s.updateGameFullscreen()
 		}

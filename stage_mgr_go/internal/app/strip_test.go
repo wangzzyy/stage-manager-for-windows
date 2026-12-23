@@ -260,6 +260,27 @@ func TestGameFullscreenRestoreShown(t *testing.T) {
 	}
 }
 
+func TestGameFullscreenIdentityChanged(t *testing.T) {
+	tests := []struct {
+		name string
+		foreground, previousForeground winapi.HWND
+		pid, previousPID uint32
+		want bool
+	}{
+		{name: "foreground window changed", foreground: 20, previousForeground: 10, pid: 100, previousPID: 100, want: true},
+		{name: "process identity changed with reused HWND", foreground: 10, previousForeground: 10, pid: 200, previousPID: 100, want: true},
+		{name: "same foreground and process", foreground: 10, previousForeground: 10, pid: 100, previousPID: 100, want: false},
+		{name: "foreground disappeared", previousForeground: 10, previousPID: 100, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gameFullscreenIdentityChanged(tt.foreground, tt.previousForeground, tt.pid, tt.previousPID); got != tt.want {
+				t.Fatalf("gameFullscreenIdentityChanged() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSameProcessFullscreenOwner(t *testing.T) {
 	tests := []struct {
 		name string

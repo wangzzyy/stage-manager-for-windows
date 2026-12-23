@@ -707,13 +707,11 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// snapped cell; duplicate geometry notifications are ignored.
 		if a.settings.Mode == settings.Floating {
 			if a.snappedStateChanged(h) {
+				// This path already recomputes coverage while refreshing z-order.
 				a.refreshStripZOrderForWindow(h)
+			} else {
+				a.scheduleStripCoverageRefresh()
 			}
-			// Position-only moves must not force a z-order update, but they
-			// can move a window into or out of the card band. Refresh only
-			// when the actual overlap state changes so a stationary pointer
-			// still gets the correct fully-covered/partly-covered policy.
-			a.refreshStripCoverageForWindow(h)
 		}
 		return
 	}
@@ -739,15 +737,16 @@ func (a *App) isListed(h winapi.HWND) bool {
  // rememberZoomedWindow records a window's maximize state once. Existing
  // entries are advanced only by an actual state-change notification.
 func (a *App) rememberZoomedWindow(h winapi.HWND) {
-	if h == 0 || !winapi.IsWindow(h) {
-		return
-	}
 	if a.zoomed == nil {
 		a.zoomed = make(map[winapi.HWND]bool)
 	}
-	if _, ok := a.zoomed[h]; !ok {
-		a.zoomed[h] = winapi.IsZoomed(h)
+	if _, ok := a.zoomed[h]; ok {
+		return
 	}
+	if h == 0 || !winapi.IsWindow(h) {
+		return
+	}
+	a.zoomed[h] = winapi.IsZoomed(h)
 }
 
 func (a *App) rememberZoomedWindows() {
@@ -798,34 +797,31 @@ func (a *App) snappedStateChanged(h winapi.HWND) bool {
 	if a.snapped == nil {
 		a.snapped = make(map[winapi.HWND]snappedWindowState)
 	}
-	snapshot := captureWindowDragSnapshot(h)
-	current := snappedWindowState{
-		frame:   snapshot.frame,
-		snapped: snapshot.mode == windowDragSnapped,
-	}
+	frame := winapi.FrameBounds(h)
 	previous, known := a.snapped[h]
-	a.snapped[h] = current
-	if !snapZOrderStateChanged(previous.snapped, known, current.snapped) {
+	current := snappedWindowState{frame: frame}
+	// Ordinary moves and shake gestures preserve frame dimensions. Skip
+	// monitor lookup and Snap Layout classification for those notifications.
+	if known && !snapZOrderGeometryChanged(previous.frame, frame) {
+		current.snapped = previous.snapped
+		a.snapped[h] = current
 		return false
 	}
-	return snapZOrderGeometryChanged(previous.frame, current.frame)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	current.snapped = snappedFrame(frame, monitor.Work)
+	a.snapped[h] = current
+	return snapZOrderStateChanged(previous.snapped, known, current.snapped) &&
+		snapZOrderGeometryChanged(previous.frame, current.frame)
 }
 
-func (a *App) refreshStripCoverageForWindow(h winapi.HWND) {
-	if a.quitting || !winapi.IsWindow(h) || winapi.Root(h) != h {
+// scheduleStripCoverageRefresh coalesces the LOCATIONCHANGE burst generated
+// while a window is being dragged. A non-resetting short timer keeps coverage
+// responsive during continuous movement without recomputing it for every event.
+func (a *App) scheduleStripCoverageRefresh() {
+	if a.quitting || a.coverTimer != nil {
 		return
 	}
-	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
-	if d == nil || d.strip == nil {
-		return
-	}
-	covered := a.covered(d)
-	if covered == d.covered {
-		return
-	}
-	d.covered = covered
-	a.redraw()
-	d.strip.syncZOrder()
+	a.coverTimer = after(16*time.Millisecond, a.updateCovered)
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
@@ -838,6 +834,7 @@ func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
 	}
 	if covered := a.covered(d); covered != d.covered {
 		d.covered = covered
+		d.strip.fullyCoveredAt = time.Time{}
 		a.redraw()
 	}
 	// Re-evaluate the desired order, but let syncZOrder skip the native
@@ -852,6 +849,7 @@ func (a *App) updateCovered() {
 		if c := a.covered(d); c != d.covered {
 			d.covered, changed = c, true
 			if d.strip != nil {
+				d.strip.fullyCoveredAt = time.Time{}
 				d.strip.syncZOrder()
 			}
 		}

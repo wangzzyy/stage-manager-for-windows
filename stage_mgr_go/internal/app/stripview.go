@@ -92,6 +92,10 @@ func cardIconOverlayKey(cardKey, app string, hwnd winapi.HWND) string {
 // rendering live thumbnails on the strip HWND; this view is layered above it.
 func (s *strip) thumbView(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
+	// DWM can disturb the sibling HWND's stacking during thumbnail updates,
+	// card reordering and popup transitions. Restore it before painting; the
+	// helper skips SetWindowPos when the overlay is already correctly placed.
+	s.placeThumbOverlay()
 	for _, item := range s.iconOverlays {
 		if item.icon == nil || item.opacity <= 0 || item.rect.W <= 0 || item.rect.H <= 0 {
 			continue

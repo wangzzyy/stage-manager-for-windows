@@ -61,6 +61,42 @@ func TestPreferCachedDragSnapshotOverTransientStatefulRead(t *testing.T) {
 	}
 }
 
+func TestSnapZOrderStateChanged(t *testing.T) {
+	cases := []struct {
+		name     string
+		previous bool
+		known    bool
+		current  bool
+		want     bool
+	}{
+		{name: "first ordinary observation", current: false, want: false},
+		{name: "first snapped observation establishes baseline", current: true, want: false},
+		{name: "duplicate snapped notification", previous: true, known: true, current: true, want: false},
+		{name: "enter snapped layout", previous: false, known: true, current: true, want: true},
+		{name: "leave snapped layout", previous: true, known: true, current: false, want: true},
+		{name: "duplicate ordinary notification", previous: false, known: true, current: false, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := snapZOrderStateChanged(tc.previous, tc.known, tc.current); got != tc.want {
+				t.Fatalf("snapZOrderStateChanged() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSnapZOrderRefreshRequiresCellSizeTransition(t *testing.T) {
+	previous := winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040}
+	positionOnly := winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 1040}
+	cellResize := winapi.Rect{Left: 960, Top: 40, Right: 1920, Bottom: 540}
+	if snapZOrderGeometryChanged(previous, positionOnly) {
+		t.Fatal("position-only move must not refresh Snap Layout z-order")
+	}
+	if !snapZOrderGeometryChanged(previous, cellResize) {
+		t.Fatal("Snap Layout cell resize must refresh z-order")
+	}
+}
+
 func TestSnappedFrameRecognizesCommonWindowsLayouts(t *testing.T) {
 	work := winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 	cases := []struct {

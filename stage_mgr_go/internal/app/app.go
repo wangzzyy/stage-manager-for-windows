@@ -168,6 +168,8 @@ type App struct {
 	windows  []catalog.Window
 	seen     map[winapi.HWND]time.Time // when a window was first listed
 	lost     map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
+	zoomed   map[winapi.HWND]bool      // last observed maximize state, for one-shot z-order refreshes
+	snapped  map[winapi.HWND]snappedWindowState // last observed Snap Layout geometry
 
 	parkingLayoutKey   string
 	parkingLayoutDirty bool
@@ -281,6 +283,7 @@ func Start(o Options) *App {
 		media:     newMedia(),
 		seen:           map[winapi.HWND]time.Time{},
 		lost:           map[winapi.HWND]time.Time{},
+		zoomed:         map[winapi.HWND]bool{},
 		parkingLayoutDirty: true,
 		parkingSizes:       map[winapi.HWND]winapi.Rect{},
 		parkingMonitors:    map[winapi.HWND]winapi.HMONITOR{},
@@ -1058,6 +1061,7 @@ func (a *App) displaysChanged() {
 // front-most app showing there, and parks the others.
 func (a *App) initStage() {
 	a.windows = a.cat.Windows()
+	a.rememberZoomedWindows()
 	a.refreshDragHints()
 	// Preserve each display's live desktop order before initStage parks any
 	// inactive HWND. Later enumeration of parked windows is not authoritative.
@@ -1147,6 +1151,7 @@ func (a *App) refresh() {
 	if len(a.queued) == 0 && a.restageNext() { return }
 	a.reparkEscaped()
 	a.windows = a.cat.Windows()
+	a.rememberZoomedWindows()
 	a.refreshDragHints()
 	a.updateParkingLayout()
 	if a.followMoved() {
@@ -1533,6 +1538,45 @@ func (a *App) applySettings(s settings.Settings) {
 			}
 		}
 	}
+	if old.HideWhenCovered && !s.HideWhenCovered {
+		for _, d := range a.displays {
+			if d.strip == nil {
+				continue
+			}
+			strip := d.strip
+			// After disabling the setting, partial coverage no longer hides
+			// the strip. Fully covered strips still use the original
+			// auto-hide branch, so do not cancel their slide-out or its lock.
+			fullyCovered := strip.d.covered && strip.fullyCovered()
+			if strip.d.covered && !fullyCovered && strip.visible && !strip.away {
+				strip.lastInside = time.Now()
+				strip.setShown(true)
+			}
+			if !fullyCovered {
+				strip.edgeRevealZOrder = false
+			}
+			strip.edgeRaise = false
+			strip.zOrderKnown = false
+			strip.syncZOrder()
+		}
+	}
+	if old.Mode != s.Mode {
+		for _, d := range a.displays {
+			if d.strip == nil {
+				continue
+			}
+			// Floating-only coverage/reveal state must not survive into Fixed
+			// mode (or be reused stale when switching back to Floating).
+			d.strip.edgeRevealZOrder = false
+			d.strip.edgeRaise = false
+			d.strip.edgeReveal = false
+			d.strip.edgeSince = time.Time{}
+			d.strip.coverageKnown = false
+			d.strip.wasFullyCovered = false
+			d.strip.zOrderKnown = false
+			d.strip.syncZOrder()
+		}
+	}
 	if old.Mode != s.Mode || old.Width != s.Width {
 		for _, d := range a.displays {
 			if d.strip != nil {
@@ -1586,6 +1630,9 @@ func (a *App) shutdown() {
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.
 	a.park.Settle(quitSettle)
+	// Apps may create owner windows while the restored stage settles.
+	// Recheck those HWNDs after the settle interval, not only in RestoreAll.
+	a.park.RestoreLateOwnedWindows()
 	for _, d := range a.displays {
 		if d.strip != nil {
 			d.strip.bar.Remove()

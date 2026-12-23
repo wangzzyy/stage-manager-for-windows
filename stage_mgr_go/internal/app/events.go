@@ -32,6 +32,7 @@ func (a *App) hookEvents() {
 		[2]uint32{winapi.EventSystemMinimizeEnd, winapi.EventSystemMinimizeEnd},
 		[2]uint32{winapi.EventObjectCreate, winapi.EventObjectHide},
 		[2]uint32{winapi.EventObjectLocationChange, winapi.EventObjectNameChange},
+		[2]uint32{winapi.EventObjectStateChange, winapi.EventObjectStateChange},
 		[2]uint32{winapi.EventObjectCloaked, winapi.EventObjectUncloaked},
 	)
 	a.syncHooks()
@@ -543,6 +544,7 @@ func (a *App) forgetDestroyedWindow(h winapi.HWND) {
 	}
 	delete(a.dragRestore, h)
 	delete(a.dragHints, h)
+	delete(a.snapped, h)
 	delete(a.snapAssistCandidates, h)
 	delete(a.activeWindowHandoffs, h)
 	for _, d := range a.displays {
@@ -576,6 +578,9 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		a.startDrag(h)
 		return
 	case winapi.EventObjectCreate:
+		if winapi.Root(h) == h && winapi.IsWindow(h) {
+			a.rememberZoomedWindow(h)
+		}
 		if winapi.ClassName(h) == peekClass {
 			a.peekStart(h)
 			return
@@ -590,6 +595,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.peekEnd()
 			return
 		}
+		delete(a.zoomed, h)
 		a.forgetDestroyedWindow(h)
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
@@ -612,6 +618,25 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		}
 	case winapi.EventSystemMoveSizeEnd:
 		a.windowMoved(h)
+		if a.settings.Mode == settings.Floating {
+			// A native window drag can change the real HWND stacking order
+			// without changing the strip's cached desired z-order. Refresh
+			// coverage and invalidate that cache so the next pointer poll can
+			// raise the strip over an exposed part without requiring a click.
+			a.updateCovered()
+			for _, d := range a.displays {
+				if d.strip != nil {
+					d.strip.zOrderKnown = false
+					d.strip.syncZOrder()
+				}
+			}
+		}
+	case winapi.EventObjectStateChange:
+		// Refresh only when the normal/maximized state actually changes;
+		// Windows may emit duplicate state notifications for one transition.
+		if a.settings.Mode == settings.Floating && a.zoomedStateChanged(h) {
+			a.refreshStripZOrderForWindow(h)
+		}
 	case winapi.EventObjectLocationChange:
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
@@ -678,10 +703,19 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				a.refreshSoon()
 			}
 		}
-		// Moves of parked windows are ours. Others only matter for whether
-		// a floating strip is covered.
-		if !a.park.IsParked(h) && a.settings.Mode == settings.Floating && a.coverTimer == nil && winapi.Root(h) == h {
-			a.coverTimer = after(50*time.Millisecond, a.updateCovered)
+		// Snap Layout transitions are reported as LOCATIONCHANGE rather
+		// than STATECHANGE. Refresh once when a window enters or leaves a
+		// snapped cell; duplicate geometry notifications are ignored.
+		// Parked HWNDs are moved by the app itself and cannot cover the
+		// floating strip. Keep them out of the hot coverage/Snap path, as
+		// in the original location-change handling.
+		if a.settings.Mode == settings.Floating && winapi.Root(h) == h && !a.park.IsParked(h) {
+			if changed, frame := a.snappedStateChanged(h); changed {
+				// Reuse the frame already read by snappedStateChanged.
+				a.refreshStripZOrderForWindowAt(h, frame)
+			} else {
+				a.scheduleStripCoverageRefresh()
+			}
 		}
 		return
 	}
@@ -703,13 +737,137 @@ func (a *App) isListed(h winapi.HWND) bool {
 	return slices.ContainsFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
 }
 
+
+ // rememberZoomedWindow records a window's maximize state once. Existing
+ // entries are advanced only by an actual state-change notification.
+func (a *App) rememberZoomedWindow(h winapi.HWND) {
+	if a.zoomed == nil {
+		a.zoomed = make(map[winapi.HWND]bool)
+	}
+	if _, ok := a.zoomed[h]; ok {
+		return
+	}
+	if h == 0 || !winapi.IsWindow(h) {
+		return
+	}
+	a.zoomed[h] = winapi.IsZoomed(h)
+}
+
+func (a *App) rememberZoomedWindows() {
+	for _, w := range a.windows {
+		a.rememberZoomedWindow(w.HWND)
+	}
+}
+
+// zoomedStateChanged consumes duplicate notifications and reports only a
+// real transition between normal and maximized.
+func (a *App) zoomedStateChanged(h winapi.HWND) bool {
+	if h == 0 || !winapi.IsWindow(h) {
+		return false
+	}
+	if a.zoomed == nil {
+		a.zoomed = make(map[winapi.HWND]bool)
+	}
+	current := winapi.IsZoomed(h)
+	previous, known := a.zoomed[h]
+	a.zoomed[h] = current
+	return known && previous != current
+}
+
+// snapZOrderStateChanged reports only transitions after a window's state
+// has been observed. The initial observation establishes a baseline.
+func snapZOrderStateChanged(previous, known, current bool) bool {
+	return known && previous != current
+}
+
+// snapZOrderGeometryChanged excludes position-only moves such as shaking.
+func snapZOrderGeometryChanged(previous, current winapi.Rect) bool {
+	return previous.W() != current.W() || previous.H() != current.H()
+}
+
+type snappedWindowState struct {
+	frame   winapi.Rect
+	snapped bool
+}
+
+// snappedStateChanged ignores position-only movement. A Snap Layout transition
+// changes the cell dimensions; ordinary window shaking must not refresh the
+// strip's z-order merely because a transient rectangle happens to align to
+// the Snap Layout grid.
+func (a *App) snappedStateChanged(h winapi.HWND) (bool, winapi.Rect) {
+	if h == 0 {
+		return false, winapi.Rect{}
+	}
+	if a.snapped == nil {
+		a.snapped = make(map[winapi.HWND]snappedWindowState)
+	}
+	frame := winapi.FrameBounds(h)
+	if frame.Empty() {
+		return false, winapi.Rect{}
+	}
+	previous, known := a.snapped[h]
+	current := snappedWindowState{frame: frame}
+	// Ordinary moves and shake gestures preserve frame dimensions. Skip
+	// monitor lookup and Snap Layout classification for those notifications.
+	if known && !snapZOrderGeometryChanged(previous.frame, frame) {
+		current.snapped = previous.snapped
+		a.snapped[h] = current
+		return false, frame
+	}
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	current.snapped = snappedFrame(frame, monitor.Work)
+	a.snapped[h] = current
+	changed := snapZOrderStateChanged(previous.snapped, known, current.snapped) &&
+		snapZOrderGeometryChanged(previous.frame, current.frame)
+	return changed, frame
+}
+
+// scheduleStripCoverageRefresh coalesces the LOCATIONCHANGE burst generated
+// while a window is being dragged. A non-resetting short timer keeps coverage
+// responsive during continuous movement without recomputing it for every event.
+func (a *App) scheduleStripCoverageRefresh() {
+	if a.quitting || a.coverTimer != nil {
+		return
+	}
+	a.coverTimer = after(50*time.Millisecond, a.updateCovered)
+}
+
+func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
+	if a.quitting || h == 0 || winapi.Root(h) != h {
+		return
+	}
+	a.refreshStripZOrderForWindowAt(h, winapi.FrameBounds(h))
+}
+
+func (a *App) refreshStripZOrderForWindowAt(h winapi.HWND, frame winapi.Rect) {
+	if a.quitting || h == 0 || frame.Empty() {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(frame))
+	if d == nil || d.strip == nil {
+		return
+	}
+	if covered := a.covered(d); covered != d.covered {
+		d.covered = covered
+		d.strip.fullyCoveredAt = time.Time{}
+		a.redraw()
+	}
+	// Re-evaluate the desired order, but let syncZOrder skip the native
+	// SetWindowPos when the effective topmost state has not changed.
+	d.strip.syncZOrder()
+}
+
 func (a *App) updateCovered() {
-	a.coverTimer = nil
+	if a.coverTimer != nil {
+		a.coverTimer.Stop()
+		a.coverTimer = nil
+	}
 	changed := false
 	for _, d := range a.displays {
 		if c := a.covered(d); c != d.covered {
 			d.covered, changed = c, true
 			if d.strip != nil {
+				d.strip.fullyCoveredAt = time.Time{}
 				d.strip.syncZOrder()
 			}
 		}

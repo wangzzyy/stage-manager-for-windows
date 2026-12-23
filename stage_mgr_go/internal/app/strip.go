@@ -57,10 +57,11 @@ type strip struct {
 	holding      bool // the button went down on a card and is still down
 	fullScreen     bool // a full-screen app is on the display
 	pointerOnStrip bool // the pointer is over the visible strip band
+	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
 	pointerOnExposedStrip bool // the pointer is over an uncovered part of the visible strip
 	edgeRaise bool // the screen edge explicitly revealed a partly covered sidebar
 	edgeReveal bool // the strip was explicitly revealed from the screen edge while covered
-	edgeRevealZOrder bool // keep the strip above the covering window until its slide-out finishes
+	edgeRevealZOrder bool // temporary covered-strip lock, released after its slide-out finishes
 	overviewClosing bool // keep the strip below stage windows throughout overview's closing animation
 	overviewLowered bool // keep it below the stage after overview closes, until the user reveals it
 	switching      bool // a stage transition is in progress
@@ -68,10 +69,18 @@ type strip struct {
 	zOrderTopmost  bool
 	lastBar      time.Time
 	lastTaskbarCheck time.Time // throttle fallback checks for taskbar geometry changes
+	taskbarLayoutTimer *time.Timer // debounce repeated taskbar location notifications
+	taskbarMoveTimer *time.Timer
+	taskbarMovePending bool // taskbar repositioning waits until stage flights finish
+	taskbarMoveFrom winapi.Rect
+	taskbarMoveTo winapi.Rect
+	taskbarMoveStarted time.Time
 	unhookTaskbar func()
 	wasInside    bool
 	coverageKnown bool // whether the previous poll measured full coverage
 	wasFullyCovered bool // the sidebar was fully covered on the previous poll
+	fullyCoveredAt time.Time
+	fullyCoveredCache bool
 	edgeSince    time.Time // when the pointer came to the strip's edge
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
 	hitKeys      []string  // card keys in the same order as the last rendered hit rectangles
@@ -171,13 +180,25 @@ func newStrip(a *App, d *display) *strip {
 				if s.a.quitting || s.d.strip != s {
 					return
 				}
-				taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
-				debugf("taskbar location event strip=%s observed=%s cursor={%d,%d} foreground=%x top=%d found=%v stripRect=%+v shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v topmost=%v",
-					s.d.mon.Device, observedAt.Format("15:04:05.000000"), cur.X, cur.Y, fg,
-					taskbarTop, ok, s.rect, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.zOrderTopmost)
-				if ok && s.rect.Bottom != taskbarTop {
-					s.place()
+				// Explorer can emit a burst of location changes while the
+				// taskbar is animating. Wait for notifications to settle
+				// before measuring and moving the floating strip.
+				if s.taskbarLayoutTimer != nil {
+					s.taskbarLayoutTimer.Stop()
 				}
+				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {
+					s.taskbarLayoutTimer = nil
+					if s.a.quitting || s.d.strip != s {
+						return
+					}
+					taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
+					debugf("taskbar location settled strip=%s observed=%s cursor={%d,%d} foreground=%x top=%d found=%v stripRect=%+v shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v topmost=%v",
+						s.d.mon.Device, observedAt.Format("15:04:05.000000"), cur.X, cur.Y, fg,
+						taskbarTop, ok, s.rect, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.zOrderTopmost)
+					if ok && s.rect.Bottom != taskbarTop {
+						s.animateTaskbarPosition()
+					}
+				})
 			})
 		})
 	}
@@ -229,11 +250,89 @@ func (s *strip) place() {
 	s.applyBounds()
 }
 
+// animateTaskbarPosition moves a floating strip to the taskbar's settled
+// edge without snapping its native window to the new rectangle.
+const taskbarMoveDuration = 500 * time.Millisecond
+
+// taskbarMoveEase is a cubic ease-in-out curve: it starts and ends gently,
+// with the fastest movement around the middle of the transition.
+func taskbarMoveEase(p float64) float64 {
+	p = min(max(p, 0), 1)
+	if p < 0.5 {
+		return 4 * p * p * p
+	}
+	return 1 - math.Pow(-2*p+2, 3)/2
+}
+
+func (s *strip) animateTaskbarPosition() {
+	if s.a.quitting || s.d.strip != s || s.a.settings.Mode != settings.Floating {
+		return
+	}
+	if s.switching {
+		s.taskbarMovePending = true
+		return
+	}
+	s.taskbarMovePending = false
+	mon := winapi.MonitorInfo(s.d.mon.Handle)
+	width := int32(math.Round(s.a.settings.Width * mon.Scale()))
+	to := winapi.Rect{Left: mon.Work.Left, Top: mon.Work.Top, Right: mon.Work.Left + width, Bottom: mon.Work.Bottom}
+	if s.right() {
+		to.Left, to.Right = mon.Work.Right-width, mon.Work.Right
+	}
+	if top, ok := winapi.BottomTaskbarTop(mon); ok {
+		to.Bottom = top
+	}
+	// If another taskbar event arrives during a move, sample the current
+	// interpolated rectangle first. Retargeting then remains position-
+	// continuous instead of restarting from a stale starting rectangle.
+	from := s.rect
+	if s.taskbarMoveTimer != nil {
+		p := float64(time.Since(s.taskbarMoveStarted)) / float64(taskbarMoveDuration)
+		from = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, taskbarMoveEase(p))
+		s.taskbarMoveTimer.Stop()
+	}
+	if from == to {
+		s.rect = to
+		s.applyBounds()
+		s.taskbarMoveTimer = nil
+		return
+	}
+	s.taskbarMoveFrom, s.taskbarMoveTo = from, to
+	s.taskbarMoveStarted = time.Now()
+	s.taskbarMoveTimer = after(16*time.Millisecond, s.taskbarMoveFrame)
+}
+
+func interpolateRect(a, b winapi.Rect, p float64) winapi.Rect {
+	mix := func(x, y int32) int32 { return int32(math.Round(float64(x) + float64(y-x)*p)) }
+	return winapi.Rect{
+		Left: mix(a.Left, b.Left), Top: mix(a.Top, b.Top),
+		Right: mix(a.Right, b.Right), Bottom: mix(a.Bottom, b.Bottom),
+	}
+}
+
+func (s *strip) taskbarMoveFrame() {
+	s.taskbarMoveTimer = nil
+	if s.a.quitting || s.d.strip != s {
+		return
+	}
+	p := float64(time.Since(s.taskbarMoveStarted)) / float64(taskbarMoveDuration)
+	// Ease in and out to avoid abrupt starts/stops while preserving the
+	// exact final taskbar-aligned rectangle.
+	s.rect = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, taskbarMoveEase(p))
+	s.applyBounds()
+	if p < 1 {
+		s.taskbarMoveTimer = after(16*time.Millisecond, s.taskbarMoveFrame)
+	}
+}
+
 // applyBounds moves the strip and its icon overlay without changing either
 // window's Z-order. In floating mode the strip is repositioned when the
 // taskbar moves; promoting it on every such update also reorders the sibling
 // overlay repeatedly, making DWM thumbnails cover and uncover the icons.
 func (s *strip) applyBounds() {
+	// Keep the 50 ms fully-covered cache alive during animated bounds
+	// updates (notably taskbar repositioning). Invalidating it on every
+	// animation frame would restore the original per-frame geometry scan.
 	r := s.rect
 	winapi.SetWindowPos(s.hwnd, winapi.HwndNoTopmost, r.Left, r.Top, r.W(), r.H(),
 		winapi.SwpNoActivate|winapi.SwpNoZOrder)
@@ -260,12 +359,12 @@ func (s *strip) placeThumbOverlay() {
 		return
 	}
 	prev := winapi.PreviousWindow(s.hwnd)
-	after := prev
+	// Most frames already have the intended order. Avoid a native
+	// SetWindowPos when the transparent icon surface is in place.
 	if prev == s.thumbHWND {
-		// It is already immediately above the strip. Reinsert it after
-		// its own predecessor, without passing itself as hWndInsertAfter.
-		after = winapi.PreviousWindow(s.thumbHWND)
+		return
 	}
+	after := prev
 	if after == 0 {
 		after = winapi.HwndTop
 	}
@@ -276,6 +375,63 @@ func (s *strip) placeThumbOverlay() {
 // zOrder keeps ordinary app windows above the sidebar. The sidebar rises
 // above them only while the pointer is over its band; full-screen apps
 // always stay above it.
+// coveredAutoHideShouldLockZOrder starts a temporary z-order lock only
+// when a fully covered, currently shown strip is actually beginning to hide.
+// coveredAutoHideShouldKeepShown defers a fully covered strip's hide
+// decision until stage flights finish, and keeps it open while hovered.
+func coveredAutoHideShouldKeepShown(fullyCovered, switching, inStrip, wantShown bool) bool {
+	return wantShown || fullyCovered && (switching || inStrip)
+}
+
+// coveredAutoHideApplies preserves the original main-branch policy:
+// enabled means any overlap hides; disabled means only full coverage hides.
+func coveredAutoHideApplies(hideWhenCovered, fullyCovered bool) bool {
+	return hideWhenCovered || fullyCovered
+}
+
+func stripPointerInBand(visible, inOverview, contains, slideOutLocked bool) bool {
+	return visible && !inOverview && !slideOutLocked && contains
+}
+
+// A fully covered strip with the setting disabled must begin sliding out
+// as soon as the pointer leaves. The regular hold timer remains in effect
+// for the enabled policy and for partially covered strips.
+func coveredAutoHideShouldHonorHold(hideWhenCovered, fullyCovered bool) bool {
+	return hideWhenCovered || !fullyCovered
+}
+
+// coveredAutoHideShouldLatchDuringFlight hands the z-order lock across
+// the exact tick when stage flights finish and switching releases its lock.
+func coveredAutoHideShouldLatchDuringFlight(autoHideCovered, fullyCovered, switching, shown, inStrip bool) bool {
+	return autoHideCovered && fullyCovered && switching && shown && !inStrip
+}
+
+func coveredAutoHideShouldLockZOrder(autoHideCovered, fullyCovered, shown, wantShown bool) bool {
+	return autoHideCovered && fullyCovered && shown && !wantShown
+}
+
+// coveredAutoHideShouldReleaseZOrder drops the fully-covered-only lock when
+// the new stage is no longer fully covered, but preserves it during flights.
+func coveredAutoHideShouldReleaseZOrder(locked, fullyCovered, switching bool) bool {
+	return locked && !fullyCovered && !switching
+}
+
+// cardRestoreShouldLockZOrder is limited to the floating, fully-covered
+// auto-hide case. Fixed strips do not run the floating slide-out lifecycle,
+// and partially covered strips use the ordinary pointer/coverage policy.
+func cardRestoreShouldLockZOrder(floating, hideWhenCovered, covered, fullyCovered bool) bool {
+	// A fully covered strip uses the auto-hide branch even when the
+	// setting is off; the setting additionally enables auto-hide for
+	// partial coverage.
+	return floating && covered && fullyCovered && coveredAutoHideApplies(hideWhenCovered, fullyCovered)
+}
+
+// cardRestoreZOrderLock may acquire a lock for a qualifying restore, but
+// must not clear a lock already protecting an in-progress slide-out.
+func cardRestoreZOrderLock(locked, floating, hideWhenCovered, covered, fullyCovered bool) bool {
+	return locked || cardRestoreShouldLockZOrder(floating, hideWhenCovered, covered, fullyCovered)
+}
+
 func (s *strip) zOrder() winapi.HWND {
 	// During overview closing, the strip must stay below the stage windows
 	// and their shrink animation, regardless of pointer or coverage changes.
@@ -288,16 +444,14 @@ func (s *strip) zOrder() winapi.HWND {
 	if s.switching {
 		return winapi.HwndTopmost
 	}
-	// Once a fully covered strip has been revealed from the screen edge,
-	// keep it topmost for the whole reveal lifetime. In particular, do not
-	// let the covered-sidebar policy lower it while the slide-out is running;
-	// poll clears edgeRevealZOrder only after the final frame has settled.
+	// A fully covered strip keeps this temporary topmost lock from its
+	// edge reveal or auto-hide request until the slide-out's final frame.
 	if s.edgeRevealZOrder && !s.away {
 		return winapi.HwndTopmost
 	}
-	// With covered-sidebar auto-hide disabled, keep the strip below the
-	// covering window until the pointer is over a part of the strip that is
-	// not covered by another window. Otherwise, PR #18's original rules apply.
+	// With covered-sidebar auto-hide disabled, a partly covered strip stays
+	// below the covering window until the pointer reaches an exposed part.
+	// A fully covered strip instead follows the normal slide-out lifecycle.
 	if s.d.covered && !s.a.settings.HideWhenCovered && !s.pointerOnExposedStrip && !s.edgeRaise && !s.edgeRevealZOrder {
 		return winapi.HwndBottom
 	}
@@ -374,6 +528,16 @@ func (s *strip) setSwitching(v bool) {
 	if s.switching == v {
 		return
 	}
+	if v && s.taskbarMoveTimer != nil {
+		// Pause an already-running taskbar move when a stage flight starts.
+		// Keep its interpolated position and finish the remaining move later.
+		p := float64(time.Since(s.taskbarMoveStarted)) / float64(taskbarMoveDuration)
+		s.rect = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, taskbarMoveEase(p))
+		s.taskbarMoveTimer.Stop()
+		s.taskbarMoveTimer = nil
+		s.taskbarMovePending = true
+		s.applyBounds()
+	}
 	s.switching = v
 	s.syncZOrder()
 }
@@ -400,7 +564,13 @@ func (s *strip) keepVisibleForCardRestore() {
 	}
 	s.lastInside = time.Now()
 	s.edgeReveal = true
-	s.edgeRevealZOrder = true
+	// This latch is consumed by the floating fully-covered auto-hide
+	// animation. Setting it for fixed or partly covered strips creates a
+	// topmost lock with no matching slide-out completion to release it.
+	s.edgeRevealZOrder = cardRestoreZOrderLock(
+		s.edgeRevealZOrder, s.a.settings.Mode == settings.Floating, s.a.settings.HideWhenCovered,
+		s.d.covered, s.fullyCovered(),
+	)
 	s.zOrderKnown = false
 	s.syncZOrder()
 }
@@ -468,12 +638,18 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
 func (s *strip) poll(cur winapi.Point, now time.Time) {
+	// Taskbar layout changes are deferred while stage windows fly between
+	// cards and the desktop. Start the smooth repositioning on the first
+	// poll after the flight transition releases its lock.
+	if s.taskbarMovePending && !s.switching {
+		s.animateTaskbarPosition()
+	}
 	// WinEvent notifications are the primary signal. Keep a low-frequency
 	// fallback for shell transitions that do not emit a location event.
 	if s.a.settings.Mode == settings.Floating && now.Sub(s.lastTaskbarCheck) >= 2*time.Second {
 		s.lastTaskbarCheck = now
 		if taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); ok && s.rect.Bottom != taskbarTop {
-			s.place()
+			s.animateTaskbarPosition()
 		}
 	}
 	// Remember whether the sidebar was already topmost before this poll.
@@ -483,11 +659,11 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// Observe external file drags from any foreground application without
 	// participating in the drag session or changing native/UI input handling.
 	s.pollExternalDrag(cur, now)
-	inside := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
+	inside := !s.slideOutLocked && s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are
 	// left undisturbed by captures.
-	onList := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.overLineup(cur)
+	onList := !s.slideOutLocked && s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.overLineup(cur)
 	if inside && !s.wasInside && s.a.cardDrag == nil && !s.a.busy {
 		// The pointer reached the cards: a switch may follow, so the
 		// windows on the stage get fresh stills to fly with now. Not while
@@ -517,7 +693,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			x0 = m.Right - edgeWidth
 		}
 		deadZone := int32(math.Round(edgeDeadZone * s.scale))
-		if cur.X >= x0 && cur.X < x0+edgeWidth && edgeWakeAllowed(cur.Y, m.Top, m.Bottom, deadZone) {
+		if !s.slideOutLocked && cur.X >= x0 && cur.X < x0+edgeWidth && edgeWakeAllowed(cur.Y, m.Top, m.Bottom, deadZone) {
 			// Where another display lies beyond the edge, the pointer
 			// crosses it on its way there: it has to rest a moment.
 			if s.edgeSince.IsZero() {
@@ -545,7 +721,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// Do not rely on pointerOnStrip here: it is updated later in this
 		// poll, so on the first tick after a card animation changes hit
 		// geometry it can still be false and let the strip start hiding.
-		if s.visible && !s.d.inOverview {
+		if s.visible && !s.slideOutLocked && !s.d.inOverview {
 			if s.rect.Contains(cur) {
 				s.lastInside = now
 			} else if s.pointerOnStrip {
@@ -555,7 +731,17 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// A partially covered sidebar stays in place underneath the
 		// covering window. A fully covered one uses the original edge-reveal
 		// animation, without conflating its resting visibility with z-order.
-		fullyCovered := s.d.covered && !s.a.settings.HideWhenCovered && s.fullyCovered()
+		fullyCovered := false
+		if s.d.covered && !s.a.settings.HideWhenCovered {
+			fullyCovered = s.cachedFullyCovered(now)
+		}
+		// The temporary lock belongs only to the fully-covered stage.
+		// Once a transition lands on a stage that is not fully covered,
+		// restore the normal pointer/coverage z-order policy. Keep the lock
+		// until switching ends so card flights cannot expose the strip.
+		if coveredAutoHideShouldReleaseZOrder(s.edgeRevealZOrder, fullyCovered, s.switching) {
+			s.edgeRevealZOrder = false
+		}
 		// With covered-sidebar auto-hide disabled, a hidden sidebar should
 		// animate in on startup, and again when a fully covering window
 		// moves away enough to expose part of the sidebar. Start the normal
@@ -606,7 +792,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		want := now.Sub(s.lastInside) < autoHide || now.Before(s.holdUntil) || s.dragging ||
 			(!s.d.covered && s.d.waiting() > 0 && s.a.ready)
-		inStrip := !s.d.inOverview && s.rect.Contains(cur)
+		inStrip := stripPointerInBand(s.visible, s.d.inOverview, s.rect.Contains(cur), s.slideOutLocked)
 		if edgeWake {
 			s.edgeReveal = true
 		} else if !inStrip {
@@ -616,19 +802,35 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			s.edgeReveal = false
 		}
 		if s.d.covered {
-			if s.a.settings.HideWhenCovered || fullyCovered {
-				// A fully covered strip is normally slid out. Reaching the
-				// screen edge starts the same slide-in used by the original
-				// auto-hide path; leaving the strip lets it slide out again.
-				want = (s.edgeReveal && (edgeWake || inStrip)) ||
-					s.dragging || now.Before(s.holdUntil)
+			if coveredAutoHideApplies(s.a.settings.HideWhenCovered, fullyCovered) {
+				// The setting enables auto-hide for any overlap. With it off,
+				// only complete coverage uses this same slide-out/reveal path.
+				want = (s.edgeReveal && (edgeWake || inStrip)) || s.dragging
+				if coveredAutoHideShouldHonorHold(s.a.settings.HideWhenCovered, fullyCovered) && now.Before(s.holdUntil) {
+					want = true
+				}
+				want = coveredAutoHideShouldKeepShown(fullyCovered, s.switching, inStrip, want)
 			} else if s.shown {
-				// A partly exposed strip remains visible underneath the
-				// covering window, so its uncovered area can still be hovered.
-				// Do not clear edgeReveal here: coverage can be transiently
-				// partial during a stage switch or card zoom.
+				// A partly exposed strip remains visible beneath the covering
+				// window so its uncovered area can still be hovered.
 				want = true
 			}
+		}
+		// Once a fully covered strip is asked to slide out, keep it above
+		// the covering stage window until the renderer confirms the final
+		// slide-out frame. The flight lock (switching) is released only
+		// after flights finish, so this lock then carries the z-order through
+		// the sidebar's own shrink animation.
+		autoHideCovered := coveredAutoHideApplies(s.a.settings.HideWhenCovered, fullyCovered)
+		if coveredAutoHideShouldLockZOrder(autoHideCovered, fullyCovered, s.shown, want) ||
+			coveredAutoHideShouldLatchDuringFlight(autoHideCovered, fullyCovered, s.switching, s.shown, inStrip) {
+			s.edgeRevealZOrder = true
+		}
+		// Once a slide-out starts, pointer movement cannot reverse it.
+		// The lock is released only after the final frame has settled and
+		// the native strip window is hidden below.
+		if s.slideOutLocked {
+			want = false
 		}
 		s.setShown(want)
 		// The window hides only once the slide has stopped. Hidden while
@@ -641,6 +843,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			s.win.Hide()
 			s.thumbWin.Hide()
 			s.visible = false
+			s.slideOutLocked = false
 		}
 	}
 	// A press that began on a card keeps the window taking the pointer
@@ -681,6 +884,18 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	s.setClickThrough(!(band || inside || onList || s.dragging || s.holding))
 	s.setJoined(s.a.joinable(s.d, now))
 	s.approach(cur)
+}
+
+// cachedFullyCovered limits the full rectangle-union calculation to at most
+// once per 50 ms. Window geometry notifications invalidate coverage through
+// updateCovered, while the short TTL also catches layout changes without
+// requiring every layout path to know about this cache.
+func (s *strip) cachedFullyCovered(now time.Time) bool {
+	if s.fullyCoveredAt.IsZero() || now.Sub(s.fullyCoveredAt) >= 50*time.Millisecond {
+		s.fullyCoveredCache = s.fullyCovered()
+		s.fullyCoveredAt = now
+	}
+	return s.fullyCoveredCache
 }
 
 // fullyCovered reports whether the stage windows cover every point of the
@@ -792,6 +1007,7 @@ func (s *strip) setShown(v bool) {
 		return
 	}
 	s.shown = v
+	s.slideOutLocked = !v
 	debugf("strip %s shown=%v groups=%d covered=%v", s.d.mon.Device, v, len(s.d.sets), s.d.covered)
 	if v && !s.visible {
 		// A hidden native window can lose its animation channel while it is
@@ -909,6 +1125,14 @@ func (s *strip) toPixels(r ui.Rect) winapi.Rect {
 }
 
 func (s *strip) close() {
+	if s.taskbarLayoutTimer != nil {
+		s.taskbarLayoutTimer.Stop()
+		s.taskbarLayoutTimer = nil
+	}
+	if s.taskbarMoveTimer != nil {
+		s.taskbarMoveTimer.Stop()
+		s.taskbarMoveTimer = nil
+	}
 	if s.unhookTaskbar != nil {
 		s.unhookTaskbar()
 		s.unhookTaskbar = nil

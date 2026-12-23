@@ -23,3 +23,216 @@ func TestEdgeWakeAllowed(t *testing.T) {
 		})
 	}
 }
+
+func TestCoveredAutoHideApplies(t *testing.T) {
+	tests := []struct {
+		name            string
+		hideWhenCovered bool
+		fullyCovered    bool
+		want            bool
+	}{
+		{name: "enabled hides on partial coverage", hideWhenCovered: true, want: true},
+		{name: "enabled hides on full coverage", hideWhenCovered: true, fullyCovered: true, want: true},
+		{name: "disabled does not hide on partial coverage", want: false},
+		{name: "disabled hides on full coverage", fullyCovered: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideApplies(tt.hideWhenCovered, tt.fullyCovered); got != tt.want {
+				t.Fatalf("coveredAutoHideApplies() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoveredAutoHideShouldLockZOrder(t *testing.T) {
+	tests := []struct {
+		name         string
+		hideWhenCovered bool
+		fullyCovered    bool
+		shown           bool
+		wantShown       bool
+		want            bool
+	}{
+		{name: "fully covered strip begins hiding", hideWhenCovered: true, fullyCovered: true, shown: true, wantShown: false, want: true},
+		{name: "disabled full coverage acquires hide lock", hideWhenCovered: true, fullyCovered: true, shown: true, wantShown: false, want: true},
+		{name: "keep lock off during flight while shown", hideWhenCovered: true, fullyCovered: true, shown: true, wantShown: true, want: false},
+		{name: "hover keeps strip shown", hideWhenCovered: true, fullyCovered: true, shown: true, wantShown: true, want: false},
+		{name: "partially covered behavior unchanged", hideWhenCovered: true, fullyCovered: false, shown: true, wantShown: false, want: false},
+		{name: "already hidden strip needs no new lock", hideWhenCovered: true, fullyCovered: true, shown: false, wantShown: false, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldLockZOrder(tt.hideWhenCovered, tt.fullyCovered, tt.shown, tt.wantShown); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldLockZOrder() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoveredAutoHideShouldHonorHold(t *testing.T) {
+	tests := []struct {
+		name            string
+		hideWhenCovered bool
+		fullyCovered    bool
+		want            bool
+	}{
+		{name: "enabled setting honors hold", hideWhenCovered: true, fullyCovered: true, want: true},
+		{name: "disabled fully covered starts hiding without hold", fullyCovered: true, want: false},
+		{name: "disabled partial coverage keeps normal hold", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldHonorHold(tt.hideWhenCovered, tt.fullyCovered); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldHonorHold() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStripPointerInBand(t *testing.T) {
+	tests := []struct {
+		name           string
+		visible        bool
+		inOverview     bool
+		contains       bool
+		slideOutLocked bool
+		want           bool
+	}{
+		{name: "hidden strip is not hovered", contains: true, want: false},
+		{name: "visible strip pointer inside", visible: true, contains: true, want: true},
+		{name: "visible strip pointer outside", visible: true, contains: false, want: false},
+		{name: "overview ignores strip band", visible: true, inOverview: true, contains: true, want: false},
+		{name: "slide-out ignores pointer re-entry", visible: true, contains: true, slideOutLocked: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stripPointerInBand(tt.visible, tt.inOverview, tt.contains, tt.slideOutLocked); got != tt.want {
+				t.Fatalf("stripPointerInBand() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoveredAutoHideShouldKeepShown(t *testing.T) {
+	tests := []struct {
+		name         string
+		fullyCovered bool
+		switching    bool
+		inStrip      bool
+		wantShown    bool
+		want         bool
+	}{
+		{name: "wait for stage flights", fullyCovered: true, switching: true, want: true},
+		{name: "hover keeps it shown", fullyCovered: true, inStrip: true, want: true},
+		{name: "start hiding after flights and pointer leave", fullyCovered: true, want: false},
+		{name: "partial coverage keeps prior decision", switching: true, want: false},
+		{name: "existing reason to show remains", wantShown: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldKeepShown(tt.fullyCovered, tt.switching, tt.inStrip, tt.wantShown); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldKeepShown() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoveredAutoHideShouldLatchDuringFlight(t *testing.T) {
+	tests := []struct {
+		name         string
+		hideWhenCovered bool
+		fullyCovered    bool
+		switching       bool
+		shown           bool
+		inStrip         bool
+		want            bool
+	}{
+		{name: "latch before flight handoff", hideWhenCovered: true, fullyCovered: true, switching: true, shown: true, want: true},
+		{name: "disabled full coverage latches flight lock", hideWhenCovered: true, fullyCovered: true, switching: true, shown: true, want: true},
+		{name: "pointer over strip does not latch auto-hide", hideWhenCovered: true, fullyCovered: true, switching: true, shown: true, inStrip: true, want: false},
+		{name: "not fully covered", hideWhenCovered: true, switching: true, shown: true, want: false},
+		{name: "not switching", hideWhenCovered: true, fullyCovered: true, shown: true, want: false},
+		{name: "not shown", hideWhenCovered: true, fullyCovered: true, switching: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldLatchDuringFlight(tt.hideWhenCovered, tt.fullyCovered, tt.switching, tt.shown, tt.inStrip); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldLatchDuringFlight() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoveredAutoHideShouldReleaseZOrder(t *testing.T) {
+	tests := []struct {
+		name         string
+		locked       bool
+		fullyCovered bool
+		switching    bool
+		want         bool
+	}{
+		{name: "release after landing on non-fully-covered stage", locked: true, want: true},
+		{name: "keep lock while fully covered", locked: true, fullyCovered: true, want: false},
+		{name: "keep lock until flight handoff finishes", locked: true, switching: true, want: false},
+		{name: "no lock to release", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := coveredAutoHideShouldReleaseZOrder(tt.locked, tt.fullyCovered, tt.switching); got != tt.want {
+				t.Fatalf("coveredAutoHideShouldReleaseZOrder() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCardRestoreShouldLockZOrder(t *testing.T) {
+	tests := []struct {
+		name         string
+		floating        bool
+		hideWhenCovered bool
+		covered         bool
+		fullyCovered    bool
+		want            bool
+	}{
+		{name: "floating auto-hide fully covered strip", floating: true, hideWhenCovered: true, covered: true, fullyCovered: true, want: true},
+		{name: "floating fully covered with auto-hide disabled", floating: true, covered: true, fullyCovered: true, want: true},
+		{name: "fixed fully covered strip", hideWhenCovered: true, covered: true, fullyCovered: true, want: false},
+		{name: "floating partially covered strip", floating: true, hideWhenCovered: true, covered: true, want: false},
+		{name: "floating uncovered strip", floating: true, hideWhenCovered: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cardRestoreShouldLockZOrder(tt.floating, tt.hideWhenCovered, tt.covered, tt.fullyCovered); got != tt.want {
+				t.Fatalf("cardRestoreShouldLockZOrder() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCardRestoreZOrderLock(t *testing.T) {
+	tests := []struct {
+		name     string
+		locked   bool
+		floating        bool
+		hideWhenCovered bool
+		covered         bool
+		full            bool
+		want            bool
+	}{
+		{name: "acquire for floating auto-hide fully covered restore", floating: true, hideWhenCovered: true, covered: true, full: true, want: true},
+		{name: "acquire for full coverage even when setting is disabled", floating: true, covered: true, full: true, want: true},
+		{name: "do not acquire for fixed restore", hideWhenCovered: true, covered: true, full: true, want: false},
+		{name: "do not acquire for partial coverage", floating: true, hideWhenCovered: true, covered: true, full: false, want: false},
+		{name: "preserve existing lock through partial coverage", locked: true, floating: true, covered: true, want: true},
+		{name: "preserve existing lock through fixed-mode restore until mode transition clears it", locked: true, covered: true, full: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cardRestoreZOrderLock(tt.locked, tt.floating, tt.hideWhenCovered, tt.covered, tt.full); got != tt.want {
+				t.Fatalf("cardRestoreZOrderLock() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+

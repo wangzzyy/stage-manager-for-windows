@@ -710,9 +710,9 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// floating strip. Keep them out of the hot coverage/Snap path, as
 		// in the original location-change handling.
 		if a.settings.Mode == settings.Floating && !a.park.IsParked(h) {
-			if a.snappedStateChanged(h) {
-				// This path already recomputes coverage while refreshing z-order.
-				a.refreshStripZOrderForWindow(h)
+			if changed, frame := a.snappedStateChanged(h); changed {
+				// Reuse the frame already read by snappedStateChanged.
+				a.refreshStripZOrderForWindowAt(h, frame)
 			} else {
 				a.scheduleStripCoverageRefresh()
 			}
@@ -794,16 +794,16 @@ type snappedWindowState struct {
 // changes the cell dimensions; ordinary window shaking must not refresh the
 // strip's z-order merely because a transient rectangle happens to align to
 // the Snap Layout grid.
-func (a *App) snappedStateChanged(h winapi.HWND) bool {
+func (a *App) snappedStateChanged(h winapi.HWND) (bool, winapi.Rect) {
 	if h == 0 {
-		return false
+		return false, winapi.Rect{}
 	}
 	if a.snapped == nil {
 		a.snapped = make(map[winapi.HWND]snappedWindowState)
 	}
 	frame := winapi.FrameBounds(h)
 	if frame.Empty() {
-		return false
+		return false, winapi.Rect{}
 	}
 	previous, known := a.snapped[h]
 	current := snappedWindowState{frame: frame}
@@ -812,13 +812,14 @@ func (a *App) snappedStateChanged(h winapi.HWND) bool {
 	if known && !snapZOrderGeometryChanged(previous.frame, frame) {
 		current.snapped = previous.snapped
 		a.snapped[h] = current
-		return false
+		return false, frame
 	}
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
 	current.snapped = snappedFrame(frame, monitor.Work)
 	a.snapped[h] = current
-	return snapZOrderStateChanged(previous.snapped, known, current.snapped) &&
+	changed := snapZOrderStateChanged(previous.snapped, known, current.snapped) &&
 		snapZOrderGeometryChanged(previous.frame, current.frame)
+	return changed, frame
 }
 
 // scheduleStripCoverageRefresh coalesces the LOCATIONCHANGE burst generated
@@ -835,7 +836,14 @@ func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
 	if a.quitting || h == 0 || winapi.Root(h) != h {
 		return
 	}
-	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
+	a.refreshStripZOrderForWindowAt(h, winapi.FrameBounds(h))
+}
+
+func (a *App) refreshStripZOrderForWindowAt(h winapi.HWND, frame winapi.Rect) {
+	if a.quitting || h == 0 || frame.Empty() || winapi.Root(h) != h {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(frame))
 	if d == nil || d.strip == nil {
 		return
 	}

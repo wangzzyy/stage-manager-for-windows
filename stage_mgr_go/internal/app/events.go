@@ -772,6 +772,11 @@ func snapZOrderStateChanged(previous, known, current bool) bool {
 	return known && previous != current
 }
 
+// snapZOrderGeometryChanged excludes position-only moves such as shaking.
+func snapZOrderGeometryChanged(previous, current winapi.Rect) bool {
+	return previous.W() != current.W() || previous.H() != current.H()
+}
+
 type snappedWindowState struct {
 	frame   winapi.Rect
 	snapped bool
@@ -798,8 +803,7 @@ func (a *App) snappedStateChanged(h winapi.HWND) bool {
 	if !snapZOrderStateChanged(previous.snapped, known, current.snapped) {
 		return false
 	}
-	return previous.frame.W() != current.frame.W() ||
-		previous.frame.H() != current.frame.H()
+	return snapZOrderGeometryChanged(previous.frame, current.frame)
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {

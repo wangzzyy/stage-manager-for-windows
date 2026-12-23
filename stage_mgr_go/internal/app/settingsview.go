@@ -1060,8 +1060,8 @@ func (sw *settingsWindow) companionsPane(c *ui.Context, f form, tr *i18n.Strings
 		add: func(exe string) { sw.s = sw.s.WithCompanion(exe, true) },
 		remove: func(e string) { sw.s.Companions = slices.DeleteFunc(slices.Clone(sw.s.Companions), func(x string) bool { return x == e }) }})
 }
-func (sw *settingsWindow) browse(tr *i18n.Strings, add func(exe string)) {
-	opts := mygo.OpenDialogOptions{Parent: sw.win, Title: tr.AddCompanion, Filters: []mygo.FileFilter{{Name: tr.Programs, Extensions: []string{"exe"}}}}
+func (sw *settingsWindow) browse(tr *i18n.Strings, title string, add func(exe string)) {
+	opts := mygo.OpenDialogOptions{Parent: sw.win, Title: title, Filters: []mygo.FileFilter{{Name: tr.Programs, Extensions: []string{"exe"}}}}
 	go func() { paths, err := mygo.Dialog.Open(opts); if err != nil || len(paths) == 0 { return }; sw.win.Update(func() { add(paths[0]); sw.apply() }) }()
 }
 

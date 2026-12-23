@@ -59,6 +59,7 @@ type strip struct {
 	gameCheckPID uint32
 	gameCheckResult bool
 	gameEngineCheckedAt time.Time
+	gameFullscreenTimer *time.Timer // coalesce bursts of foreground/geometry events
 	gameSuppressed bool // native strip and Fixed-mode AppBar are suspended for a detected game
 	pointerOnStrip bool // the pointer is over the visible strip band
 	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
@@ -208,11 +209,11 @@ func newStrip(a *App, d *display) *strip {
 		})
 	}
 	s.unhookGameEvents = winapi.HookGameWindowEvents(func(_ uint32, _ winapi.HWND) {
-		// WinEvent hooks run on MyGo's message thread. Defer classification so
-		// the native callback stays short and UI/window changes remain serialized.
+		// WinEvent hooks run on MyGo's message thread. Keep the native callback
+		// short, then coalesce event bursts on the UI thread before classifying.
 		post(func() {
 			if !s.a.quitting && s.d.strip == s {
-				s.updateGameFullscreen()
+				s.scheduleGameFullscreenUpdate()
 			}
 		})
 	})
@@ -672,12 +673,38 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // updateGameFullscreen reacts to native foreground/window events. It hides
 // this display's strip only when the foreground window covers the monitor
 // and its process is explicitly listed or exposes a known game-engine runtime.
+func (s *strip) scheduleGameFullscreenUpdate() {
+	if s.gameFullscreenTimer != nil {
+		s.gameFullscreenTimer.Stop()
+	}
+	// Foreground, owner-window and geometry notifications can arrive in a
+	// burst while a game opens a menu or overlay. Classify the settled state,
+	// rather than briefly restoring the sidebar between related windows.
+	s.gameFullscreenTimer = after(120*time.Millisecond, func() {
+		s.gameFullscreenTimer = nil
+		if !s.a.quitting && s.d.strip == s {
+			s.updateGameFullscreen()
+		}
+	})
+}
+
 func (s *strip) updateGameFullscreen() {
 	fg := winapi.Foreground()
-	mon, full := winapi.FullscreenMonitor(fg)
+	candidate := fg
+	mon, full := winapi.FullscreenMonitor(candidate)
+	// A fullscreen game may activate an owned dialog, menu or popup whose
+	// own bounds are smaller than the monitor. Classify against its root owner
+	// so these transient foreground windows do not reveal the sidebar.
+	if !full {
+		if owner := winapi.RootOwner(fg); owner != 0 && owner != fg {
+			if ownerMon, ownerFull := winapi.FullscreenMonitor(owner); ownerFull {
+				candidate, mon, full = owner, ownerMon, true
+			}
+		}
+	}
 	game := false
 	if full && mon.Device == s.d.mon.Device {
-		pid, _ := winapi.ProcessID(fg)
+		pid, _ := winapi.ProcessID(candidate)
 		if pid != 0 {
 			exe := winapi.ProcessPath(pid)
 			// An explicitly listed app is always treated as a game;
@@ -686,7 +713,9 @@ func (s *strip) updateGameFullscreen() {
 			if !game {
 				now := time.Now()
 				cacheTTL := 10 * time.Second
-				if !s.gameCheckResult { cacheTTL = time.Second }
+				if !s.gameCheckResult {
+					cacheTTL = time.Second
+				}
 				if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
 					game = s.gameCheckResult
 				} else {
@@ -703,7 +732,7 @@ func (s *strip) updateGameFullscreen() {
 	}
 	s.gameSuppressed = game
 	if game {
-		debugf("strip %s: suppressing sidebar for fullscreen game foreground=%x", s.d.mon.Device, fg)
+		debugf("strip %s: suppressing sidebar for fullscreen game foreground=%x owner=%x", s.d.mon.Device, fg, candidate)
 		if s.bar.Registered() {
 			s.bar.Remove()
 		}
@@ -714,7 +743,7 @@ func (s *strip) updateGameFullscreen() {
 		s.thumbWin.Hide()
 		return
 	}
-	debugf("strip %s: restoring sidebar after fullscreen game", s.d.mon.Device)
+	debugf("strip %s: restoring sidebar after fullscreen game foreground=%x", s.d.mon.Device, fg)
 	s.shown = true
 	s.away = false
 	s.place()
@@ -1228,6 +1257,10 @@ func (s *strip) close() {
 	if s.unhookGameEvents != nil {
 		s.unhookGameEvents()
 		s.unhookGameEvents = nil
+	}
+	if s.gameFullscreenTimer != nil {
+		s.gameFullscreenTimer.Stop()
+		s.gameFullscreenTimer = nil
 	}
 	s.dropThumbs()
 	s.bar.Remove()

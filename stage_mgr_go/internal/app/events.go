@@ -709,7 +709,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// Parked HWNDs are moved by the app itself and cannot cover the
 		// floating strip. Keep them out of the hot coverage/Snap path, as
 		// in the original location-change handling.
-		if a.settings.Mode == settings.Floating && !a.park.IsParked(h) {
+		if a.settings.Mode == settings.Floating && winapi.Root(h) == h && !a.park.IsParked(h) {
 			if changed, frame := a.snappedStateChanged(h); changed {
 				// Reuse the frame already read by snappedStateChanged.
 				a.refreshStripZOrderForWindowAt(h, frame)

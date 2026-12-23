@@ -1020,7 +1020,7 @@ func (sw *settingsWindow) appListAdd(c *ui.Context, tr *i18n.Strings, l appList)
 			}
 			m.Separator()
 			if m.Item(tr.Browse).Chosen() {
-				sw.browse(tr, l.add)
+				sw.browse(tr, label, l.add)
 			}
 		})
 	}

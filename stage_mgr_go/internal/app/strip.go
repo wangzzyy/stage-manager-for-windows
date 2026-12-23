@@ -716,7 +716,8 @@ func (s *strip) refreshGameFullscreenAfterSettingsChange() {
 }
 
 func (s *strip) updateGameFullscreen() {
-	fg := winapi.Foreground()
+	fg := winapi.Foreground() // foreground is re-evaluated for every native event
+
 	candidate := fg
 	mon, full := winapi.FullscreenMonitor(candidate)
 	foregroundPID, _ := winapi.ProcessID(fg)
@@ -787,11 +788,56 @@ func (s *strip) updateGameFullscreen() {
 		return
 	}
 	if wasSuppressed {
-		debugf("strip %s: restoring sidebar after fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
-		s.shown = true
-		s.away = false
-		s.place()
+		s.restoreAfterGameFullscreen(fg, candidate, pid)
 	}
+}
+
+// gameFullscreenRestoreShown returns the resting visibility for each sidebar
+// mode after a game releases exclusive or borderless fullscreen.
+func gameFullscreenRestoreShown(mode settings.Mode) bool {
+	return mode == settings.Fixed
+}
+
+// restoreAfterGameFullscreen restores the mode-specific resting state instead
+// of forcing every strip open. Fixed mode reserves and shows its band again;
+// Floating mode returns to its tucked-away edge state and waits for a fresh
+// pointer-edge reveal. Transient interaction/coverage latches are discarded
+// because poll() deliberately stops advancing them while the game owns the
+// display.
+func (s *strip) restoreAfterGameFullscreen(foreground, candidate winapi.HWND, pid uint32) {
+	debugf("strip %s: restoring sidebar after fullscreen game foreground=%x candidate=%x pid=%d mode=%v",
+		s.d.mon.Device, foreground, candidate, pid, s.a.settings.Mode)
+
+	shown := gameFullscreenRestoreShown(s.a.settings.Mode)
+	s.shown = shown
+	s.visible = false
+	s.away = !shown
+	s.revealFromHidden = false
+	s.slideOutLocked = false
+
+	s.lastInside = time.Time{}
+	s.holdUntil = time.Time{}
+	s.edgeSince = time.Time{}
+	s.lastPointerAt = time.Time{}
+	s.wasInside = false
+	s.coverageKnown = false
+	s.wasFullyCovered = false
+	s.fullyCoveredAt = time.Time{}
+	s.fullyCoveredCache = false
+
+	s.edgeRaise = false
+	s.edgeReveal = false
+	s.edgeRevealZOrder = false
+	s.pointerOnStrip = false
+	s.pointerOnExposedStrip = false
+	s.zOrderKnown = false
+	s.near = 0
+	s.setClickThrough(true)
+
+	// place() re-registers the Fixed-mode AppBar and shows that strip. In
+	// Floating mode it only updates geometry; shown remains false so the
+	// normal edge-reveal path owns the next appearance.
+	s.place()
 }
 
 func (s *strip) poll(cur winapi.Point, now time.Time) {

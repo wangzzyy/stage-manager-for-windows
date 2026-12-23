@@ -168,6 +168,7 @@ type App struct {
 	windows  []catalog.Window
 	seen     map[winapi.HWND]time.Time // when a window was first listed
 	lost     map[winapi.HWND]time.Time // when a window was first seen off every display, unparked
+	zoomed   map[winapi.HWND]bool      // last observed maximize state, for one-shot z-order refreshes
 
 	parkingLayoutKey   string
 	parkingLayoutDirty bool
@@ -281,6 +282,7 @@ func Start(o Options) *App {
 		media:     newMedia(),
 		seen:           map[winapi.HWND]time.Time{},
 		lost:           map[winapi.HWND]time.Time{},
+		zoomed:         map[winapi.HWND]bool{},
 		parkingLayoutDirty: true,
 		parkingSizes:       map[winapi.HWND]winapi.Rect{},
 		parkingMonitors:    map[winapi.HWND]winapi.HMONITOR{},
@@ -1058,6 +1060,7 @@ func (a *App) displaysChanged() {
 // front-most app showing there, and parks the others.
 func (a *App) initStage() {
 	a.windows = a.cat.Windows()
+	a.rememberZoomedWindows()
 	a.refreshDragHints()
 	// Preserve each display's live desktop order before initStage parks any
 	// inactive HWND. Later enumeration of parked windows is not authoritative.
@@ -1147,6 +1150,7 @@ func (a *App) refresh() {
 	if len(a.queued) == 0 && a.restageNext() { return }
 	a.reparkEscaped()
 	a.windows = a.cat.Windows()
+	a.rememberZoomedWindows()
 	a.refreshDragHints()
 	a.updateParkingLayout()
 	if a.followMoved() {

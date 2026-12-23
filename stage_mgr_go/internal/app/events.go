@@ -843,7 +843,10 @@ func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
 }
 
 func (a *App) updateCovered() {
-	a.coverTimer = nil
+	if a.coverTimer != nil {
+		a.coverTimer.Stop()
+		a.coverTimer = nil
+	}
 	changed := false
 	for _, d := range a.displays {
 		if c := a.covered(d); c != d.covered {

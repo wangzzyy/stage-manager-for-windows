@@ -217,6 +217,18 @@ func (s *strip) right() bool { return s.a.right(s.d) }
 // place puts the window where the mode and the side want it: in a band of
 // the work area it reserves, or over that edge of the work area.
 func (s *strip) place() {
+	// Layout/settings changes must not resurrect a strip while a fullscreen
+	// game owns this display. The normal placement path resumes on exit.
+	if s.gameSuppressed {
+		if s.bar.Registered() {
+			s.bar.Remove()
+		}
+		s.shown = false
+		s.visible = false
+		s.win.Hide()
+		s.thumbWin.Hide()
+		return
+	}
 	right := s.right()
 	if s.bar.Registered() && right != s.placed {
 		// The band on the other edge goes back first, so that the shell

@@ -1101,52 +1101,15 @@ func (sw *settingsWindow) excludedPane(c *ui.Context, f form, tr *i18n.Strings) 
 
 // gamesPane lists applications explicitly treated as games for fullscreen sidebar suppression.
 func (sw *settingsWindow) gamesPane(c *ui.Context, f form, tr *i18n.Strings) {
-	t := f.t
-	add := func() {
-		ui.MenuButton(c, tr.AddGame, func(m *ui.Menu) {
-			for _, g := range sw.running() {
-				exe := g.front().Exe
-				if exe != "" && !sw.s.GameExe(exe) && m.Item(g.name).Chosen() {
-					sw.s = sw.s.WithGame(exe, true)
-					sw.apply()
-				}
-			}
-		})
-	}
-	f.group(c, tr.GamesLabel, &tip{lead: tr.GameTip}, func() {
-		if len(sw.s.Games) == 0 {
-			ui.Text(c, tr.GamesEmpty).FontSize(12).TextColor(t.TextMuted).Padding(14, rowPadX)
-		}
-		for _, entry := range sw.s.Games {
-			ui.Row(c).Key(entry).Padding(7, rowPadX).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(24, 24).Center().Children(func() { ui.Icon(c, appIcon).FontSize(20).TextColor(t.TextMuted) })
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-					ui.Text(c, strings.TrimSuffix(filepath.Base(entry), ".exe")).SingleLine()
-					ui.Text(c, entry).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(entry)
-				})
-				if ui.Button(c, "").Label(tr.Remove).Tooltip(tr.Remove).Children(func() { ui.Icon(c, removeIcon).FontSize(14) }).Clicked() {
-					sw.s.Games = slices.DeleteFunc(slices.Clone(sw.s.Games), func(e string) bool { return e == entry })
-					sw.apply()
-				}
-			})
-		}
-	}, add)
-	f.section(c, "", func() {
-		f.row(c, tr.AddGame, tr.GameTip, func() {
-			if ui.Button(c, tr.Browse).Clicked() {
-				sw.browseGame(tr, func(exe string) { sw.s = sw.s.WithGame(exe, true) })
-			}
-		})
+	sw.apps(c, f, tr, appList{
+		title: tr.GamesLabel,
+		tip: &tip{lead: tr.GameTip},
+		entries: sw.s.Games,
+		empty: tr.GamesEmpty,
+		has: sw.s.GameExe,
+		add: func(exe string) { sw.s = sw.s.WithGame(exe, true) },
+		remove: func(entry string) { sw.s = sw.s.WithGame(entry, false) },
 	})
-}
-
-func (sw *settingsWindow) browseGame(tr *i18n.Strings, add func(exe string)) {
-	opts := mygo.OpenDialogOptions{Parent: sw.win, Title: tr.AddGame, Filters: []mygo.FileFilter{{Name: tr.Programs, Extensions: []string{"exe"}}}}
-	go func() {
-		paths, err := mygo.Dialog.Open(opts)
-		if err != nil || len(paths) == 0 { return }
-		sw.win.Update(func() { add(paths[0]); sw.apply() })
-	}()
 }
 
 // aboutPane is the app's own page, as the About window of a Mac app: who

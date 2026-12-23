@@ -8,6 +8,7 @@ var en = Strings{
 	TabOverview:   "All Windows",
 	TabCompanions: "Exceptions",
 	TabExcluded:   "Excluded",
+	TabGames:      "Games",
 	TabAbout:      "About",
 
 	Language:           "Language",
@@ -121,6 +122,10 @@ var en = Strings{
 	FlightSpeedDesc:  "How fast windows fly from the sidebar to the stage and back.",
 
 	CompanionLabel: "Keep the current app when opened",
+	GamesLabel: "Apps that hide the sidebar when fullscreen",
+	GamesEmpty: "No games added yet.",
+	AddGame: "Add game",
+	GameTip: "Apps in this list are treated as games: whenever one covers a display in fullscreen or borderless fullscreen, Stage Manager hides the sidebar on that display. Windowed apps are unaffected.",
 	ExcludedLabel: "Windows Stage Manager leaves alone",
 	ExcludedEmpty: "No excluded apps yet.",
 	AddExcluded: "Exclude app",

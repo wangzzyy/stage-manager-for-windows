@@ -190,6 +190,7 @@ type Settings struct {
 	// Excluded lists executables Stage Manager must leave alone.
 	Excluded []string `json:"excluded,omitempty"`
 	Games []string `json:"games,omitempty"`
+	IgnoredGames []string `json:"ignoredGames,omitempty"`
 	// Displays turns the strip off on some displays, by device name
 	// (\\.\DISPLAY2). Displays not listed have one.
 	Displays map[string]bool `json:"displays,omitempty"`
@@ -381,6 +382,9 @@ func (s Settings) Normalize() Settings {
 	var games []string
 	for _, e := range s.Games { if e = companion(e); e != "" && !slices.Contains(games, e) { games = append(games, e) } }
 	s.Games = games
+	var ignoredGames []string
+	for _, e := range s.IgnoredGames { if e = companion(e); e != "" && !slices.Contains(ignoredGames, e) { ignoredGames = append(ignoredGames, e) } }
+	s.IgnoredGames = ignoredGames
 	var excluded []string
 	for _, e := range s.Excluded {
 		if e = companion(e); e != "" && !slices.Contains(excluded, e) { excluded = append(excluded, e) }
@@ -452,13 +456,16 @@ func (s Settings) WithExcluded(exe string, on bool) Settings {
 }
 
 // GameExe reports whether an executable is explicitly configured as a fullscreen game.
+func (s Settings) GameIgnoredExe(exe string) bool { return exe != "" && slices.ContainsFunc(s.IgnoredGames, func(e string) bool { return CompanionMatches(e, exe) }) }
+
 func (s Settings) GameExe(exe string) bool { return exe != "" && slices.ContainsFunc(s.Games, func(e string) bool { return CompanionMatches(e, exe) }) }
 
 // WithGame adds or removes an executable from the fullscreen game list.
 func (s Settings) WithGame(exe string, on bool) Settings {
 	path, name := companion(exe), exeName(exe)
 	s.Games = slices.DeleteFunc(slices.Clone(s.Games), func(e string) bool { return e == path || e == name })
-	if on && name != "" { s.Games = append(s.Games, name) }
+	s.IgnoredGames = slices.DeleteFunc(slices.Clone(s.IgnoredGames), func(e string) bool { return e == path || e == name })
+	if on && name != "" { s.Games = append(s.Games, name) } else if name != "" { s.IgnoredGames = append(s.IgnoredGames, name) }
 	return s.Normalize()
 }
 
@@ -500,6 +507,7 @@ func (s Settings) Clone() Settings {
 	s.KeepTogether = slices.Clone(s.KeepTogether)
 	s.Excluded = slices.Clone(s.Excluded)
 	s.Games = slices.Clone(s.Games)
+	s.IgnoredGames = slices.Clone(s.IgnoredGames)
 	return s
 }
 

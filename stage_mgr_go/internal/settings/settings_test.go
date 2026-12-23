@@ -11,34 +11,50 @@ import (
 )
 
 func TestConfiguredFullscreenGames(t *testing.T) {
-	s := (Settings{}).WithGame("C:\\Games\\Example.exe", true)
-	if !s.GameExe("C:\\Games\\Example.exe") || !s.GameExe("example.exe") {
-		t.Fatal("configured game should match its executable name")
+	const gamePath = `C:\Games\Example.exe`
+	const otherPath = `D:\Tools\Example.exe`
+
+	s := (Settings{}).WithGame(gamePath, true)
+	if !s.GameExe(gamePath) {
+		t.Fatal("configured game should match its exact executable path")
 	}
+	if s.GameExe(otherPath) || s.GameExe("example.exe") {
+		t.Fatal("a path-specific game rule must not match another app with the same filename")
+	}
+	if len(s.Games) != 1 || s.Games[0] != companion(gamePath) {
+		t.Fatalf("path-specific rule was not stored canonically: %#v", s.Games)
+	}
+
 	clone := s.Clone()
 	clone.Games[0] = "other"
-	if !s.GameExe("example.exe") {
+	if !s.GameExe(gamePath) {
 		t.Fatal("Clone should not share the games slice")
 	}
-	s = s.WithGame("example.exe", false)
-	if s.GameExe("example.exe") || len(s.Games) != 0 {
-		t.Fatal("removing a configured game should clear the entry")
+
+	// Removing by the same executable path clears only this application's rule.
+	s = s.WithGame(gamePath, false)
+	if s.GameExe(gamePath) || len(s.Games) != 0 {
+		t.Fatal("removing a configured game should clear its path entry")
 	}
-	if s.GameExe("example.exe") {
-		t.Fatal("removed game should no longer be explicitly configured")
+
+	// A legacy name-only entry remains supported for settings created by older versions.
+	legacy := (Settings{Games: []string{"example"}}).Normalize()
+	if !legacy.GameExe(gamePath) || !legacy.GameExe(otherPath) {
+		t.Fatal("legacy name-based game entry should remain compatible")
 	}
+
+	// Repeated add/remove cycles must not accumulate duplicates or leave stale entries.
 	for cycle := 0; cycle < 5; cycle++ {
-		s = s.WithGame("example.exe", true)
-		if !s.GameExe("example.exe") {
-			t.Fatalf("cycle %d: adding a game should restore its explicit entry", cycle+1)
+		s = s.WithGame(gamePath, true)
+		if !s.GameExe(gamePath) || len(s.Games) != 1 {
+			t.Fatalf("cycle %d: adding a game failed: %#v", cycle+1, s.Games)
 		}
-		s = s.WithGame("example.exe", false)
-		if s.GameExe("example.exe") {
-			t.Fatalf("cycle %d: removing a game should clear its explicit entry", cycle+1)
+		s = s.WithGame(gamePath, false)
+		if s.GameExe(gamePath) || len(s.Games) != 0 {
+			t.Fatalf("cycle %d: removing a game failed: %#v", cycle+1, s.Games)
 		}
 	}
 }
-
 func TestNormalizeClamps(t *testing.T) {
 	s := Settings{Mode: "sideways", Width: 9000, IconScale: 0.1, Quality: "ultra"}.Normalize()
 	if s.Mode != Fixed || s.Width != MaxWidth || s.IconScale != MinIconScale || s.Quality != Low {

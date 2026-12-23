@@ -10,6 +10,22 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
 )
 
+func TestConfiguredFullscreenGames(t *testing.T) {
+	s := (Settings{}).WithGame("C:\\Games\\Example.exe", true)
+	if !s.GameExe("C:\\Games\\Example.exe") || !s.GameExe("example.exe") {
+		t.Fatal("configured game should match its executable name")
+	}
+	clone := s.Clone()
+	clone.Games[0] = "other"
+	if !s.GameExe("example.exe") {
+		t.Fatal("Clone should not share the games slice")
+	}
+	s = s.WithGame("example.exe", false)
+	if s.GameExe("example.exe") || len(s.Games) != 0 {
+		t.Fatal("removing a configured game should clear the entry")
+	}
+}
+
 func TestNormalizeClamps(t *testing.T) {
 	s := Settings{Mode: "sideways", Width: 9000, IconScale: 0.1, Quality: "ultra"}.Normalize()
 	if s.Mode != Fixed || s.Width != MaxWidth || s.IconScale != MinIconScale || s.Quality != Low {

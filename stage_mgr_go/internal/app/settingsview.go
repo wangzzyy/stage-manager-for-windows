@@ -155,6 +155,7 @@ var settingsIcons = []*ui.SVG{
 	lineIcon(`<path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/><rect x="9" y="9" width="12" height="12" rx="2"/>`),
 	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>`),
 	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/>`),
+	lineIcon(`<path d="M6 7h12l2 10H4L6 7Z"/><path d="M8 11h4M10 9v4M16 11h.01M18 14h.01"/>`),
 }
 
 // The panes' indexes in settingsIcons. The overview's has its own pane, as
@@ -163,7 +164,8 @@ var settingsIcons = []*ui.SVG{
 const (
 	overviewTab = 3
 	excludedTab = 5
-	aboutTab    = 6
+	gamesTab    = 6
+	aboutTab    = 7
 )
 
 // The sidebar's width, and its width as icons alone in a window too
@@ -426,7 +428,7 @@ func (sw *settingsWindow) view(c *ui.Context) {
 		}
 	}
 
-	names := []string{tr.TabGeneral, tr.TabStrip, tr.TabStage, tr.TabOverview, tr.TabCompanions, tr.TabExcluded, tr.TabAbout}
+	names := []string{tr.TabGeneral, tr.TabStrip, tr.TabStage, tr.TabOverview, tr.TabCompanions, tr.TabExcluded, tr.TabGames, tr.TabAbout}
 	w, _ := c.Size()
 	// Use the settings window's surface and text colors for this notice,
 	// with a fully rounded capsule rather than MyGo's inverse-color toast.
@@ -467,6 +469,8 @@ func (sw *settingsWindow) view(c *ui.Context) {
 						sw.companionsPane(c, f, tr)
 					case excludedTab:
 						sw.excludedPane(c, f, tr)
+					case gamesTab:
+						sw.gamesPane(c, f, tr)
 					case aboutTab:
 						sw.aboutPane(c, f, tr)
 					}
@@ -1093,6 +1097,56 @@ func (sw *settingsWindow) excludedPane(c *ui.Context, f form, tr *i18n.Strings) 
 			})
 		}
 	}, add)
+}
+
+// gamesPane lists applications explicitly treated as games for fullscreen sidebar suppression.
+func (sw *settingsWindow) gamesPane(c *ui.Context, f form, tr *i18n.Strings) {
+	t := f.t
+	add := func() {
+		ui.MenuButton(c, tr.AddGame, func(m *ui.Menu) {
+			for _, g := range sw.running() {
+				exe := g.front().Exe
+				if exe != "" && !sw.s.GameExe(exe) && m.Item(g.name).Chosen() {
+					sw.s = sw.s.WithGame(exe, true)
+					sw.apply()
+				}
+			}
+		})
+	}
+	f.group(c, tr.GamesLabel, &tip{lead: tr.GameTip}, func() {
+		if len(sw.s.Games) == 0 {
+			ui.Text(c, tr.GamesEmpty).FontSize(12).TextColor(t.TextMuted).Padding(14, rowPadX)
+		}
+		for _, entry := range sw.s.Games {
+			ui.Row(c).Key(entry).Padding(7, rowPadX).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(24, 24).Center().Children(func() { ui.Icon(c, appIcon).FontSize(20).TextColor(t.TextMuted) })
+				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+					ui.Text(c, strings.TrimSuffix(filepath.Base(entry), ".exe")).SingleLine()
+					ui.Text(c, entry).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(entry)
+				})
+				if ui.Button(c, "").Label(tr.Remove).Tooltip(tr.Remove).Children(func() { ui.Icon(c, removeIcon).FontSize(14) }).Clicked() {
+					sw.s.Games = slices.DeleteFunc(slices.Clone(sw.s.Games), func(e string) bool { return e == entry })
+					sw.apply()
+				}
+			})
+		}
+	}, add)
+	f.section(c, "", func() {
+		f.row(c, tr.AddGame, tr.GameTip, func() {
+			if ui.Button(c, tr.Browse).Clicked() {
+				sw.browseGame(tr, func(exe string) { sw.s = sw.s.WithGame(exe, true) })
+			}
+		})
+	})
+}
+
+func (sw *settingsWindow) browseGame(tr *i18n.Strings, add func(exe string)) {
+	opts := mygo.OpenDialogOptions{Parent: sw.win, Title: tr.AddGame, Filters: []mygo.FileFilter{{Name: tr.Programs, Extensions: []string{"exe"}}}}
+	go func() {
+		paths, err := mygo.Dialog.Open(opts)
+		if err != nil || len(paths) == 0 { return }
+		sw.win.Update(func() { add(paths[0]); sw.apply() })
+	}()
 }
 
 // aboutPane is the app's own page, as the About window of a Mac app: who

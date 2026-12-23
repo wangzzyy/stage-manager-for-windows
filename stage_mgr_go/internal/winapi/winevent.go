@@ -90,8 +90,11 @@ var (
 )
 
 // HookGameWindowEvents subscribes to foreground, fullscreen geometry,
-// visibility, and minimize/restore changes. The callback runs on the
-// installing thread; callers should defer UI work with their main-loop post.
+// visibility, and minimize/restore changes, including foreground changes to
+// this process. Own-process foreground events are essential: Stage Manager's
+// settings and Win+Tab overview must clear a game's suppression state. The
+// callback runs on the installing thread; callers should defer UI work with
+// their main-loop post.
 func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 	if fn == nil {
 		return func() {}
@@ -105,7 +108,7 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 	}
 	var hooks []uintptr
 	for _, r := range ranges {
-		h, _, _ := procSetWinEventHook.Call(uintptr(r[0]), uintptr(r[1]), 0, gameEventProc, 0, 0, winEventOutOfContext|winEventSkipOwnProcess)
+		h, _, _ := procSetWinEventHook.Call(uintptr(r[0]), uintptr(r[1]), 0, gameEventProc, 0, 0, winEventOutOfContext)
 		if h != 0 {
 			gameEventMu.Lock()
 			gameEventCallbacks[h] = fn

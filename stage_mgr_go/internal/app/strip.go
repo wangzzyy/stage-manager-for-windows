@@ -716,7 +716,7 @@ func (s *strip) refreshGameFullscreenAfterSettingsChange() {
 }
 
 func (s *strip) updateGameFullscreen() {
-	fg := winapi.Foreground() // foreground is re-evaluated for every native event
+	fg := winapi.Foreground()
 
 	candidate := fg
 	mon, full := winapi.FullscreenMonitor(candidate)

@@ -544,6 +544,7 @@ func (a *App) forgetDestroyedWindow(h winapi.HWND) {
 	}
 	delete(a.dragRestore, h)
 	delete(a.dragHints, h)
+	delete(a.snapped, h)
 	delete(a.snapAssistCandidates, h)
 	delete(a.activeWindowHandoffs, h)
 	for _, d := range a.displays {
@@ -794,13 +795,16 @@ type snappedWindowState struct {
 // strip's z-order merely because a transient rectangle happens to align to
 // the Snap Layout grid.
 func (a *App) snappedStateChanged(h winapi.HWND) bool {
-	if h == 0 || !winapi.IsWindow(h) {
+	if h == 0 {
 		return false
 	}
 	if a.snapped == nil {
 		a.snapped = make(map[winapi.HWND]snappedWindowState)
 	}
 	frame := winapi.FrameBounds(h)
+	if frame.Empty() {
+		return false
+	}
 	previous, known := a.snapped[h]
 	current := snappedWindowState{frame: frame}
 	// Ordinary moves and shake gestures preserve frame dimensions. Skip
@@ -828,7 +832,7 @@ func (a *App) scheduleStripCoverageRefresh() {
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
-	if a.quitting || !winapi.IsWindow(h) || winapi.Root(h) != h {
+	if a.quitting || h == 0 || winapi.Root(h) != h {
 		return
 	}
 	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))

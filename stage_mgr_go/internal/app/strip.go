@@ -71,6 +71,7 @@ type strip struct {
 	lastTaskbarCheck time.Time // throttle fallback checks for taskbar geometry changes
 	taskbarLayoutTimer *time.Timer // debounce repeated taskbar location notifications
 	taskbarMoveTimer *time.Timer
+	taskbarMovePending bool // taskbar repositioning waits until stage flights finish
 	taskbarMoveFrom winapi.Rect
 	taskbarMoveTo winapi.Rect
 	taskbarMoveStarted time.Time
@@ -265,6 +266,11 @@ func (s *strip) animateTaskbarPosition() {
 	if s.a.quitting || s.d.strip != s || s.a.settings.Mode != settings.Floating {
 		return
 	}
+	if s.switching {
+		s.taskbarMovePending = true
+		return
+	}
+	s.taskbarMovePending = false
 	mon := winapi.MonitorInfo(s.d.mon.Handle)
 	width := int32(math.Round(s.a.settings.Width * mon.Scale()))
 	to := winapi.Rect{Left: mon.Work.Left, Top: mon.Work.Top, Right: mon.Work.Left + width, Bottom: mon.Work.Bottom}
@@ -517,6 +523,16 @@ func (s *strip) setSwitching(v bool) {
 	if s.switching == v {
 		return
 	}
+	if v && s.taskbarMoveTimer != nil {
+		// Pause an already-running taskbar move when a stage flight starts.
+		// Keep its interpolated position and finish the remaining move later.
+		p := float64(time.Since(s.taskbarMoveStarted)) / float64(taskbarMoveDuration)
+		s.rect = interpolateRect(s.taskbarMoveFrom, s.taskbarMoveTo, taskbarMoveEase(p))
+		s.taskbarMoveTimer.Stop()
+		s.taskbarMoveTimer = nil
+		s.taskbarMovePending = true
+		s.applyBounds()
+	}
 	s.switching = v
 	s.syncZOrder()
 }
@@ -617,6 +633,12 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
 func (s *strip) poll(cur winapi.Point, now time.Time) {
+	// Taskbar layout changes are deferred while stage windows fly between
+	// cards and the desktop. Start the smooth repositioning on the first
+	// poll after the flight transition releases its lock.
+	if s.taskbarMovePending && !s.switching {
+		s.animateTaskbarPosition()
+	}
 	// WinEvent notifications are the primary signal. Keep a low-frequency
 	// fallback for shell transitions that do not emit a location event.
 	if s.a.settings.Mode == settings.Floating && now.Sub(s.lastTaskbarCheck) >= 2*time.Second {

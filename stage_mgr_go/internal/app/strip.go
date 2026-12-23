@@ -701,6 +701,15 @@ func sameProcessFullscreenOwner(foreground, owner winapi.HWND, foregroundPID, ow
 		foregroundPID != 0 && foregroundPID == ownerPID
 }
 
+// gameFullscreenIdentityChanged detects a stale suppression owner even when
+// Windows reuses the same foreground HWND for a different process/window
+// lifecycle. The candidate and PID are tracked separately because a popup
+// can temporarily become foreground while its fullscreen root owner remains
+// the actual suppression owner.
+func gameFullscreenIdentityChanged(foreground, previousForeground, candidate, previousCandidate winapi.HWND, pid, previousPID uint32) bool {
+	return foreground != previousForeground || candidate != previousCandidate || pid != previousPID
+}
+
 // refreshGameFullscreenAfterSettingsChange invalidates both the module cache
 // and any pending event debounce before immediately reclassifying the current
 // foreground window. Repeated add/remove cycles therefore use the latest list.
@@ -846,7 +855,15 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// Compare the cheap foreground HWND snapshot before short-circuiting so
 	// Alt+Tab/Win+Tab can never leave the previous window's suppression stuck.
 	if s.gameSuppressed {
-		if fg := winapi.Foreground(); fg != s.gameForeground {
+		fg := winapi.Foreground()
+		candidatePID := uint32(0)
+		candidateValid := winapi.IsWindow(s.gameCandidate)
+		if candidateValid {
+			candidatePID, _ = winapi.ProcessID(s.gameCandidate)
+		}
+		if !candidateValid || gameFullscreenIdentityChanged(
+			fg, s.gameForeground, s.gameCandidate, s.gameCandidate, candidatePID, s.gamePID,
+		) {
 			s.updateGameFullscreen()
 		}
 		if s.gameSuppressed {

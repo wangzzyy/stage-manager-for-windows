@@ -90,6 +90,28 @@ func TestCoveredAutoHideShouldHonorHold(t *testing.T) {
 	}
 }
 
+func TestStripPointerInBand(t *testing.T) {
+	tests := []struct {
+		name       string
+		visible    bool
+		inOverview bool
+		contains   bool
+		want       bool
+	}{
+		{name: "hidden strip is not hovered", contains: true, want: false},
+		{name: "visible strip pointer inside", visible: true, contains: true, want: true},
+		{name: "visible strip pointer outside", visible: true, contains: false, want: false},
+		{name: "overview ignores strip band", visible: true, inOverview: true, contains: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stripPointerInBand(tt.visible, tt.inOverview, tt.contains); got != tt.want {
+				t.Fatalf("stripPointerInBand() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCoveredAutoHideShouldKeepShown(t *testing.T) {
 	tests := []struct {
 		name         string

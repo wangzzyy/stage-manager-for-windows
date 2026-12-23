@@ -377,6 +377,10 @@ func coveredAutoHideApplies(hideWhenCovered, fullyCovered bool) bool {
 	return hideWhenCovered || fullyCovered
 }
 
+func stripPointerInBand(visible, inOverview, contains bool) bool {
+	return visible && !inOverview && contains
+}
+
 // A fully covered strip with the setting disabled must begin sliding out
 // as soon as the pointer leaves. The regular hold timer remains in effect
 // for the enabled policy and for partially covered strips.
@@ -757,7 +761,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		want := now.Sub(s.lastInside) < autoHide || now.Before(s.holdUntil) || s.dragging ||
 			(!s.d.covered && s.d.waiting() > 0 && s.a.ready)
-		inStrip := !s.d.inOverview && s.rect.Contains(cur)
+		inStrip := stripPointerInBand(s.visible, s.d.inOverview, s.rect.Contains(cur))
 		if edgeWake {
 			s.edgeReveal = true
 		} else if !inStrip {

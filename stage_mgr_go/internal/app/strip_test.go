@@ -1,6 +1,10 @@
 package app
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+)
 
 func TestEdgeWakeAllowed(t *testing.T) {
 	const top, bottom, deadZone = 100, 1100, 80
@@ -236,3 +240,26 @@ func TestCardRestoreZOrderLock(t *testing.T) {
 	}
 }
 
+
+func TestSameProcessFullscreenOwner(t *testing.T) {
+	tests := []struct {
+		name string
+		foreground, owner winapi.HWND
+		foregroundPID, ownerPID uint32
+		want bool
+	}{
+		{name: "same-process owned popup follows fullscreen owner", foreground: 10, owner: 20, foregroundPID: 100, ownerPID: 100, want: true},
+		{name: "different process cannot inherit fullscreen state", foreground: 10, owner: 20, foregroundPID: 100, ownerPID: 200},
+		{name: "same window is not an owner fallback", foreground: 10, owner: 10, foregroundPID: 100, ownerPID: 100},
+		{name: "missing foreground is rejected", owner: 20, ownerPID: 100},
+		{name: "missing owner is rejected", foreground: 10, foregroundPID: 100},
+		{name: "zero process identity is rejected", foreground: 10, owner: 20, ownerPID: 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sameProcessFullscreenOwner(tt.foreground, tt.owner, tt.foregroundPID, tt.ownerPID); got != tt.want {
+				t.Fatalf("sameProcessFullscreenOwner() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

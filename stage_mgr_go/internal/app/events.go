@@ -772,7 +772,8 @@ func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
 		d.covered = covered
 		a.redraw()
 	}
-	d.strip.zOrderKnown = false
+	// Re-evaluate the desired order, but let syncZOrder skip the native
+	// SetWindowPos when the effective topmost state has not changed.
 	d.strip.syncZOrder()
 }
 

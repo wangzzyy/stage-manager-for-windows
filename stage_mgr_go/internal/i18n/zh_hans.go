@@ -125,7 +125,7 @@ var zhHans = Strings{
 	GamesLabel: "全屏时隐藏侧边栏的应用",
 	GamesEmpty: "还没有添加游戏。",
 	AddGame: "添加游戏",
-	GameTip: "列表中的应用会被视为游戏：当它以全屏或无边框全屏覆盖显示器时，Stage Manager 会隐藏该显示器上的侧边栏。窗口化运行时不会隐藏。",
+	GameTip: "列表中的应用会被视为游戏：当它以全屏或无边框全屏覆盖显示器时，Stage Manager 会隐藏该显示器上的侧边栏，并禁用鼠标移到屏幕边缘唤出侧边栏。窗口化运行时不会隐藏。",
 	ExcludedLabel: "Stage Manager 不管理的应用",
 	ExcludedEmpty: "还没有排除的应用。",
 	AddExcluded: "排除应用",

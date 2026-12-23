@@ -59,6 +59,7 @@ type strip struct {
 	gameCheckAt time.Time // throttles engine inspection of the foreground process
 	gameCheckPID uint32
 	gameCheckResult bool
+	gameEngineCheckedAt time.Time
 	gameSuppressed bool // native strip and Fixed-mode AppBar are suspended for a detected game
 	pointerOnStrip bool // the pointer is over the visible strip band
 	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
@@ -661,10 +662,11 @@ func (s *strip) pollGameFullscreen(now time.Time) {
 	if full && mon.Device == s.d.mon.Device {
 		pid, _ := winapi.ProcessID(fg)
 		if pid != 0 {
-			if pid == s.gameCheckPID {
+			if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < 10*time.Second {
 				game = s.gameCheckResult
 			} else {
 				s.gameCheckPID = pid
+				s.gameEngineCheckedAt = now
 				s.gameCheckResult = winapi.ProcessGameEngine(pid)
 				game = s.gameCheckResult
 			}

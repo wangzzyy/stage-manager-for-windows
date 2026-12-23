@@ -189,6 +189,7 @@ type Settings struct {
 	KeepTogether []string `json:"keepTogether"`
 	// Excluded lists executables Stage Manager must leave alone.
 	Excluded []string `json:"excluded,omitempty"`
+	Games []string `json:"games,omitempty"`
 	// Displays turns the strip off on some displays, by device name
 	// (\\.\DISPLAY2). Displays not listed have one.
 	Displays map[string]bool `json:"displays,omitempty"`
@@ -377,6 +378,9 @@ func (s Settings) Normalize() Settings {
 	var together []string
 	for _, e := range s.KeepTogether { if e = companion(e); e != "" && !slices.Contains(together, e) { together = append(together, e) } }
 	s.KeepTogether = together
+	var games []string
+	for _, e := range s.Games { if e = companion(e); e != "" && !slices.Contains(games, e) { games = append(games, e) } }
+	s.Games = games
 	var excluded []string
 	for _, e := range s.Excluded {
 		if e = companion(e); e != "" && !slices.Contains(excluded, e) { excluded = append(excluded, e) }
@@ -447,6 +451,17 @@ func (s Settings) WithExcluded(exe string, on bool) Settings {
 	return s.Normalize()
 }
 
+// GameExe reports whether an executable is explicitly configured as a fullscreen game.
+func (s Settings) GameExe(exe string) bool { return exe != "" && slices.ContainsFunc(s.Games, func(e string) bool { return CompanionMatches(e, exe) }) }
+
+// WithGame adds or removes an executable from the fullscreen game list.
+func (s Settings) WithGame(exe string, on bool) Settings {
+	path, name := companion(exe), exeName(exe)
+	s.Games = slices.DeleteFunc(slices.Clone(s.Games), func(e string) bool { return e == path || e == name })
+	if on && name != "" { s.Games = append(s.Games, name) }
+	return s.Normalize()
+}
+
 // companion returns an entry of the companions as it is kept: a path, told
 // by its folder, in lower case with backslashes; else a name, as exeName
 // returns it.
@@ -484,6 +499,7 @@ func (s Settings) Clone() Settings {
 	s.Companions = slices.Clone(s.Companions)
 	s.KeepTogether = slices.Clone(s.KeepTogether)
 	s.Excluded = slices.Clone(s.Excluded)
+	s.Games = slices.Clone(s.Games)
 	return s
 }
 

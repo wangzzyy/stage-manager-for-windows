@@ -577,6 +577,9 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		a.startDrag(h)
 		return
 	case winapi.EventObjectCreate:
+		if winapi.Root(h) == h && winapi.IsWindow(h) {
+			a.rememberZoomedWindow(h)
+		}
 		if winapi.ClassName(h) == peekClass {
 			a.peekStart(h)
 			return
@@ -591,6 +594,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.peekEnd()
 			return
 		}
+		delete(a.zoomed, h)
 		a.forgetDestroyedWindow(h)
 		a.noteClosed(h)
 	case winapi.EventObjectHide:
@@ -627,10 +631,9 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			}
 		}
 	case winapi.EventObjectStateChange:
-		// Maximize can change the native window stack before its final
-		// geometry notification. Refresh this display using the same
-		// cached-Z-order invalidation as drag-end.
-		if a.settings.Mode == settings.Floating {
+		// Refresh only when the normal/maximized state actually changes;
+		// Windows may emit duplicate state notifications for one transition.
+		if a.settings.Mode == settings.Floating && a.zoomedStateChanged(h) {
 			a.refreshStripZOrderForWindow(h)
 		}
 	case winapi.EventObjectLocationChange:
@@ -699,20 +702,8 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				a.refreshSoon()
 			}
 		}
-		// Moves of parked windows are ours. Others only matter for whether
-		// a floating strip is covered.
-		if !a.park.IsParked(h) && a.settings.Mode == settings.Floating && winapi.Root(h) == h {
-			// Restore may report LOCATIONCHANGE after STATECHANGE. Debounce
-			// to the final restored geometry, then reconcile the affected
-			// display's coverage and native stacking order.
-			if a.coverTimer != nil {
-				a.coverTimer.Stop()
-			}
-			a.coverTimer = after(50*time.Millisecond, func() {
-				a.coverTimer = nil
-				a.refreshStripZOrderForWindow(h)
-			})
-		}
+		// Position-only changes do not alter maximize state and must not
+		// trigger a sidebar z-order refresh.
 		return
 	}
 	// Destroyed windows can no longer be asked anything: let them through.
@@ -731,6 +722,42 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 
 func (a *App) isListed(h winapi.HWND) bool {
 	return slices.ContainsFunc(a.windows, func(w catalog.Window) bool { return w.HWND == h })
+}
+
+
+ // rememberZoomedWindow records a window's maximize state once. Existing
+ // entries are advanced only by an actual state-change notification.
+func (a *App) rememberZoomedWindow(h winapi.HWND) {
+	if h == 0 || !winapi.IsWindow(h) {
+		return
+	}
+	if a.zoomed == nil {
+		a.zoomed = make(map[winapi.HWND]bool)
+	}
+	if _, ok := a.zoomed[h]; !ok {
+		a.zoomed[h] = winapi.IsZoomed(h)
+	}
+}
+
+func (a *App) rememberZoomedWindows() {
+	for _, w := range a.windows {
+		a.rememberZoomedWindow(w.HWND)
+	}
+}
+
+// zoomedStateChanged consumes duplicate notifications and reports only a
+// real transition between normal and maximized.
+func (a *App) zoomedStateChanged(h winapi.HWND) bool {
+	if h == 0 || !winapi.IsWindow(h) {
+		return false
+	}
+	if a.zoomed == nil {
+		a.zoomed = make(map[winapi.HWND]bool)
+	}
+	current := winapi.IsZoomed(h)
+	previous, known := a.zoomed[h]
+	a.zoomed[h] = current
+	return known && previous != current
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {

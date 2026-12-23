@@ -824,7 +824,7 @@ func (a *App) scheduleStripCoverageRefresh() {
 	if a.quitting || a.coverTimer != nil {
 		return
 	}
-	a.coverTimer = after(16*time.Millisecond, a.updateCovered)
+	a.coverTimer = after(50*time.Millisecond, a.updateCovered)
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {

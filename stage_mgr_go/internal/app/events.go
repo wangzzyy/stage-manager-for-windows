@@ -634,7 +634,17 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// Refresh only when the normal/maximized state actually changes;
 		// Windows may emit duplicate state notifications for one transition.
 		if a.settings.Mode == settings.Floating && a.zoomedStateChanged(h) {
-			a.refreshStripZOrderForWindow(h)
+			if winapi.IsZoomed(h) {
+				a.refreshStripZOrderForWindow(h)
+			} else {
+				// Let the native restore finish before touching the strip's
+				// z-order; otherwise SetWindowPos can contend with the restore.
+				after(80*time.Millisecond, func() {
+					if !a.quitting && winapi.IsWindow(h) && !winapi.IsZoomed(h) {
+						a.refreshStripZOrderForWindow(h)
+					}
+				})
+			}
 		}
 	case winapi.EventObjectLocationChange:
 		if a.drag != nil && h == a.drag.h {

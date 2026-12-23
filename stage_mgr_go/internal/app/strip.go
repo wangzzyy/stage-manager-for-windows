@@ -65,6 +65,7 @@ type strip struct {
 	gamePID uint32 // process identity used for the current classification
 	gameMonitor string // display identity used for the current classification
 	gameSuppressed bool // native strip and Fixed-mode AppBar are suspended for a detected game
+	gameSuppressPending bool // finish the strip's slide-out before hiding its native windows
 	pointerOnStrip bool // the pointer is over the visible strip band
 	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
 	pointerOnExposedStrip bool // the pointer is over an uncovered part of the visible strip
@@ -247,6 +248,10 @@ func (s *strip) place() {
 		s.visible = false
 		s.win.Hide()
 		s.thumbWin.Hide()
+		return
+	}
+	if s.gameSuppressPending {
+		// The current slide-out owns the native window until its final frame.
 		return
 	}
 	right := s.right()
@@ -470,6 +475,11 @@ func cardRestoreZOrderLock(locked, floating, hideWhenCovered, covered, fullyCove
 }
 
 func (s *strip) zOrder() winapi.HWND {
+	// Keep a manually selected fullscreen app from cutting off the sidebar's
+	// slide-out: it stays above the app until the renderer settles at the edge.
+	if s.gameSuppressPending && !s.away {
+		return winapi.HwndTopmost
+	}
 	// During overview closing, the strip must stay below the stage windows
 	// and their shrink animation, regardless of pointer or coverage changes.
 	if s.overviewClosing || s.overviewLowered {
@@ -781,22 +791,24 @@ func (s *strip) updateGameFullscreen() {
 	s.gameMonitor = monitor
 
 	wasSuppressed := s.gameSuppressed
-	s.gameSuppressed = game
 	if game {
-		if !wasSuppressed {
-			debugf("strip %s: suppressing sidebar for fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
-			if s.bar.Registered() {
-				s.bar.Remove()
-			}
+		if !wasSuppressed && !s.gameSuppressPending {
+			debugf("strip %s: starting sidebar slide-out for fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
+			s.gameSuppressPending = true
+			// Reuse the renderer-owned slide-out lifecycle. Keep the strip
+			// topmost until view() confirms that its final frame has settled.
 			s.shown = false
-			s.visible = false
-			s.away = true
-			s.win.Hide()
-			s.thumbWin.Hide()
+			s.slideOutLocked = true
+			s.edgeRevealZOrder = true
+			s.zOrderKnown = false
+			s.syncZOrder()
+			s.win.Invalidate()
 		}
 		return
 	}
-	if wasSuppressed {
+	if wasSuppressed || s.gameSuppressPending {
+		s.gameSuppressPending = false
+		s.gameSuppressed = false
 		s.restoreAfterGameFullscreen(fg, candidate, pid)
 	}
 }
@@ -1073,10 +1085,21 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// ago, and the next frame finds it over, the strip in at once
 		// whatever its speed.
 		if !s.shown && s.visible && s.away {
+			if s.gameSuppressPending {
+				// The renderer has drawn the final tucked-away frame. Only now
+				// release the Fixed-mode work-area reservation and hide HWNDs.
+				if s.bar.Registered() {
+					s.bar.Remove()
+				}
+				s.gameSuppressPending = false
+				s.gameSuppressed = true
+				debugf("strip %s: fullscreen-game slide-out complete; hiding sidebar", s.d.mon.Device)
+			}
 			s.win.Hide()
 			s.thumbWin.Hide()
 			s.visible = false
 			s.slideOutLocked = false
+			s.edgeRevealZOrder = false
 		}
 	}
 	// A press that began on a card keeps the window taking the pointer

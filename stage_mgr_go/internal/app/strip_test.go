@@ -241,6 +241,24 @@ func TestCardRestoreZOrderLock(t *testing.T) {
 }
 
 
+func TestGameFullscreenRestoreShown(t *testing.T) {
+	tests := []struct {
+		name string
+		mode settings.Mode
+		want bool
+	}{
+		{name: "fixed mode restores visible sidebar", mode: settings.Fixed, want: true},
+		{name: "floating mode waits for edge reveal", mode: settings.Floating, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gameFullscreenRestoreShown(tt.mode); got != tt.want {
+				t.Fatalf("gameFullscreenRestoreShown(%v) = %v, want %v", tt.mode, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSameProcessFullscreenOwner(t *testing.T) {
 	tests := []struct {
 		name string

@@ -330,7 +330,9 @@ func (s *strip) taskbarMoveFrame() {
 // taskbar moves; promoting it on every such update also reorders the sibling
 // overlay repeatedly, making DWM thumbnails cover and uncover the icons.
 func (s *strip) applyBounds() {
-	s.fullyCoveredAt = time.Time{}
+	// Keep the 50 ms fully-covered cache alive during animated bounds
+	// updates (notably taskbar repositioning). Invalidating it on every
+	// animation frame would restore the original per-frame geometry scan.
 	r := s.rect
 	winapi.SetWindowPos(s.hwnd, winapi.HwndNoTopmost, r.Left, r.Top, r.W(), r.H(),
 		winapi.SwpNoActivate|winapi.SwpNoZOrder)

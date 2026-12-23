@@ -60,6 +60,10 @@ type strip struct {
 	gameCheckResult bool
 	gameEngineCheckedAt time.Time
 	gameFullscreenTimer *time.Timer // coalesce bursts of foreground/geometry events
+	gameForeground winapi.HWND // foreground window used for the current classification
+	gameCandidate winapi.HWND // fullscreen owner window, when a same-process popup is foreground
+	gamePID uint32 // process identity used for the current classification
+	gameMonitor string // display identity used for the current classification
 	gameSuppressed bool // native strip and Fixed-mode AppBar are suspended for a detected game
 	pointerOnStrip bool // the pointer is over the visible strip band
 	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
@@ -688,24 +692,54 @@ func (s *strip) scheduleGameFullscreenUpdate() {
 	})
 }
 
+// sameProcessFullscreenOwner allows a fullscreen owner to stand in for a
+// smaller foreground popup only when both windows belong to the same process.
+// This prevents Alt+Tab, Task View, and unrelated owned windows from inheriting
+// another application's fullscreen-game classification.
+func sameProcessFullscreenOwner(foreground, owner winapi.HWND, foregroundPID, ownerPID uint32) bool {
+	return foreground != 0 && owner != 0 && owner != foreground &&
+		foregroundPID != 0 && foregroundPID == ownerPID
+}
+
+// refreshGameFullscreenAfterSettingsChange invalidates both the module cache
+// and any pending event debounce before immediately reclassifying the current
+// foreground window. Repeated add/remove cycles therefore use the latest list.
+func (s *strip) refreshGameFullscreenAfterSettingsChange() {
+	if s.gameFullscreenTimer != nil {
+		s.gameFullscreenTimer.Stop()
+		s.gameFullscreenTimer = nil
+	}
+	s.gameCheckPID = 0
+	s.gameCheckResult = false
+	s.gameEngineCheckedAt = time.Time{}
+	s.updateGameFullscreen()
+}
+
 func (s *strip) updateGameFullscreen() {
 	fg := winapi.Foreground()
 	candidate := fg
 	mon, full := winapi.FullscreenMonitor(candidate)
-	// A fullscreen game may activate an owned dialog, menu or popup whose
-	// own bounds are smaller than the monitor. Classify against its root owner
-	// so these transient foreground windows do not reveal the sidebar.
-	if !full {
-		if owner := winapi.RootOwner(fg); owner != 0 && owner != fg {
+	foregroundPID, _ := winapi.ProcessID(fg)
+	// A fullscreen game may activate a popup whose own bounds are smaller.
+	// Only follow the root-owner chain when it remains within the same process;
+	// cross-process owner chains are deliberately not allowed to transfer state.
+	if !full && fg != 0 {
+		if owner := winapi.RootOwner(fg); sameProcessFullscreenOwner(fg, owner, foregroundPID, func() uint32 {
+			pid, _ := winapi.ProcessID(owner)
+			return pid
+		}()) {
 			if ownerMon, ownerFull := winapi.FullscreenMonitor(owner); ownerFull {
 				candidate, mon, full = owner, ownerMon, true
 			}
 		}
 	}
 	game := false
-	if full && mon.Device == s.d.mon.Device {
-		pid, _ := winapi.ProcessID(candidate)
-		if pid != 0 {
+	var pid uint32
+	monitor := ""
+	if full {
+		monitor = mon.Device
+		pid, _ = winapi.ProcessID(candidate)
+		if monitor == s.d.mon.Device && pid != 0 {
 			exe := winapi.ProcessPath(pid)
 			// An explicitly listed app is always treated as a game;
 			// otherwise identify it by its loaded game-engine modules.
@@ -727,26 +761,37 @@ func (s *strip) updateGameFullscreen() {
 			}
 		}
 	}
-	if game == s.gameSuppressed {
-		return
-	}
+
+	// Keep the identity of the window that justified the decision, rather
+	// than treating gameSuppressed as a process-wide or sticky mode. The
+	// engine-module cache remains PID-scoped; the suppression decision does not.
+	s.gameForeground = fg
+	s.gameCandidate = candidate
+	s.gamePID = pid
+	s.gameMonitor = monitor
+
+	wasSuppressed := s.gameSuppressed
 	s.gameSuppressed = game
 	if game {
-		debugf("strip %s: suppressing sidebar for fullscreen game foreground=%x owner=%x", s.d.mon.Device, fg, candidate)
-		if s.bar.Registered() {
-			s.bar.Remove()
+		if !wasSuppressed {
+			debugf("strip %s: suppressing sidebar for fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
+			if s.bar.Registered() {
+				s.bar.Remove()
+			}
+			s.shown = false
+			s.visible = false
+			s.away = true
+			s.win.Hide()
+			s.thumbWin.Hide()
 		}
-		s.shown = false
-		s.visible = false
-		s.away = true
-		s.win.Hide()
-		s.thumbWin.Hide()
 		return
 	}
-	debugf("strip %s: restoring sidebar after fullscreen game foreground=%x", s.d.mon.Device, fg)
-	s.shown = true
-	s.away = false
-	s.place()
+	if wasSuppressed {
+		debugf("strip %s: restoring sidebar after fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
+		s.shown = true
+		s.away = false
+		s.place()
+	}
 }
 
 func (s *strip) poll(cur winapi.Point, now time.Time) {

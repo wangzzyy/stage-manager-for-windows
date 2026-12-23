@@ -57,6 +57,7 @@ type strip struct {
 	holding      bool // the button went down on a card and is still down
 	fullScreen     bool // a full-screen app is on the display
 	pointerOnStrip bool // the pointer is over the visible strip band
+	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
 	pointerOnExposedStrip bool // the pointer is over an uncovered part of the visible strip
 	edgeRaise bool // the screen edge explicitly revealed a partly covered sidebar
 	edgeReveal bool // the strip was explicitly revealed from the screen edge while covered
@@ -377,8 +378,8 @@ func coveredAutoHideApplies(hideWhenCovered, fullyCovered bool) bool {
 	return hideWhenCovered || fullyCovered
 }
 
-func stripPointerInBand(visible, inOverview, contains bool) bool {
-	return visible && !inOverview && contains
+func stripPointerInBand(visible, inOverview, contains, slideOutLocked bool) bool {
+	return visible && !inOverview && !slideOutLocked && contains
 }
 
 // A fully covered strip with the setting disabled must begin sliding out
@@ -631,11 +632,11 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// Observe external file drags from any foreground application without
 	// participating in the drag session or changing native/UI input handling.
 	s.pollExternalDrag(cur, now)
-	inside := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
+	inside := !s.slideOutLocked && s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are
 	// left undisturbed by captures.
-	onList := s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.overLineup(cur)
+	onList := !s.slideOutLocked && s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.overLineup(cur)
 	if inside && !s.wasInside && s.a.cardDrag == nil && !s.a.busy {
 		// The pointer reached the cards: a switch may follow, so the
 		// windows on the stage get fresh stills to fly with now. Not while
@@ -665,7 +666,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			x0 = m.Right - edgeWidth
 		}
 		deadZone := int32(math.Round(edgeDeadZone * s.scale))
-		if cur.X >= x0 && cur.X < x0+edgeWidth && edgeWakeAllowed(cur.Y, m.Top, m.Bottom, deadZone) {
+		if !s.slideOutLocked && cur.X >= x0 && cur.X < x0+edgeWidth && edgeWakeAllowed(cur.Y, m.Top, m.Bottom, deadZone) {
 			// Where another display lies beyond the edge, the pointer
 			// crosses it on its way there: it has to rest a moment.
 			if s.edgeSince.IsZero() {
@@ -693,7 +694,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// Do not rely on pointerOnStrip here: it is updated later in this
 		// poll, so on the first tick after a card animation changes hit
 		// geometry it can still be false and let the strip start hiding.
-		if s.visible && !s.d.inOverview {
+		if s.visible && !s.slideOutLocked && !s.d.inOverview {
 			if s.rect.Contains(cur) {
 				s.lastInside = now
 			} else if s.pointerOnStrip {
@@ -761,7 +762,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		want := now.Sub(s.lastInside) < autoHide || now.Before(s.holdUntil) || s.dragging ||
 			(!s.d.covered && s.d.waiting() > 0 && s.a.ready)
-		inStrip := stripPointerInBand(s.visible, s.d.inOverview, s.rect.Contains(cur))
+		inStrip := stripPointerInBand(s.visible, s.d.inOverview, s.rect.Contains(cur), s.slideOutLocked)
 		if edgeWake {
 			s.edgeReveal = true
 		} else if !inStrip {
@@ -795,6 +796,12 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			coveredAutoHideShouldLatchDuringFlight(autoHideCovered, fullyCovered, s.switching, s.shown, inStrip) {
 			s.edgeRevealZOrder = true
 		}
+		// Once a slide-out starts, pointer movement cannot reverse it.
+		// The lock is released only after the final frame has settled and
+		// the native strip window is hidden below.
+		if s.slideOutLocked {
+			want = false
+		}
 		s.setShown(want)
 		// The window hides only once the slide has stopped. Hidden while
 		// it still moves, the window keeps the frame it asked for waiting
@@ -806,6 +813,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			s.win.Hide()
 			s.thumbWin.Hide()
 			s.visible = false
+			s.slideOutLocked = false
 		}
 	}
 	// A press that began on a card keeps the window taking the pointer
@@ -957,6 +965,7 @@ func (s *strip) setShown(v bool) {
 		return
 	}
 	s.shown = v
+	s.slideOutLocked = !v
 	debugf("strip %s shown=%v groups=%d covered=%v", s.d.mon.Device, v, len(s.d.sets), s.d.covered)
 	if v && !s.visible {
 		// A hidden native window can lose its animation channel while it is

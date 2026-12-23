@@ -27,9 +27,15 @@ func TestConfiguredFullscreenGames(t *testing.T) {
 	if s.GameExe("example.exe") {
 		t.Fatal("removed game should no longer be explicitly configured")
 	}
-	s = s.WithGame("example.exe", true)
-	if !s.GameExe("example.exe") {
-		t.Fatal("adding a game again should restore its explicit entry")
+	for cycle := 0; cycle < 5; cycle++ {
+		s = s.WithGame("example.exe", true)
+		if !s.GameExe("example.exe") {
+			t.Fatalf("cycle %d: adding a game should restore its explicit entry", cycle+1)
+		}
+		s = s.WithGame("example.exe", false)
+		if s.GameExe("example.exe") {
+			t.Fatalf("cycle %d: removing a game should clear its explicit entry", cycle+1)
+		}
 	}
 }
 

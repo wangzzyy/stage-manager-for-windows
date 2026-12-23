@@ -56,7 +56,6 @@ type strip struct {
 	dragThumbRaised bool // DWM host temporarily raised while dragging a flat card
 	holding      bool // the button went down on a card and is still down
 	fullScreen     bool // a full-screen app is on the display
-	gameCheckAt time.Time // throttles engine inspection of the foreground process
 	gameCheckPID uint32
 	gameCheckResult bool
 	gameEngineCheckedAt time.Time
@@ -81,6 +80,7 @@ type strip struct {
 	taskbarMoveTo winapi.Rect
 	taskbarMoveStarted time.Time
 	unhookTaskbar func()
+	unhookGameEvents func()
 	wasInside    bool
 	coverageKnown bool // whether the previous poll measured full coverage
 	wasFullyCovered bool // the sidebar was fully covered on the previous poll
@@ -207,7 +207,22 @@ func newStrip(a *App, d *display) *strip {
 			})
 		})
 	}
+	s.unhookGameEvents = winapi.HookGameWindowEvents(func(_ uint32, _ winapi.HWND) {
+		// WinEvent hooks run on MyGo's message thread. Defer classification so
+		// the native callback stays short and UI/window changes remain serialized.
+		post(func() {
+			if !s.a.quitting && s.d.strip == s {
+				s.updateGameFullscreen()
+			}
+		})
+	})
 	s.shown = a.settings.Mode == settings.Fixed
+	// Cover a game that was already foreground when Stage Manager started.
+	post(func() {
+		if !s.a.quitting && s.d.strip == s {
+			s.updateGameFullscreen()
+		}
+	})
 	return s
 }
 
@@ -654,21 +669,22 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // edge and goes once the pointer has left it, and clicks go through
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
-// pollGameFullscreen suppresses this display's strip only when the foreground
-// window exactly covers this monitor and its process exposes a known game engine.
-// Engine inspection is throttled and cached by PID; failures are fail-open.
-func (s *strip) pollGameFullscreen(now time.Time) {
-	if now.Sub(s.gameCheckAt) < 500*time.Millisecond {
-		return
-	}
-	s.gameCheckAt = now
+// updateGameFullscreen reacts to native foreground/window events. It hides
+// this display's strip only when the foreground window covers the monitor
+// and its process exposes a known game-engine runtime.
+func (s *strip) updateGameFullscreen() {
 	fg := winapi.Foreground()
 	mon, full := winapi.FullscreenMonitor(fg)
 	game := false
 	if full && mon.Device == s.d.mon.Device {
 		pid, _ := winapi.ProcessID(fg)
 		if pid != 0 {
-			if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < 10*time.Second {
+			now := time.Now()
+			cacheTTL := 10 * time.Second
+			if !s.gameCheckResult {
+				cacheTTL = time.Second
+			}
+			if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
 				game = s.gameCheckResult
 			} else {
 				s.gameCheckPID = pid
@@ -684,8 +700,6 @@ func (s *strip) pollGameFullscreen(now time.Time) {
 	s.gameSuppressed = game
 	if game {
 		debugf("strip %s: suppressing sidebar for fullscreen game foreground=%x", s.d.mon.Device, fg)
-		// A Fixed strip must release its shell reservation as well as hide its
-		// two HWNDs, otherwise maximized windows retain an empty sidebar band.
 		if s.bar.Registered() {
 			s.bar.Remove()
 		}
@@ -697,17 +711,13 @@ func (s *strip) pollGameFullscreen(now time.Time) {
 		return
 	}
 	debugf("strip %s: restoring sidebar after fullscreen game", s.d.mon.Device)
-	// Recompute the work-area rectangle and re-register the AppBar in Fixed
-	// mode. Floating mode simply restores its normal edge-aligned placement.
 	s.shown = true
 	s.away = false
 	s.place()
 }
 
-
 func (s *strip) poll(cur winapi.Point, now time.Time) {
-	// Keep this ahead of pointer/coverage auto-hide so a game always wins.
-	s.pollGameFullscreen(now)
+	// Event-driven fullscreen-game state is maintained by WinEvent hooks.
 	if s.gameSuppressed {
 		return
 	}
@@ -1210,6 +1220,10 @@ func (s *strip) close() {
 	if s.unhookTaskbar != nil {
 		s.unhookTaskbar()
 		s.unhookTaskbar = nil
+	}
+	if s.unhookGameEvents != nil {
+		s.unhookGameEvents()
+		s.unhookGameEvents = nil
 	}
 	s.dropThumbs()
 	s.bar.Remove()

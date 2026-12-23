@@ -680,23 +680,20 @@ func (s *strip) updateGameFullscreen() {
 		pid, _ := winapi.ProcessID(fg)
 		if pid != 0 {
 			exe := winapi.ProcessPath(pid)
-			// Removing an app from Games is an explicit opt-out, even when
-			// its process would otherwise match a known game-engine module.
-			if !s.a.settings.GameIgnoredExe(exe) {
-				// An explicitly listed app is always treated as a game.
-				game = s.a.settings.GameExe(exe)
-				if !game {
-					now := time.Now()
-					cacheTTL := 10 * time.Second
-					if !s.gameCheckResult { cacheTTL = time.Second }
-					if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
-						game = s.gameCheckResult
-					} else {
-						s.gameCheckPID = pid
-						s.gameEngineCheckedAt = now
-						s.gameCheckResult = winapi.ProcessGameEngine(pid)
-						game = s.gameCheckResult
-					}
+			// An explicitly listed app is always treated as a game;
+			// otherwise identify it by its loaded game-engine modules.
+			game = s.a.settings.GameExe(exe)
+			if !game {
+				now := time.Now()
+				cacheTTL := 10 * time.Second
+				if !s.gameCheckResult { cacheTTL = time.Second }
+				if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
+					game = s.gameCheckResult
+				} else {
+					s.gameCheckPID = pid
+					s.gameEngineCheckedAt = now
+					s.gameCheckResult = winapi.ProcessGameEngine(pid)
+					game = s.gameCheckResult
 				}
 			}
 		}

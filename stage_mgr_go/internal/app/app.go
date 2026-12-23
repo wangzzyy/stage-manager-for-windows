@@ -1462,7 +1462,17 @@ func (a *App) applySettings(s settings.Settings) {
 	old := a.settings
 	a.settings = s.Clone()
 	if !slices.Equal(old.Games, s.Games) {
-		for _, d := range a.displays { if d.strip != nil { d.strip.updateGameFullscreen() } }
+		for _, d := range a.displays {
+			if d.strip != nil {
+				// The foreground process may have been treated as a game only
+				// because it was manually listed. Drop its cached engine result
+				// and classify it again immediately after an add/remove.
+				d.strip.gameCheckPID = 0
+				d.strip.gameCheckResult = false
+				d.strip.gameEngineCheckedAt = time.Time{}
+				d.strip.updateGameFullscreen()
+			}
+		}
 	}
 	if old.DWMContinuousCorrection || s.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true

@@ -795,9 +795,17 @@ func (s *strip) updateGameFullscreen() {
 }
 
 func (s *strip) poll(cur winapi.Point, now time.Time) {
-	// Event-driven fullscreen-game state is maintained by WinEvent hooks.
+	// WinEvent is the primary signal, but a suppressed strip no longer has
+	// normal pointer interaction to expose a missed foreground transition.
+	// Compare the cheap foreground HWND snapshot before short-circuiting so
+	// Alt+Tab/Win+Tab can never leave the previous window's suppression stuck.
 	if s.gameSuppressed {
-		return
+		if fg := winapi.Foreground(); fg != s.gameForeground {
+			s.updateGameFullscreen()
+		}
+		if s.gameSuppressed {
+			return
+		}
 	}
 
 	// Taskbar layout changes are deferred while stage windows fly between

@@ -97,13 +97,16 @@ func ProcessGameEngine(pid uint32) bool {
 }
 
 // FullscreenMonitor reports the monitor when a top-level window covers its
-// complete physical bounds (not just the work area). A two-pixel tolerance
-// accounts for frame-bound rounding. It does not distinguish games from video.
+// complete physical bounds (not just the work area). Use DWM's visible frame
+// bounds so the invisible resize borders returned by GetWindowRect do not
+// make a borderless-fullscreen window appear larger than its monitor.
+// A two-pixel tolerance accounts for frame-bound rounding. It does not
+// distinguish games from video.
 func FullscreenMonitor(h HWND) (Monitor, bool) {
 	if h == 0 || !IsWindow(h) || IsIconic(h) || !IsWindowVisible(h) {
 		return Monitor{}, false
 	}
-	r := WindowRect(h)
+	r := FrameBounds(h)
 	if r.Empty() {
 		return Monitor{}, false
 	}

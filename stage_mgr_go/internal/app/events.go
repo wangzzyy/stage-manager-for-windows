@@ -705,11 +705,16 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// Snap Layout transitions are reported as LOCATIONCHANGE rather
 		// than STATECHANGE. Refresh once when a window enters or leaves a
 		// snapped cell; duplicate geometry notifications are ignored.
-		if a.settings.Mode == settings.Floating && a.snappedStateChanged(h) {
-			a.refreshStripZOrderForWindow(h)
+		if a.settings.Mode == settings.Floating {
+			if a.snappedStateChanged(h) {
+				a.refreshStripZOrderForWindow(h)
+			}
+			// Position-only moves must not force a z-order update, but they
+			// can move a window into or out of the card band. Refresh only
+			// when the actual overlap state changes so a stationary pointer
+			// still gets the correct fully-covered/partly-covered policy.
+			a.refreshStripCoverageForWindow(h)
 		}
-		// Position-only changes do not alter maximize state and must not
-		// trigger a sidebar z-order refresh.
 		return
 	}
 	// Destroyed windows can no longer be asked anything: let them through.
@@ -804,6 +809,23 @@ func (a *App) snappedStateChanged(h winapi.HWND) bool {
 		return false
 	}
 	return snapZOrderGeometryChanged(previous.frame, current.frame)
+}
+
+func (a *App) refreshStripCoverageForWindow(h winapi.HWND) {
+	if a.quitting || !winapi.IsWindow(h) || winapi.Root(h) != h {
+		return
+	}
+	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(h)))
+	if d == nil || d.strip == nil {
+		return
+	}
+	covered := a.covered(d)
+	if covered == d.covered {
+		return
+	}
+	d.covered = covered
+	a.redraw()
+	d.strip.syncZOrder()
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {

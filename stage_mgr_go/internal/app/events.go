@@ -840,7 +840,7 @@ func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {
 }
 
 func (a *App) refreshStripZOrderForWindowAt(h winapi.HWND, frame winapi.Rect) {
-	if a.quitting || h == 0 || frame.Empty() || winapi.Root(h) != h {
+	if a.quitting || h == 0 || frame.Empty() {
 		return
 	}
 	d := a.displayByHandle(winapi.MonitorFromRect(frame))

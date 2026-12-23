@@ -642,12 +642,6 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // edge and goes once the pointer has left it, and clicks go through
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
-func (s *strip) poll(cur winapi.Point, now time.Time) {
-	// Keep this ahead of pointer/coverage auto-hide so a game always wins.
-	s.pollGameFullscreen(now)
-	if s.gameSuppressed {
-		return
-	}
 // pollGameFullscreen suppresses this display's strip only when the foreground
 // window exactly covers this monitor and its process exposes a known game engine.
 // Engine inspection is throttled and cached by PID; failures are fail-open.
@@ -697,6 +691,14 @@ func (s *strip) pollGameFullscreen(now time.Time) {
 	s.away = false
 	s.place()
 }
+
+
+func (s *strip) poll(cur winapi.Point, now time.Time) {
+	// Keep this ahead of pointer/coverage auto-hide so a game always wins.
+	s.pollGameFullscreen(now)
+	if s.gameSuppressed {
+		return
+	}
 
 	// Taskbar layout changes are deferred while stage windows fly between
 	// cards and the desktop. Start the smooth repositioning on the first

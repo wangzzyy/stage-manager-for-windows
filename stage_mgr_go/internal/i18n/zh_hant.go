@@ -9,6 +9,7 @@ var zhHant = Strings{
 	TabOverview:   "所有視窗",
 	TabCompanions: "例外",
 	TabExcluded:   "排除",
+	TabGames:      "遊戲",
 	TabAbout:      "關於",
 
 	Language:           "語言",
@@ -122,6 +123,10 @@ var zhHant = Strings{
 	FlightSpeedDesc:  "視窗從側邊欄飛到舞台、以及從舞台收回側邊欄的快慢。",
 
 	CompanionLabel: "開啟時不收起目前的應用程式",
+	GamesLabel: "全螢幕時隱藏側邊欄的應用程式",
+	GamesEmpty: "尚未新增遊戲。",
+	AddGame: "新增遊戲",
+	GameTip: "清單中的應用程式會視為遊戲：當它以全螢幕或無邊框全螢幕覆蓋顯示器時，Stage Manager 會隱藏該顯示器上的側邊欄。視窗模式不受影響。",
 	ExcludedLabel: "Stage Manager 不管理的應用程式",
 	ExcludedEmpty: "尚未排除任何應用程式。",
 	AddExcluded: "排除應用程式",

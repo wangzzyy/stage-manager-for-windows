@@ -1464,13 +1464,10 @@ func (a *App) applySettings(s settings.Settings) {
 	if !slices.Equal(old.Games, s.Games) {
 		for _, d := range a.displays {
 			if d.strip != nil {
-				// The foreground process may have been treated as a game only
-				// because it was manually listed. Drop its cached engine result
-				// and classify it again immediately after an add/remove.
-				d.strip.gameCheckPID = 0
-				d.strip.gameCheckResult = false
-				d.strip.gameEngineCheckedAt = time.Time{}
-				d.strip.updateGameFullscreen()
+				// Re-evaluate against the new list immediately. Cancel a pending
+				// debounced event first, so an older callback cannot race a
+				// remove/re-add operation and leave stale suppression behind.
+				d.strip.refreshGameFullscreenAfterSettingsChange()
 			}
 		}
 	}

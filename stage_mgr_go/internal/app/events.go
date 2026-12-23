@@ -766,25 +766,40 @@ func (a *App) zoomedStateChanged(h winapi.HWND) bool {
 	return known && previous != current
 }
 
-// snapZOrderStateChanged reports the first observed snapped state and
-// subsequent transitions, while ignoring duplicate location notifications.
+// snapZOrderStateChanged reports only transitions after a window's state
+// has been observed. The initial observation establishes a baseline.
 func snapZOrderStateChanged(previous, known, current bool) bool {
-	return !known && current || known && previous != current
+	return known && previous != current
 }
 
-// snappedStateChanged consumes duplicate location notifications and reports
-// only transitions into or out of a Windows Snap Layout cell.
+type snappedWindowState struct {
+	frame   winapi.Rect
+	snapped bool
+}
+
+// snappedStateChanged ignores position-only movement. A Snap Layout transition
+// changes the cell dimensions; ordinary window shaking must not refresh the
+// strip's z-order merely because a transient rectangle happens to align to
+// the Snap Layout grid.
 func (a *App) snappedStateChanged(h winapi.HWND) bool {
 	if h == 0 || !winapi.IsWindow(h) {
 		return false
 	}
 	if a.snapped == nil {
-		a.snapped = make(map[winapi.HWND]bool)
+		a.snapped = make(map[winapi.HWND]snappedWindowState)
 	}
-	current := captureWindowDragSnapshot(h).mode == windowDragSnapped
+	snapshot := captureWindowDragSnapshot(h)
+	current := snappedWindowState{
+		frame:   snapshot.frame,
+		snapped: snapshot.mode == windowDragSnapped,
+	}
 	previous, known := a.snapped[h]
 	a.snapped[h] = current
-	return snapZOrderStateChanged(previous, known, current)
+	if !snapZOrderStateChanged(previous.snapped, known, current.snapped) {
+		return false
+	}
+	return previous.frame.W() != current.frame.W() ||
+		previous.frame.H() != current.frame.H()
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {

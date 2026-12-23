@@ -56,6 +56,10 @@ type strip struct {
 	dragThumbRaised bool // DWM host temporarily raised while dragging a flat card
 	holding      bool // the button went down on a card and is still down
 	fullScreen     bool // a full-screen app is on the display
+	gameCheckAt time.Time // throttles engine inspection of the foreground process
+	gameCheckPID uint32
+	gameCheckResult bool
+	gameSuppressed bool // native strip and Fixed-mode AppBar are suspended for a detected game
 	pointerOnStrip bool // the pointer is over the visible strip band
 	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
 	pointerOnExposedStrip bool // the pointer is over an uncovered part of the visible strip
@@ -638,6 +642,60 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
 func (s *strip) poll(cur winapi.Point, now time.Time) {
+	// Keep this ahead of pointer/coverage auto-hide so a game always wins.
+	s.pollGameFullscreen(now)
+	if s.gameSuppressed {
+		return
+	}
+// pollGameFullscreen suppresses this display's strip only when the foreground
+// window exactly covers this monitor and its process exposes a known game engine.
+// Engine inspection is throttled and cached by PID; failures are fail-open.
+func (s *strip) pollGameFullscreen(now time.Time) {
+	if now.Sub(s.gameCheckAt) < 500*time.Millisecond {
+		return
+	}
+	s.gameCheckAt = now
+	fg := winapi.Foreground()
+	mon, full := winapi.FullscreenMonitor(fg)
+	game := false
+	if full && mon.Device == s.d.mon.Device {
+		pid, _ := winapi.ProcessID(fg)
+		if pid != 0 {
+			if pid == s.gameCheckPID {
+				game = s.gameCheckResult
+			} else {
+				s.gameCheckPID = pid
+				s.gameCheckResult = winapi.ProcessGameEngine(pid)
+				game = s.gameCheckResult
+			}
+		}
+	}
+	if game == s.gameSuppressed {
+		return
+	}
+	s.gameSuppressed = game
+	if game {
+		debugf("strip %s: suppressing sidebar for fullscreen game foreground=%x", s.d.mon.Device, fg)
+		// A Fixed strip must release its shell reservation as well as hide its
+		// two HWNDs, otherwise maximized windows retain an empty sidebar band.
+		if s.bar.Registered() {
+			s.bar.Remove()
+		}
+		s.shown = false
+		s.visible = false
+		s.away = true
+		s.win.Hide()
+		s.thumbWin.Hide()
+		return
+	}
+	debugf("strip %s: restoring sidebar after fullscreen game", s.d.mon.Device)
+	// Recompute the work-area rectangle and re-register the AppBar in Fixed
+	// mode. Floating mode simply restores its normal edge-aligned placement.
+	s.shown = true
+	s.away = false
+	s.place()
+}
+
 	// Taskbar layout changes are deferred while stage windows fly between
 	// cards and the desktop. Start the smooth repositioning on the first
 	// poll after the flight transition releases its lock.

@@ -702,6 +702,12 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				a.refreshSoon()
 			}
 		}
+		// Snap Layout transitions are reported as LOCATIONCHANGE rather
+		// than STATECHANGE. Refresh once when a window enters or leaves a
+		// snapped cell; duplicate geometry notifications are ignored.
+		if a.settings.Mode == settings.Floating && a.snappedStateChanged(h) {
+			a.refreshStripZOrderForWindow(h)
+		}
 		// Position-only changes do not alter maximize state and must not
 		// trigger a sidebar z-order refresh.
 		return
@@ -758,6 +764,21 @@ func (a *App) zoomedStateChanged(h winapi.HWND) bool {
 	previous, known := a.zoomed[h]
 	a.zoomed[h] = current
 	return known && previous != current
+}
+
+// snappedStateChanged consumes duplicate location notifications and reports
+// only transitions into or out of a Windows Snap Layout cell.
+func (a *App) snappedStateChanged(h winapi.HWND) bool {
+	if h == 0 || !winapi.IsWindow(h) {
+		return false
+	}
+	if a.snapped == nil {
+		a.snapped = make(map[winapi.HWND]bool)
+	}
+	current := captureWindowDragSnapshot(h).mode == windowDragSnapped
+	previous, known := a.snapped[h]
+	a.snapped[h] = current
+	return !known && current || known && previous != current
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {

@@ -79,6 +79,8 @@ type strip struct {
 	wasInside    bool
 	coverageKnown bool // whether the previous poll measured full coverage
 	wasFullyCovered bool // the sidebar was fully covered on the previous poll
+	fullyCoveredAt time.Time
+	fullyCoveredCache bool
 	edgeSince    time.Time // when the pointer came to the strip's edge
 	hits         []ui.Rect // the cards, in DIPs of the window, as last drawn
 	hitKeys      []string  // card keys in the same order as the last rendered hit rectangles
@@ -328,6 +330,7 @@ func (s *strip) taskbarMoveFrame() {
 // taskbar moves; promoting it on every such update also reorders the sibling
 // overlay repeatedly, making DWM thumbnails cover and uncover the icons.
 func (s *strip) applyBounds() {
+	s.fullyCoveredAt = time.Time{}
 	r := s.rect
 	winapi.SetWindowPos(s.hwnd, winapi.HwndNoTopmost, r.Left, r.Top, r.W(), r.H(),
 		winapi.SwpNoActivate|winapi.SwpNoZOrder)
@@ -726,7 +729,10 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// A partially covered sidebar stays in place underneath the
 		// covering window. A fully covered one uses the original edge-reveal
 		// animation, without conflating its resting visibility with z-order.
-		fullyCovered := s.d.covered && !s.a.settings.HideWhenCovered && s.fullyCovered()
+		fullyCovered := false
+		if s.d.covered && !s.a.settings.HideWhenCovered {
+			fullyCovered = s.cachedFullyCovered(now)
+		}
 		// The temporary lock belongs only to the fully-covered stage.
 		// Once a transition lands on a stage that is not fully covered,
 		// restore the normal pointer/coverage z-order policy. Keep the lock
@@ -876,6 +882,18 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	s.setClickThrough(!(band || inside || onList || s.dragging || s.holding))
 	s.setJoined(s.a.joinable(s.d, now))
 	s.approach(cur)
+}
+
+// cachedFullyCovered limits the full rectangle-union calculation to at most
+// once per 50 ms. Window geometry notifications invalidate coverage through
+// updateCovered, while the short TTL also catches layout changes without
+// requiring every layout path to know about this cache.
+func (s *strip) cachedFullyCovered(now time.Time) bool {
+	if s.fullyCoveredAt.IsZero() || now.Sub(s.fullyCoveredAt) >= 50*time.Millisecond {
+		s.fullyCoveredCache = s.fullyCovered()
+		s.fullyCoveredAt = now
+	}
+	return s.fullyCoveredCache
 }
 
 // fullyCovered reports whether the stage windows cover every point of the

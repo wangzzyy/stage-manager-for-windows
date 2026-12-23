@@ -766,6 +766,12 @@ func (a *App) zoomedStateChanged(h winapi.HWND) bool {
 	return known && previous != current
 }
 
+// snapZOrderStateChanged reports the first observed snapped state and
+// subsequent transitions, while ignoring duplicate location notifications.
+func snapZOrderStateChanged(previous, known, current bool) bool {
+	return !known && current || known && previous != current
+}
+
 // snappedStateChanged consumes duplicate location notifications and reports
 // only transitions into or out of a Windows Snap Layout cell.
 func (a *App) snappedStateChanged(h winapi.HWND) bool {
@@ -778,7 +784,7 @@ func (a *App) snappedStateChanged(h winapi.HWND) bool {
 	current := captureWindowDragSnapshot(h).mode == windowDragSnapped
 	previous, known := a.snapped[h]
 	a.snapped[h] = current
-	return !known && current || known && previous != current
+	return snapZOrderStateChanged(previous, known, current)
 }
 
 func (a *App) refreshStripZOrderForWindow(h winapi.HWND) {

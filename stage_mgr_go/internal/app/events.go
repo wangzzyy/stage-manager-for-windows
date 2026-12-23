@@ -705,7 +705,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// Snap Layout transitions are reported as LOCATIONCHANGE rather
 		// than STATECHANGE. Refresh once when a window enters or leaves a
 		// snapped cell; duplicate geometry notifications are ignored.
-		if a.settings.Mode == settings.Floating {
+		// Parked HWNDs are moved by the app itself and cannot cover the
+		// floating strip. Keep them out of the hot coverage/Snap path, as
+		// in the original location-change handling.
+		if a.settings.Mode == settings.Floating && !a.park.IsParked(h) {
 			if a.snappedStateChanged(h) {
 				// This path already recomputes coverage while refreshing z-order.
 				a.refreshStripZOrderForWindow(h)

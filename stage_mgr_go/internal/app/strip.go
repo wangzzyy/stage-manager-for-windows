@@ -671,7 +671,7 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // strip under it takes nothing.
 // updateGameFullscreen reacts to native foreground/window events. It hides
 // this display's strip only when the foreground window covers the monitor
-// and its process exposes a known game-engine runtime.
+// and its process is explicitly listed or exposes a known game-engine runtime.
 func (s *strip) updateGameFullscreen() {
 	fg := winapi.Foreground()
 	mon, full := winapi.FullscreenMonitor(fg)
@@ -679,18 +679,21 @@ func (s *strip) updateGameFullscreen() {
 	if full && mon.Device == s.d.mon.Device {
 		pid, _ := winapi.ProcessID(fg)
 		if pid != 0 {
-			now := time.Now()
-			cacheTTL := 10 * time.Second
-			if !s.gameCheckResult {
-				cacheTTL = time.Second
-			}
-			if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
-				game = s.gameCheckResult
-			} else {
-				s.gameCheckPID = pid
-				s.gameEngineCheckedAt = now
-				s.gameCheckResult = winapi.ProcessGameEngine(pid)
-				game = s.gameCheckResult
+			// An explicitly listed app is always treated as a game, even if
+			// its engine does not expose a recognizable runtime module.
+			game = s.a.settings.GameExe(winapi.ProcessPath(pid))
+			if !game {
+				now := time.Now()
+				cacheTTL := 10 * time.Second
+				if !s.gameCheckResult { cacheTTL = time.Second }
+				if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
+					game = s.gameCheckResult
+				} else {
+					s.gameCheckPID = pid
+					s.gameEngineCheckedAt = now
+					s.gameCheckResult = winapi.ProcessGameEngine(pid)
+					game = s.gameCheckResult
+				}
 			}
 		}
 	}

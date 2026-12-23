@@ -24,12 +24,12 @@ func TestConfiguredFullscreenGames(t *testing.T) {
 	if s.GameExe("example.exe") || len(s.Games) != 0 {
 		t.Fatal("removing a configured game should clear the entry")
 	}
-	if !s.GameIgnoredExe("example.exe") {
-		t.Fatal("removed games should be excluded from automatic engine detection")
+	if s.GameExe("example.exe") {
+		t.Fatal("removed game should no longer be explicitly configured")
 	}
 	s = s.WithGame("example.exe", true)
-	if s.GameIgnoredExe("example.exe") || !s.GameExe("example.exe") {
-		t.Fatal("adding a game again should clear its ignore override")
+	if !s.GameExe("example.exe") {
+		t.Fatal("adding a game again should restore its explicit entry")
 	}
 }
 

@@ -62,3 +62,63 @@ func HookTaskbarLocationChanges(fn func()) func() {
 		procUnhookWinEvent.Call(hook)
 	}
 }
+
+
+// Game-window events used to update fullscreen classification without a timer.
+// WinEvent callbacks are delivered on the thread that installed the hooks.
+var (
+	gameEventMu sync.RWMutex
+	gameEventCallbacks = make(map[uintptr]func(uint32, HWND))
+	gameEventProc = syscall.NewCallback(func(hook, event, hwnd, objectID, childID, _, _ uintptr) uintptr {
+		if hwnd == 0 || int32(objectID) != objIDWindow || int32(childID) != 0 {
+			return 0
+		}
+		ev, window := uint32(event), HWND(hwnd)
+		// Foreground changes always matter. Geometry/visibility/state events
+		// matter only for the current foreground window.
+		if ev != EventSystemForeground && window != Foreground() {
+			return 0
+		}
+		gameEventMu.RLock()
+		fn := gameEventCallbacks[hook]
+		gameEventMu.RUnlock()
+		if fn != nil {
+			fn(ev, window)
+		}
+		return 0
+	})
+)
+
+// HookGameWindowEvents subscribes to foreground, fullscreen geometry,
+// visibility, and minimize/restore changes. The callback runs on the
+// installing thread; callers should defer UI work with their main-loop post.
+func HookGameWindowEvents(fn func(uint32, HWND)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	ranges := [][2]uint32{
+		{EventSystemForeground, EventSystemForeground},
+		{EventSystemMinimizeStart, EventSystemMinimizeEnd},
+		{EventObjectShow, EventObjectHide},
+		{EventObjectStateChange, EventObjectStateChange},
+		{EventObjectLocationChange, EventObjectLocationChange},
+	}
+	var hooks []uintptr
+	for _, r := range ranges {
+		h, _, _ := procSetWinEventHook.Call(uintptr(r[0]), uintptr(r[1]), 0, gameEventProc, 0, 0, winEventOutOfContext|winEventSkipOwnProcess)
+		if h != 0 {
+			gameEventMu.Lock()
+			gameEventCallbacks[h] = fn
+			gameEventMu.Unlock()
+			hooks = append(hooks, h)
+		}
+	}
+	return func() {
+		for _, h := range hooks {
+			gameEventMu.Lock()
+			delete(gameEventCallbacks, h)
+			gameEventMu.Unlock()
+			procUnhookWinEvent.Call(h)
+		}
+	}
+}

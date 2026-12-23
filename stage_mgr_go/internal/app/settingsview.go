@@ -1000,7 +1000,7 @@ func (sw *settingsWindow) appItems(entries []string, tr *i18n.Strings) []appItem
 // apps at hand or from a file, rather than have their executables typed.
 // The button that adds one is at the head of the list, where the eye is
 // when the list is empty or long.
-type appList struct { title string; tip *tip; entries []string; empty string; has func(exe string) bool; add func(exe string); remove func(entry string) }
+type appList struct { title string; addLabel string; tip *tip; entries []string; empty string; has func(exe string) bool; add func(exe string); remove func(entry string) }
 func (sw *settingsWindow) apps(c *ui.Context, f form, tr *i18n.Strings, l appList) {
 	f.group(c, l.title, l.tip, func() {
 		sw.appListRows(c, f, tr, l)
@@ -1009,7 +1009,9 @@ func (sw *settingsWindow) apps(c *ui.Context, f form, tr *i18n.Strings, l appLis
 
 func (sw *settingsWindow) appListAdd(c *ui.Context, tr *i18n.Strings, l appList) func() {
 	return func() {
-		ui.MenuButton(c, tr.AddCompanion, func(m *ui.Menu) {
+		label := l.addLabel
+		if label == "" { label = tr.AddCompanion }
+		ui.MenuButton(c, label, func(m *ui.Menu) {
 			for _, g := range sw.running() {
 				if exe := g.front().Exe; exe != "" && !l.has(exe) && m.Item(g.name).Chosen() {
 					l.add(exe)
@@ -1103,6 +1105,7 @@ func (sw *settingsWindow) excludedPane(c *ui.Context, f form, tr *i18n.Strings) 
 func (sw *settingsWindow) gamesPane(c *ui.Context, f form, tr *i18n.Strings) {
 	sw.apps(c, f, tr, appList{
 		title: tr.GamesLabel,
+		addLabel: tr.AddGame,
 		tip: &tip{lead: tr.GameTip},
 		entries: sw.s.Games,
 		empty: tr.GamesEmpty,

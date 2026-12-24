@@ -733,6 +733,17 @@ func (a *App) displayOf(w catalog.Window) *display {
 	return a.displayByHandle(winapi.MonitorFromRect(a.home(w)))
 }
 
+// windowsByDisplay samples each window's display once for one refresh pass.
+// Call it only after refresh has finished moving or rehoming windows.
+func (a *App) windowsByDisplay() map[*display][]catalog.Window {
+	byDisplay := make(map[*display][]catalog.Window, len(a.displays))
+	for _, w := range a.windows {
+		d := a.displayOf(w)
+		byDisplay[d] = append(byDisplay[d], w)
+	}
+	return byDisplay
+}
+
 // hidden reports whether a window is off the desktop: parked. Minimized
 // windows are not listed at all, so they never reach here.
 func (a *App) hidden(w catalog.Window) bool { return a.park.IsParked(w.HWND) }
@@ -791,10 +802,21 @@ func (a *App) groupKey(w catalog.Window) string { return groupKeyFor(a.settings,
 // SeparateWindows is enabled. Owned dialogs are already removed by Catalog
 // and therefore continue to follow their owner.
 func (a *App) groupsOf(d *display) []*group {
+	var windows []catalog.Window
+	for _, w := range a.windows {
+		if a.displayOf(w) == d {
+			windows = append(windows, w)
+		}
+	}
+	return a.groupsOfDisplay(d, windows)
+}
+
+// groupsOfDisplay groups an already display-filtered window snapshot.
+func (a *App) groupsOfDisplay(d *display, windows []catalog.Window) []*group {
 	var out []*group
 	by := map[string]*group{}
-	for _, w := range a.windows {
-		if a.displayOf(w) != d || a.excluded(w) {
+	for _, w := range windows {
+		if a.excluded(w) {
 			continue
 		}
 		key := a.groupKey(w)
@@ -1181,6 +1203,10 @@ func (a *App) refresh() {
 	if a.followMoved() {
 		return
 	}
+	// Window moves, rescue, drag-state updates, and parking-layout changes
+	// have settled for this pass. Reuse one display assignment across the
+	// excluded-window scan, grouping, and floating-coverage checks below.
+	windowsByDisplay := a.windowsByDisplay()
 	now := time.Now()
 	alive := map[winapi.HWND]bool{}
 	for _, w := range a.windows {
@@ -1215,12 +1241,12 @@ func (a *App) refresh() {
 		// An excluded app is deliberately outside Stage Manager, not an
 		// app whose windows closed. Remove it from the stage model without
 		// recording a recent stage or triggering the close/refill path.
-		for _, w := range a.windows {
-			if a.displayOf(w) == d && a.excluded(w) && d.model.Exclude(a.groupKey(w), now) {
+		for _, w := range windowsByDisplay[d] {
+			if a.excluded(w) && d.model.Exclude(a.groupKey(w), now) {
 				d.refill = false
 			}
 		}
-		groups := a.groupsOf(d)
+		groups := a.groupsOfDisplay(d, windowsByDisplay[d])
 		visible := map[string]bool{}
 		for _, g := range groups {
 			if showing(a, g) {
@@ -1256,7 +1282,7 @@ func (a *App) refresh() {
 		for _, g := range d.onStage {
 			for _, w := range g.windows { a.media.icon(w) }
 		}
-		d.covered = a.covered(d)
+		d.covered = a.coveredForDisplay(d, windowsByDisplay[d])
 		debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
 	}
 	a.syncCalm()
@@ -1416,12 +1442,24 @@ func (a *App) reparkEscaped() {
 // sidebar yield: the stage, plus excluded windows that Stage Manager leaves
 // alone but must not cover with its own UI.
 func (a *App) coverageWindows(d *display) []catalog.Window {
+	var windows []catalog.Window
+	for _, w := range a.windows {
+		if a.displayOf(w) == d {
+			windows = append(windows, w)
+		}
+	}
+	return a.coverageWindowsForDisplay(d, windows)
+}
+
+// coverageWindowsForDisplay adds excluded windows from an already
+// display-filtered snapshot to the stage's visible windows.
+func (a *App) coverageWindowsForDisplay(d *display, windows []catalog.Window) []catalog.Window {
 	var out []catalog.Window
 	for _, g := range d.onStage {
 		out = append(out, g.windows...)
 	}
-	for _, w := range a.windows {
-		if a.excluded(w) && a.displayOf(w) == d {
+	for _, w := range windows {
+		if a.excluded(w) {
 			out = append(out, w)
 		}
 	}
@@ -1431,6 +1469,15 @@ func (a *App) coverageWindows(d *display) []catalog.Window {
 // covered reports whether a stage or excluded window overlaps a floating
 // strip's cards.
 func (a *App) covered(d *display) bool {
+	return a.coveredWindows(d, a.coverageWindows(d))
+}
+
+// coveredForDisplay reuses the display-filtered snapshot built by refresh.
+func (a *App) coveredForDisplay(d *display, windows []catalog.Window) bool {
+	return a.coveredWindows(d, a.coverageWindowsForDisplay(d, windows))
+}
+
+func (a *App) coveredWindows(d *display, windows []catalog.Window) bool {
 	if d.strip == nil || a.settings.Mode != settings.Floating {
 		return false
 	}
@@ -1438,7 +1485,7 @@ func (a *App) covered(d *display) bool {
 	if band.Empty() {
 		return false
 	}
-	for _, w := range a.coverageWindows(d) {
+	for _, w := range windows {
 		if !a.hidden(w) && winapi.IsWindow(w.HWND) && !winapi.IsIconic(w.HWND) && winapi.FrameBounds(w.HWND).Intersects(band) {
 			return true
 		}

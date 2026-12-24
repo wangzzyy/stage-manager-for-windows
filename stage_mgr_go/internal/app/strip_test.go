@@ -304,12 +304,11 @@ func TestSameProcessFullscreenOwner(t *testing.T) {
 	}
 }
 
-
 func TestShouldSuppressFullscreenSidebar(t *testing.T) {
 	tests := []struct {
-		name string
+		name                                                          string
 		fullscreen, sameMonitor, manuallySelected, engineDetected bool
-		want bool
+		want                                                        bool
 	}{
 		{name: "selected app covering its monitor", fullscreen: true, sameMonitor: true, manuallySelected: true, want: true},
 		{name: "selected app in a window", sameMonitor: true, manuallySelected: true},

@@ -1197,7 +1197,7 @@ func (s *strip) fullyCovered() bool {
 	return s.fullyCoveredWithWindows(s.a.coverageWindows(s.d))
 }
 
-func (s *strip) fullyCoveredWithWindows(windows []catalog.Window) bool {
+func (s *strip) fullyCoveredWithWindows(candidates []catalog.Window) bool {
 	band := s.cardBand()
 	if band.Empty() {
 		return false
@@ -1205,7 +1205,7 @@ func (s *strip) fullyCoveredWithWindows(windows []catalog.Window) bool {
 	type interval struct{ top, bottom int32 }
 	var windows []winapi.Rect
 	xs := []int32{band.Left, band.Right}
-	for _, w := range windows {
+	for _, w := range candidates {
 		if s.a.hidden(w) || !winapi.IsWindow(w.HWND) || winapi.IsIconic(w.HWND) {
 			continue
 		}

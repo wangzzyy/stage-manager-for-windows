@@ -213,12 +213,13 @@ func newStrip(a *App, d *display) *strip {
 			})
 		})
 	}
-	s.unhookGameEvents = winapi.HookGameWindowEvents(func(_ uint32, _ winapi.HWND) {
+	s.unhookGameEvents = winapi.HookGameWindowEvents(func(event uint32, _ winapi.HWND) {
 		// WinEvent hooks run on MyGo's message thread. Keep the native callback
-		// short, then coalesce event bursts on the UI thread before classifying.
+		// short, then schedule classification on the UI thread. Geometry events
+		// use a bounded throttle so continuous movement cannot starve updates.
 		post(func() {
 			if !s.a.quitting && s.d.strip == s {
-				s.scheduleGameFullscreenUpdate()
+				s.scheduleGameFullscreenUpdate(event)
 			}
 		})
 	})
@@ -687,14 +688,35 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // updateGameFullscreen reacts to native foreground/window events. It hides
 // this display's strip only when the foreground window covers the monitor
 // and its process is explicitly listed or exposes a known game-engine runtime.
-func (s *strip) scheduleGameFullscreenUpdate() {
+const (
+	gameFullscreenSettleDelay = 120 * time.Millisecond
+	gameFullscreenGeometryCheckInterval = 40 * time.Millisecond
+)
+
+// gameFullscreenUpdateSchedule decides whether an event should start/reset
+// the classifier timer. Location changes are throttled, not trailing-debounced:
+// continuous window movement must not postpone fullscreen reclassification
+// indefinitely. Other events retain the short settle debounce for transitions
+// such as foreground changes and popup/overlay activation.
+func gameFullscreenUpdateSchedule(event uint32, timerPending bool) (time.Duration, bool) {
+	if event == winapi.EventObjectLocationChange {
+		if timerPending {
+			return 0, false
+		}
+		return gameFullscreenGeometryCheckInterval, true
+	}
+	return gameFullscreenSettleDelay, true
+}
+
+func (s *strip) scheduleGameFullscreenUpdate(event uint32) {
+	delay, schedule := gameFullscreenUpdateSchedule(event, s.gameFullscreenTimer != nil)
+	if !schedule {
+		return
+	}
 	if s.gameFullscreenTimer != nil {
 		s.gameFullscreenTimer.Stop()
 	}
-	// Foreground, owner-window and geometry notifications can arrive in a
-	// burst while a game opens a menu or overlay. Classify the settled state,
-	// rather than briefly restoring the sidebar between related windows.
-	s.gameFullscreenTimer = after(120*time.Millisecond, func() {
+	s.gameFullscreenTimer = after(delay, func() {
 		s.gameFullscreenTimer = nil
 		if !s.a.quitting && s.d.strip == s {
 			s.updateGameFullscreen()

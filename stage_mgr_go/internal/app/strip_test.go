@@ -303,3 +303,28 @@ func TestSameProcessFullscreenOwner(t *testing.T) {
 		})
 	}
 }
+
+
+func TestShouldSuppressFullscreenSidebar(t *testing.T) {
+	tests := []struct {
+		name string
+		fullscreen, sameMonitor, manuallySelected, engineDetected bool
+		want bool
+	}{
+		{name: "selected app covering its monitor", fullscreen: true, sameMonitor: true, manuallySelected: true, want: true},
+		{name: "selected app in a window", sameMonitor: true, manuallySelected: true},
+		{name: "selected app fullscreen on another monitor", fullscreen: true, manuallySelected: true},
+		{name: "unselected ordinary app is unaffected", fullscreen: true, sameMonitor: true},
+		{name: "unselected engine app remains the automatic exception", fullscreen: true, sameMonitor: true, engineDetected: true, want: true},
+		{name: "engine app in a window is unaffected", sameMonitor: true, engineDetected: true},
+		{name: "engine app on another monitor is unaffected", fullscreen: true, engineDetected: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := shouldSuppressFullscreenSidebar(tt.fullscreen, tt.sameMonitor, tt.manuallySelected, tt.engineDetected)
+			if got != tt.want {
+				t.Fatalf("shouldSuppressFullscreenSidebar() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

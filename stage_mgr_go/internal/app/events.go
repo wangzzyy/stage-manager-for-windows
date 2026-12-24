@@ -638,9 +638,13 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.refreshStripZOrderForWindow(h)
 		}
 	case winapi.EventObjectLocationChange:
+		// Root ownership is stable for this synchronous notification. Reuse
+		// the result for both the Snap Assist branch and the floating-strip
+		// coverage branch below.
+		root := winapi.Root(h)
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
-		} else if winapi.Root(h) == h {
+		} else if root == h {
 			// Snap Assist's second window stays in its own stage/card. Its
 			// location events are debounced because the Shell can report an
 			// intermediate rectangle before the complementary snap cell lands.
@@ -709,7 +713,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// Parked HWNDs are moved by the app itself and cannot cover the
 		// floating strip. Keep them out of the hot coverage/Snap path, as
 		// in the original location-change handling.
-		if a.settings.Mode == settings.Floating && winapi.Root(h) == h && !a.park.IsParked(h) {
+		if a.settings.Mode == settings.Floating && root == h && !a.park.IsParked(h) {
 			if changed, frame := a.snappedStateChanged(h); changed {
 				// Reuse the frame already read by snappedStateChanged.
 				a.refreshStripZOrderForWindowAt(h, frame)

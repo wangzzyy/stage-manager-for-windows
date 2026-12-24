@@ -43,6 +43,15 @@ func preferCachedDragSnapshot(current, cached windowDragSnapshot, hasCached bool
 func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 	window := winapi.WindowRect(h)
 	frame := winapi.FrameBounds(h)
+	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
+	style := winapi.Style(h)
+	return captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, winapi.IsZoomed(h))
+}
+
+// captureWindowDragSnapshotFromSamples builds a drag snapshot from geometry
+// and style values already sampled by the caller. Keeping this separate lets
+// refreshDragHints avoid repeating native queries in the same refresh pass.
+func captureWindowDragSnapshotFromSamples(h winapi.HWND, window, frame winapi.Rect, monitor winapi.Monitor, style uint32, maximized bool) windowDragSnapshot {
 	s := windowDragSnapshot{
 		frame: frame,
 		frameInsets: winapi.Rect{
@@ -51,7 +60,7 @@ func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 			Right: frame.Right - window.Right,
 			Bottom: frame.Bottom - window.Bottom,
 		},
-		monitor: winapi.MonitorInfo(winapi.MonitorFromRect(frame)),
+		monitor: monitor,
 		toolWindow: winapi.ExStyle(h)&winapi.WsExToolWindow != 0,
 	}
 	s.placement, s.placementValid = winapi.CaptureWindowPlacement(h)
@@ -59,16 +68,15 @@ func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 		s.home = placementScreenRect(s.placement.NormalPosition, s.monitor, s.toolWindow)
 	}
 	if s.home.Empty() {
-		s.home = winapi.WindowRect(h)
+		s.home = window
 	}
-	style := winapi.Style(h)
 	const (
 		wsMaximize = 0x01000000
 		wsCaption = 0x00C00000
 		wsThickFrame = 0x00040000
 	)
 	fullscreen := frameCovers(s.frame, s.monitor.Monitor) && style&wsCaption == 0
-	maximized := winapi.IsZoomed(h) || style&wsMaximize != 0 ||
+	maximized = maximized || style&wsMaximize != 0 ||
 		(s.placementValid && s.placement.ShowCmd == 3)
 	switch {
 	case fullscreen:

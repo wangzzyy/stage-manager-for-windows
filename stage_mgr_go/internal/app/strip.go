@@ -738,10 +738,6 @@ func gameFullscreenIdentityChanged(foreground, previousForeground winapi.HWND, p
 	return foreground != previousForeground || pid != previousPID
 }
 
-// shouldSuppressFullscreenSidebar keeps the decision scoped to a confirmed
-// fullscreen window on this strip's monitor. A manually selected app is an
-// explicit override; otherwise the existing engine fingerprint remains the
-// automatic exception. It never changes the target window itself.
 // gameFullscreenRestoreDeferred prevents a temporary restored geometry
 // during a native title-bar drag from being mistaken for the user's final
 // window state. Only the window participating in the move/size loop can defer
@@ -750,6 +746,10 @@ func gameFullscreenRestoreDeferred(moving, foreground, candidate winapi.HWND) bo
 	return moving != 0 && (moving == foreground || moving == candidate)
 }
 
+// shouldSuppressFullscreenSidebar keeps the decision scoped to a confirmed
+// fullscreen window on this strip's monitor. A manually selected app is an
+// explicit override; otherwise the existing engine fingerprint remains the
+// automatic exception. It never changes the target window itself.
 func shouldSuppressFullscreenSidebar(fullscreen, sameMonitor, manuallySelected, engineDetected bool) bool {
 	return fullscreen && sameMonitor && (manuallySelected || engineDetected)
 }

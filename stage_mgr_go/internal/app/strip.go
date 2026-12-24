@@ -197,8 +197,7 @@ func newStrip(a *App, d *display) *strip {
 				if s.taskbarLayoutTimer != nil {
 					s.taskbarLayoutTimer.Stop()
 				}
-				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {					s.taskbarLayoutTimer = nil
-					if s.a.quitting || s.d.strip != s {
+				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {					s.taskbarLayoutTimer = nil					if s.a.quitting || s.d.strip != s {
 						return
 					}
 					taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
@@ -397,8 +396,7 @@ func (s *strip) positionThumbOverlay() {
 // above the strip, but is called only when the strip's Z-order actually
 // changes or another window (such as the flight layer) is inserted.
 func (s *strip) placeThumbOverlay() {	if s.thumbHWND == 0 || s.hwnd == 0 {
-		return
-	}
+		return	}
 	prev := winapi.PreviousWindow(s.hwnd)
 	// Most frames already have the intended order. Avoid a native
 	// SetWindowPos when the transparent icon surface is in place.
@@ -597,8 +595,7 @@ func (s *strip) setPointerOnStrip(v bool) {
 	s.pointerOnStrip = v
 	s.syncZOrder()}
 
-// keepVisibleForCardRestore preserves a hovered strip when a dragged
-// maximized window is restored after its card flight has finished. The
+// keepVisibleForCardRestore preserves a hovered strip when a dragged// maximized window is restored after its card flight has finished. The
 // maximized HWND can cover the whole card band as soon as it is unparked;
 // latch the same reveal lifetime used by an explicit edge reveal so the
 // pointer, rather than that transient coverage change, owns dismissal.
@@ -747,9 +744,8 @@ func shouldSuppressFullscreenSidebar(fullscreen, sameMonitor, manuallySelected, 
 	return fullscreen && sameMonitor && (manuallySelected || engineDetected)
 }
 
-// refreshGameFullscreenAfterSettingsChange invalidates both the module cache
-// and any pending event debounce before immediately reclassifying the current
-// foreground window. Repeated add/remove cycles therefore use the latest list.
+// refreshGameFullscreenAfterSettingsChange cancels any pending event debounce
+// before immediately reclassifying the current foreground window. Repeated add/remove cycles therefore use the latest list.
 func (s *strip) refreshGameFullscreenAfterSettingsChange() {
 	if s.gameFullscreenTimer != nil {
 		s.gameFullscreenTimer.Stop()
@@ -797,8 +793,7 @@ func (s *strip) updateGameFullscreen() {
 			manuallySelected = s.a.settings.GameExe(exe)			if !manuallySelected {
 				now := time.Now()
 				cacheTTL := 10 * time.Second
-				if !s.gameCheckResult {
-					cacheTTL = time.Second
+				if !s.gameCheckResult {					cacheTTL = time.Second
 				}
 				if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
 					engineDetected = s.gameCheckResult
@@ -997,8 +992,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		if s.d.covered && !s.a.settings.HideWhenCovered {
 			fullyCovered = s.cachedFullyCovered(now)
 		}
-		// The temporary lock belongs only to the fully-covered stage.
-		// Once a transition lands on a stage that is not fully covered,
+		// The temporary lock belongs only to the fully-covered stage.		// Once a transition lands on a stage that is not fully covered,
 		// restore the normal pointer/coverage z-order policy. Keep the lock
 		// until switching ends so card flights cannot expose the strip.
 		if coveredAutoHideShouldReleaseZOrder(s.edgeRevealZOrder, fullyCovered, s.switching) {
@@ -1197,8 +1191,7 @@ func (s *strip) fullyCovered() bool {
 		xs = append(xs, r.Left, r.Right)
 	}
 	sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })
-	for i := 0; i+1 < len(xs); i++ {
-		left, right := xs[i], xs[i+1]
+	for i := 0; i+1 < len(xs); i++ {		left, right := xs[i], xs[i+1]
 		if left == right {
 			continue
 		}

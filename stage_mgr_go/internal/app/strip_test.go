@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
@@ -328,3 +329,26 @@ func TestShouldSuppressFullscreenSidebar(t *testing.T) {
 	}
 }
 
+
+func TestGameFullscreenUpdateSchedule(t *testing.T) {
+	tests := []struct {
+		name        string
+		event       uint32
+		timerPending bool
+		wantDelay   time.Duration
+		wantSchedule bool
+	}{
+		{name: "first geometry event schedules bounded check", event: winapi.EventObjectLocationChange, wantDelay: gameFullscreenGeometryCheckInterval, wantSchedule: true},
+		{name: "continuous geometry event does not reset pending check", event: winapi.EventObjectLocationChange, timerPending: true, wantSchedule: false},
+		{name: "foreground event keeps settle debounce", event: winapi.EventSystemForeground, timerPending: true, wantDelay: gameFullscreenSettleDelay, wantSchedule: true},
+		{name: "state event keeps settle debounce", event: winapi.EventObjectStateChange, wantDelay: gameFullscreenSettleDelay, wantSchedule: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotDelay, gotSchedule := gameFullscreenUpdateSchedule(tt.event, tt.timerPending)
+			if gotDelay != tt.wantDelay || gotSchedule != tt.wantSchedule {
+				t.Fatalf("gameFullscreenUpdateSchedule() = (%v, %v), want (%v, %v)", gotDelay, gotSchedule, tt.wantDelay, tt.wantSchedule)
+			}
+		})
+	}
+}

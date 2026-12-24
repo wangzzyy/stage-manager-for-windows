@@ -407,6 +407,8 @@ func (s *strip) hideCardThumbnails(key string) {
 // those registrations while any source HWND is still alive so switching back
 // does not destroy and recreate the DWM stack. Explicit merge/drop paths still
 // unregister immediately; dead HWND groups are pruned here.
+const cardThumbnailPruneInterval = 250 * time.Millisecond
+
 func (s *strip) keepCardThumbnails(sets []*set) {
 	if len(s.line.cards) == 0 {
 		return
@@ -415,18 +417,26 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 	for _, g := range sets {
 		alive[g.key] = true
 	}
+	now := time.Now()
+	pruneDead := s.lastCardThumbnailPrune.IsZero() || now.Sub(s.lastCardThumbnailPrune) >= cardThumbnailPruneInterval
+	if pruneDead {
+		s.lastCardThumbnailPrune = now
+	}
 	for key, thumbs := range s.line.cards {
 		if alive[key] {
 			continue
 		}
-		hasLiveWindow := false
+		hasLiveWindow := !pruneDead
 		for h, th := range thumbs {
-			if h != 0 && winapi.IsWindow(h) {
+			// Hiding is presentation-critical and remains immediate. Checking
+			// whether an absent card's HWND has died is cleanup work, so bound
+			// those native calls instead of repeating them on every paint.
+			if th.visible {
+				th.t.Hide()
+				th.visible = false
+			}
+			if pruneDead && h != 0 && winapi.IsWindow(h) {
 				hasLiveWindow = true
-				if th.visible {
-					th.t.Hide()
-					th.visible = false
-				}
 			}
 		}
 		if hasLiveWindow {

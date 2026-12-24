@@ -1010,7 +1010,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// animation, without conflating its resting visibility with z-order.
 		fullyCovered := false
 		if s.d.covered && !s.a.settings.HideWhenCovered {
-			fullyCovered = s.cachedFullyCoveredWithWindows(now, coverageWindows())
+			fullyCovered = s.cachedFullyCoveredUsing(now, coverageWindows)
 		}
 		// The temporary lock belongs only to the fully-covered stage.
 		// Once a transition lands on a stage that is not fully covered,
@@ -1179,12 +1179,14 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 // updateCovered, while the short TTL also catches layout changes without
 // requiring every layout path to know about this cache.
 func (s *strip) cachedFullyCovered(now time.Time) bool {
-	return s.cachedFullyCoveredWithWindows(now, s.a.coverageWindows(s.d))
+	return s.cachedFullyCoveredUsing(now, func() []catalog.Window {
+		return s.a.coverageWindows(s.d)
+	})
 }
 
-func (s *strip) cachedFullyCoveredWithWindows(now time.Time, windows []catalog.Window) bool {
+func (s *strip) cachedFullyCoveredUsing(now time.Time, windows func() []catalog.Window) bool {
 	if s.fullyCoveredAt.IsZero() || now.Sub(s.fullyCoveredAt) >= 50*time.Millisecond {
-		s.fullyCoveredCache = s.fullyCoveredWithWindows(windows)
+		s.fullyCoveredCache = s.fullyCoveredWithWindows(windows())
 		s.fullyCoveredAt = now
 	}
 	return s.fullyCoveredCache

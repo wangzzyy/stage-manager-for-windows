@@ -81,7 +81,6 @@ var (
 			return 0
 		}
 		window := HWND(hwnd)
-		pid, _ := ProcessID(window)
 		refreshGameWindowHooks()
 		dispatchGameWindowEvent(EventSystemForeground, window)
 		return 0

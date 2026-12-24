@@ -1203,10 +1203,6 @@ func (a *App) refresh() {
 	if a.followMoved() {
 		return
 	}
-	// Window moves, rescue, drag-state updates, and parking-layout changes
-	// have settled for this pass. Reuse one display assignment across the
-	// excluded-window scan, grouping, and floating-coverage checks below.
-	windowsByDisplay := a.windowsByDisplay()
 	now := time.Now()
 	alive := map[winapi.HWND]bool{}
 	for _, w := range a.windows {
@@ -1227,6 +1223,10 @@ func (a *App) refresh() {
 	}
 	a.media.forget(alive)
 	a.rescueLost(now)
+	// Window moves, rescue, drag-state updates, and parking-layout changes
+	// have settled for this pass. Reuse one display assignment across the
+	// excluded-window scan, grouping, and floating-coverage checks below.
+	windowsByDisplay := a.windowsByDisplay()
 	var want []winapi.HWND
 	if a.drag != nil && !winapi.IsWindow(a.drag.h) {
 		// Closed mid-drag, with no end of the move to tell.

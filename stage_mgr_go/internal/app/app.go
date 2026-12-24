@@ -593,16 +593,28 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	// Snap Assist brings the HWND back before CollectEscaped moves the
 	// record from parked to escaped. Only preserve the cached frame while
 	// the HWND is physically still at its parking spot.
-	physicallyParked := a.park != nil && a.park.IsParked(h) && winapi.MostlyOffscreen(winapi.WindowRect(h))
+	var window winapi.Rect
+	hasWindowRect := false
+	physicallyParked := false
+	if a.park != nil && a.park.IsParked(h) {
+		window = winapi.WindowRect(h)
+		hasWindowRect = true
+		physicallyParked = winapi.MostlyOffscreen(window)
+	}
 	if physicallyParked && hasPrevious && previous.stateful() {
 		return false
 	}
 	frame := winapi.FrameBounds(h)
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
-	if !dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
+	style := winapi.Style(h)
+	maximized := winapi.IsZoomed(h)
+	if !dragHintCandidate(frame, monitor, style, maximized) {
 		return false
 	}
-	snapshot := captureWindowDragSnapshot(h)
+	if !hasWindowRect {
+		window = winapi.WindowRect(h)
+	}
+	snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized)
 	if !snapshot.stateful() {
 		return false
 	}

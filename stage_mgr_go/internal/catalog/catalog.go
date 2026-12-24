@@ -277,22 +277,39 @@ func (c *Catalog) Name(w Window) string {
 
 // OwnedWindows lists the visible windows whose owner chain leads to owner.
 func OwnedWindows(owner winapi.HWND) []winapi.HWND {
+	out, _ := ownedWindows(owner)
+	return out
+}
+
+// ownedWindows returns each visible descendant and its sampled direct owner.
+// The owner map is local to this enumeration so shared owner-chain links are
+// queried only once without retaining window relationships across refreshes.
+func ownedWindows(owner winapi.HWND) ([]winapi.HWND, map[winapi.HWND]winapi.HWND) {
 	var out []winapi.HWND
+	owners := make(map[winapi.HWND]winapi.HWND)
+	ownerOf := func(h winapi.HWND) winapi.HWND {
+		if o, ok := owners[h]; ok {
+			return o
+		}
+		o := winapi.Owner(h)
+		owners[h] = o
+		return o
+	}
 	winapi.EnumWindows(func(h winapi.HWND) bool {
 		if h == owner || !winapi.IsWindowVisible(h) {
 			return true
 		}
-		o := winapi.Owner(h)
+		o := ownerOf(h)
 		for i := 0; o != 0 && i < 16; i++ {
 			if o == owner {
 				out = append(out, h)
 				break
 			}
-			o = winapi.Owner(o)
+			o = ownerOf(o)
 		}
 		return true
 	})
-	return out
+	return out, owners
 }
 
 // ShadowWindow finds the window an app draws owner's shadow in, as apps that
@@ -302,8 +319,9 @@ func OwnedWindows(owner winapi.HWND) []winapi.HWND {
 func ShadowWindow(owner winapi.HWND) (h winapi.HWND, insets winapi.Rect, ok bool) {
 	const reach = 128
 	frame := winapi.FrameBounds(owner)
-	for _, w := range OwnedWindows(owner) {
-		if winapi.Owner(w) != owner || winapi.ExStyle(w)&winapi.WsExLayered == 0 {
+	owned, owners := ownedWindows(owner)
+	for _, w := range owned {
+		if owners[w] != owner || winapi.ExStyle(w)&winapi.WsExLayered == 0 {
 			continue
 		}
 		r := winapi.WindowRect(w)

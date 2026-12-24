@@ -145,10 +145,17 @@ func WindowRect(h HWND) Rect {
 // FrameBounds returns the visible frame DWM draws, without the invisible
 // resize borders around it, or the window rectangle where DWM has none.
 func FrameBounds(h HWND) Rect {
+	return FrameBoundsOr(h, WindowRect(h))
+}
+
+// FrameBoundsOr returns the visible frame DWM draws, using fallback when DWM
+// has no frame bounds. Callers that already have the window rectangle can pass
+// it here to avoid reading it a second time.
+func FrameBoundsOr(h HWND, fallback Rect) Rect {
 	var r Rect
 	hr, _, _ := procDwmGetWindowAttribute.Call(uintptr(h), dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r))
 	if hr != 0 || r.Empty() {
-		return WindowRect(h)
+		return fallback
 	}
 	return r
 }

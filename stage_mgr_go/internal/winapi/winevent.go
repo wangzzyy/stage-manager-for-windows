@@ -80,7 +80,8 @@ var (
 			return 0
 		}
 		window := HWND(hwnd)
-		refreshGameWindowHooks(ProcessID(window))
+		pid, _ := ProcessID(window)
+		refreshGameWindowHooks(pid)
 		dispatchGameWindowEvent(EventSystemForeground, window)
 		return 0
 	})
@@ -173,7 +174,8 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 
 	// Classify the already-foreground window without waiting for another
 	// foreground transition.
-	refreshGameWindowHooks(ProcessID(Foreground()))
+	pid, _ := ProcessID(Foreground())
+	refreshGameWindowHooks(pid)
 
 	return func() {
 		gameEventMu.Lock()

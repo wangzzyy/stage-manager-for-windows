@@ -941,6 +941,20 @@ func (a *App) syncDisplays() {
 	if a.settings.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true
 	}
+	// frontApp needs the live catalog only when a managed display is gaining
+	// its strip. Enumerate once and share that snapshot across all such displays.
+	needsFrontApp := false
+	if a.ready {
+		for _, d := range a.displays {
+			if a.managed(d) && d.strip == nil {
+				needsFrontApp = true
+				break
+			}
+		}
+	}
+	if needsFrontApp {
+		a.windows = a.cat.Windows()
+	}
 	for _, d := range a.displays {
 		if a.managed(d) {
 			if d.strip == nil {
@@ -1002,7 +1016,6 @@ func (a *App) retireDisplayWork(d *display) {
 }
 
 func (a *App) frontApp(d *display) string {
-	a.windows = a.cat.Windows()
 	for _, g := range a.groupsOf(d) {
 		if showing(a, g) {
 			return g.app

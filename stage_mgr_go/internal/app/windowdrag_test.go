@@ -421,7 +421,6 @@ func TestClassifyWindowDragSnapshotUsesSampledState(t *testing.T) {
 		frame winapi.Rect
 		style uint32
 		maximized bool
-		placementShow int32
 		want windowDragMode
 	}{
 		{name: "fullscreen", frame: monitor.Monitor, want: windowDragFullscreen},

@@ -197,7 +197,9 @@ func newStrip(a *App, d *display) *strip {
 				if s.taskbarLayoutTimer != nil {
 					s.taskbarLayoutTimer.Stop()
 				}
-				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {					s.taskbarLayoutTimer = nil					if s.a.quitting || s.d.strip != s {
+				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {
+					s.taskbarLayoutTimer = nil
+					if s.a.quitting || s.d.strip != s {
 						return
 					}
 					taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
@@ -395,8 +397,10 @@ func (s *strip) positionThumbOverlay() {
 // placeThumbOverlay restores the icon-only transparent window immediately
 // above the strip, but is called only when the strip's Z-order actually
 // changes or another window (such as the flight layer) is inserted.
-func (s *strip) placeThumbOverlay() {	if s.thumbHWND == 0 || s.hwnd == 0 {
-		return	}
+func (s *strip) placeThumbOverlay() {
+	if s.thumbHWND == 0 || s.hwnd == 0 {
+		return
+	}
 	prev := winapi.PreviousWindow(s.hwnd)
 	// Most frames already have the intended order. Avoid a native
 	// SetWindowPos when the transparent icon surface is in place.
@@ -790,10 +794,12 @@ func (s *strip) updateGameFullscreen() {
 			// A manually selected app is an explicit per-user override.
 			// Keep engine-module recognition as the independent automatic
 			// exception for apps that were not manually added.
-			manuallySelected = s.a.settings.GameExe(exe)			if !manuallySelected {
+			manuallySelected = s.a.settings.GameExe(exe)
+			if !manuallySelected {
 				now := time.Now()
 				cacheTTL := 10 * time.Second
-				if !s.gameCheckResult {					cacheTTL = time.Second
+				if !s.gameCheckResult {
+					cacheTTL = time.Second
 				}
 				if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
 					engineDetected = s.gameCheckResult
@@ -975,7 +981,8 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		if c := s.a.cardDrag; c != nil && c.aim == aimMove && c.to == s.d {
 			s.lastInside = now
 		}
-		// Keep the strip open while the pointer remains in its band.		// Do not rely on pointerOnStrip here: it is updated later in this
+		// Keep the strip open while the pointer remains in its band.
+		// Do not rely on pointerOnStrip here: it is updated later in this
 		// poll, so on the first tick after a card animation changes hit
 		// geometry it can still be false and let the strip start hiding.
 		if s.visible && !s.slideOutLocked && !s.d.inOverview {
@@ -992,7 +999,8 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		if s.d.covered && !s.a.settings.HideWhenCovered {
 			fullyCovered = s.cachedFullyCovered(now)
 		}
-		// The temporary lock belongs only to the fully-covered stage.		// Once a transition lands on a stage that is not fully covered,
+		// The temporary lock belongs only to the fully-covered stage.
+		// Once a transition lands on a stage that is not fully covered,
 		// restore the normal pointer/coverage z-order policy. Keep the lock
 		// until switching ends so card flights cannot expose the strip.
 		if coveredAutoHideShouldReleaseZOrder(s.edgeRevealZOrder, fullyCovered, s.switching) {
@@ -1173,7 +1181,8 @@ func (s *strip) fullyCovered() bool {
 	if band.Empty() {
 		return false
 	}
-	type interval struct{ top, bottom int32 }	var windows []winapi.Rect
+	type interval struct{ top, bottom int32 }
+	var windows []winapi.Rect
 	xs := []int32{band.Left, band.Right}
 	for _, w := range s.a.coverageWindows(s.d) {
 		if s.a.hidden(w) || !winapi.IsWindow(w.HWND) || winapi.IsIconic(w.HWND) {
@@ -1191,7 +1200,8 @@ func (s *strip) fullyCovered() bool {
 		xs = append(xs, r.Left, r.Right)
 	}
 	sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })
-	for i := 0; i+1 < len(xs); i++ {		left, right := xs[i], xs[i+1]
+	for i := 0; i+1 < len(xs); i++ {
+		left, right := xs[i], xs[i+1]
 		if left == right {
 			continue
 		}

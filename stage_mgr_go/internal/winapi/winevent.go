@@ -63,43 +63,92 @@ func HookTaskbarLocationChanges(fn func()) func() {
 	}
 }
 
-
-// Game-window events use one process-wide set of WinEvent hooks. Each strip
-// subscribes to the shared dispatcher, avoiding one full set of global hooks
-// per display.
+// Game-window detection keeps only the lightweight foreground notification
+// registered. Geometry/state notifications are subscribed to only for the
+// process that currently owns the foreground window.
 var (
 	gameEventMu        sync.RWMutex
 	gameEventCallbacks = make(map[uint64]func(uint32, HWND))
 	gameEventNextID    uint64
-	gameEventHooks     []uintptr
-	gameEventProc      = syscall.NewCallback(func(hook, event, hwnd, objectID, childID, _, _ uintptr) uintptr {
+	gameForegroundHook uintptr
+	gameWindowHooks    []uintptr
+	gameWindowPID      uint32
+
+	gameForegroundProc = syscall.NewCallback(func(_, event, hwnd, objectID, childID, _, _ uintptr) uintptr {
+		if event != uintptr(EventSystemForeground) || hwnd == 0 ||
+			int32(objectID) != objIDWindow || int32(childID) != 0 {
+			return 0
+		}
+		window := HWND(hwnd)
+		refreshGameWindowHooks(ProcessID(window))
+		dispatchGameWindowEvent(EventSystemForeground, window)
+		return 0
+	})
+
+	gameWindowProc = syscall.NewCallback(func(_, event, hwnd, objectID, childID, _, _ uintptr) uintptr {
 		if hwnd == 0 || int32(objectID) != objIDWindow || int32(childID) != 0 {
 			return 0
 		}
-		ev, window := uint32(event), HWND(hwnd)
-		// Foreground changes always matter. Geometry/visibility/state events
-		// matter only for the current foreground window.
-		if ev != EventSystemForeground && window != Foreground() {
+		window := HWND(hwnd)
+		// The process-scoped hook may report other top-level windows belonging
+		// to the foreground process. Only the actual foreground HWND matters.
+		if window != Foreground() {
 			return 0
 		}
-		gameEventMu.RLock()
-		callbacks := make([]func(uint32, HWND), 0, len(gameEventCallbacks))
-		for _, fn := range gameEventCallbacks {
-			callbacks = append(callbacks, fn)
-		}
-		gameEventMu.RUnlock()
-		for _, fn := range callbacks {
-			fn(ev, window)
-		}
+		dispatchGameWindowEvent(uint32(event), window)
 		return 0
 	})
 )
 
-// HookGameWindowEvents subscribes to foreground, fullscreen geometry,
-// visibility, and minimize/restore changes, including foreground changes to
-// this process. All subscribers share one set of native hooks. The callback
-// runs on the installing thread; callers should defer UI work with their
-// main-loop post.
+func dispatchGameWindowEvent(event uint32, window HWND) {
+	gameEventMu.RLock()
+	callbacks := make([]func(uint32, HWND), 0, len(gameEventCallbacks))
+	for _, fn := range gameEventCallbacks {
+		callbacks = append(callbacks, fn)
+	}
+	gameEventMu.RUnlock()
+	for _, fn := range callbacks {
+		fn(event, window)
+	}
+}
+
+// refreshGameWindowHooks replaces the geometry/state subscription whenever
+// the foreground process changes. It never observes unrelated processes.
+func refreshGameWindowHooks(pid uint32) {
+	gameEventMu.Lock()
+	defer gameEventMu.Unlock()
+	if pid == gameWindowPID {
+		return
+	}
+	for _, hook := range gameWindowHooks {
+		procUnhookWinEvent.Call(hook)
+	}
+	gameWindowHooks = nil
+	gameWindowPID = pid
+	if pid == 0 || len(gameEventCallbacks) == 0 {
+		return
+	}
+
+	ranges := [][2]uint32{
+		{EventSystemMinimizeStart, EventSystemMinimizeEnd},
+		{EventObjectShow, EventObjectHide},
+		{EventObjectStateChange, EventObjectStateChange},
+		{EventObjectLocationChange, EventObjectLocationChange},
+	}
+	for _, r := range ranges {
+		hook, _, _ := procSetWinEventHook.Call(
+			uintptr(r[0]), uintptr(r[1]), 0, gameWindowProc,
+			uintptr(pid), 0, winEventOutOfContext,
+		)
+		if hook != 0 {
+			gameWindowHooks = append(gameWindowHooks, hook)
+		}
+	}
+}
+
+// HookGameWindowEvents subscribes to foreground changes. Detailed window
+// notifications are attached only to the foreground process and detached as
+// soon as another process becomes foreground. All strips share this manager.
 func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 	if fn == nil {
 		return func() {}
@@ -107,31 +156,24 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 
 	gameEventMu.Lock()
 	if len(gameEventCallbacks) == 0 {
-		ranges := [][2]uint32{
-			{EventSystemForeground, EventSystemForeground},
-			{EventSystemMinimizeStart, EventSystemMinimizeEnd},
-			{EventObjectShow, EventObjectHide},
-			{EventObjectStateChange, EventObjectStateChange},
-			{EventObjectLocationChange, EventObjectLocationChange},
-		}
-		var hooks []uintptr
-		for _, r := range ranges {
-			h, _, _ := procSetWinEventHook.Call(uintptr(r[0]), uintptr(r[1]), 0, gameEventProc, 0, 0, winEventOutOfContext)
-			if h != 0 {
-				hooks = append(hooks, h)
-			}
-		}
-		if len(hooks) == 0 {
+		hook, _, _ := procSetWinEventHook.Call(
+			uintptr(EventSystemForeground), uintptr(EventSystemForeground),
+			0, gameForegroundProc, 0, 0, winEventOutOfContext,
+		)
+		if hook == 0 {
 			gameEventMu.Unlock()
 			return func() {}
 		}
-		gameEventHooks = hooks
+		gameForegroundHook = hook
 	}
-
 	gameEventNextID++
 	id := gameEventNextID
 	gameEventCallbacks[id] = fn
 	gameEventMu.Unlock()
+
+	// Classify the already-foreground window without waiting for another
+	// foreground transition.
+	refreshGameWindowHooks(ProcessID(Foreground()))
 
 	return func() {
 		gameEventMu.Lock()
@@ -140,12 +182,18 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 			gameEventMu.Unlock()
 			return
 		}
-		hooks := gameEventHooks
-		gameEventHooks = nil
+		foregroundHook := gameForegroundHook
+		windowHooks := gameWindowHooks
+		gameForegroundHook = 0
+		gameWindowHooks = nil
+		gameWindowPID = 0
 		gameEventMu.Unlock()
 
-		for _, h := range hooks {
-			procUnhookWinEvent.Call(h)
+		if foregroundHook != 0 {
+			procUnhookWinEvent.Call(foregroundHook)
+		}
+		for _, hook := range windowHooks {
+			procUnhookWinEvent.Call(hook)
 		}
 	}
 }

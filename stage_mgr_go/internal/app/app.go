@@ -1343,11 +1343,15 @@ func (a *App) regroup() {
 	old := a.grouping.Clone()
 	a.grouping = a.settings.Clone()
 	a.windows = a.cat.Windows()
+	// Regroup does not move windows. Assign each fresh catalog entry to a
+	// display once instead of repeating the native home/monitor lookup for
+	// every display.
+	windowsByDisplay := a.windowsByDisplay()
 	now := time.Now()
 	for _, d := range a.displays {
 		if !a.managed(d) { continue }
 		var ws []catalog.Window
-		for _, w := range a.windows { if a.displayOf(w) == d && !a.excluded(w) { ws = append(ws, w) } }
+		for _, w := range windowsByDisplay[d] { if !a.excluded(w) { ws = append(ws, w) } }
 		d.model.Rekey(func(key string) []string {
 			var out []string
 			for _, w := range ws {

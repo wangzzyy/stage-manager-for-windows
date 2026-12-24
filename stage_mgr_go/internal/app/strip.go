@@ -720,6 +720,14 @@ func gameFullscreenIdentityChanged(foreground, previousForeground winapi.HWND, p
 	return foreground != previousForeground || pid != previousPID
 }
 
+// shouldSuppressFullscreenSidebar keeps the decision scoped to a confirmed
+// fullscreen window on this strip's monitor. A manually selected app is an
+// explicit override; otherwise the existing engine fingerprint remains the
+// automatic exception. It never changes the target window itself.
+func shouldSuppressFullscreenSidebar(fullscreen, sameMonitor, manuallySelected, engineDetected bool) bool {
+	return fullscreen && sameMonitor && (manuallySelected || engineDetected)
+}
+
 // refreshGameFullscreenAfterSettingsChange invalidates both the module cache
 // and any pending event debounce before immediately reclassifying the current
 // foreground window. Repeated add/remove cycles therefore use the latest list.
@@ -753,34 +761,39 @@ func (s *strip) updateGameFullscreen() {
 			}
 		}
 	}
-	game := false
+	manuallySelected := false
+	engineDetected := false
 	var pid uint32
 	monitor := ""
+	sameMonitor := false
 	if full {
 		monitor = mon.Device
 		pid, _ = winapi.ProcessID(candidate)
-		if monitor == s.d.mon.Device && pid != 0 {
+		sameMonitor = monitor == s.d.mon.Device && pid != 0
+		if sameMonitor {
 			exe := winapi.ProcessPath(pid)
-			// An explicitly listed app is always treated as a game;
-			// otherwise identify it by its loaded game-engine modules.
-			game = s.a.settings.GameExe(exe)
-			if !game {
+			// A manually selected app is an explicit per-user override.
+			// Keep engine-module recognition as the independent automatic
+			// exception for apps that were not manually added.
+			manuallySelected = s.a.settings.GameExe(exe)
+			if !manuallySelected {
 				now := time.Now()
 				cacheTTL := 10 * time.Second
 				if !s.gameCheckResult {
 					cacheTTL = time.Second
 				}
 				if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
-					game = s.gameCheckResult
+					engineDetected = s.gameCheckResult
 				} else {
 					s.gameCheckPID = pid
 					s.gameEngineCheckedAt = now
 					s.gameCheckResult = winapi.ProcessGameEngine(pid)
-					game = s.gameCheckResult
+					engineDetected = s.gameCheckResult
 				}
 			}
 		}
 	}
+	game := shouldSuppressFullscreenSidebar(full, sameMonitor, manuallySelected, engineDetected)
 
 	// Keep the identity of the window that justified the decision, rather
 	// than treating gameSuppressed as a process-wide or sticky mode. The

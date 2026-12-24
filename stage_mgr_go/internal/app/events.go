@@ -690,9 +690,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 							// a later unrelated user snap from being mistaken
 							// for the original Snap Assist selection.
 							delete(a.snapAssistCandidates, h)
+							candidateRect := currentRect()
 							if a.dragHints[h].mode == windowDragSnapped &&
-								snapAssistCandidateMatches(candidate, winapi.WindowRect(h), now) {
-								debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, winapi.WindowRect(h), candidate.home)
+								snapAssistCandidateMatches(candidate, candidateRect, now) {
+								debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, candidateRect, candidate.home)
 								a.scheduleSnapAssistHint(h)
 								scheduled = true
 							}

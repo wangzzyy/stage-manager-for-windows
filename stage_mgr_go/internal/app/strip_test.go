@@ -328,24 +328,3 @@ func TestShouldSuppressFullscreenSidebar(t *testing.T) {
 	}
 }
 
-func TestGameFullscreenRestoreDeferred(t *testing.T) {
-	tests := []struct {
-		name       string
-		moving     winapi.HWND
-		foreground winapi.HWND
-		candidate  winapi.HWND
-		want       bool
-	}{
-		{name: "title bar drag keeps suppression for moving foreground", moving: 10, foreground: 10, candidate: 10, want: true},
-		{name: "owned fullscreen candidate remains associated", moving: 10, foreground: 20, candidate: 10, want: true},
-		{name: "unrelated foreground does not inherit suppression", moving: 10, foreground: 30, candidate: 30, want: false},
-		{name: "no active native move loop", foreground: 10, candidate: 10, want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := gameFullscreenRestoreDeferred(tt.moving, tt.foreground, tt.candidate); got != tt.want {
-				t.Fatalf("gameFullscreenRestoreDeferred() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}

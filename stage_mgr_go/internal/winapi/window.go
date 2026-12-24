@@ -252,6 +252,14 @@ func Root(h HWND) HWND {
 	return HWND(r)
 }
 
+// RootOwner returns the top-level owner window for h, following the owner chain.
+// It lets a fullscreen game's owned dialogs and popup windows retain the
+// fullscreen classification while they are foreground.
+func RootOwner(h HWND) HWND {
+	r, _, _ := procGetAncestor.Call(uintptr(h), gaRootOwner)
+	return HWND(r)
+}
+
 func Owner(h HWND) HWND {
 	r, _, _ := procGetWindow.Call(uintptr(h), gwOwner)
 	return HWND(r)

@@ -189,6 +189,7 @@ type Settings struct {
 	KeepTogether []string `json:"keepTogether"`
 	// Excluded lists executables Stage Manager must leave alone.
 	Excluded []string `json:"excluded,omitempty"`
+	Games []string `json:"games,omitempty"`
 	// Displays turns the strip off on some displays, by device name
 	// (\\.\DISPLAY2). Displays not listed have one.
 	Displays map[string]bool `json:"displays,omitempty"`
@@ -377,6 +378,9 @@ func (s Settings) Normalize() Settings {
 	var together []string
 	for _, e := range s.KeepTogether { if e = companion(e); e != "" && !slices.Contains(together, e) { together = append(together, e) } }
 	s.KeepTogether = together
+	var games []string
+	for _, e := range s.Games { if e = companion(e); e != "" && !slices.Contains(games, e) { games = append(games, e) } }
+	s.Games = games
 	var excluded []string
 	for _, e := range s.Excluded {
 		if e = companion(e); e != "" && !slices.Contains(excluded, e) { excluded = append(excluded, e) }
@@ -447,6 +451,42 @@ func (s Settings) WithExcluded(exe string, on bool) Settings {
 	return s.Normalize()
 }
 
+// GameExe reports whether exe belongs to an explicitly configured fullscreen
+// game. New entries are full executable paths, so another application with
+// the same filename cannot inherit the rule. Bare executable names remain
+// supported for settings written by older versions.
+func (s Settings) GameExe(exe string) bool {
+	if exe == "" {
+		return false
+	}
+	return slices.ContainsFunc(s.Games, func(entry string) bool {
+		if strings.ContainsAny(entry, `\\/`) {
+			return companion(entry) == companion(exe)
+		}
+		return entry == exeName(exe)
+	})
+}
+
+// WithGame adds or removes an executable from the fullscreen game list.
+// When given a path it stores that exact application identity; a bare name
+// is retained only when no path is available. This keeps manually added apps
+// isolated while preserving compatibility with older name-based entries.
+func (s Settings) WithGame(exe string, on bool) Settings {
+	entry := companion(exe)
+	if entry == "" {
+		return s.Normalize()
+	}
+	s.Games = slices.DeleteFunc(slices.Clone(s.Games), func(existing string) bool {
+		// Remove the exact entry, plus a legacy name entry for this same app,
+		// so upgrading an old setting does not leave a duplicate rule.
+		return existing == entry || existing == exeName(entry) || (!strings.ContainsAny(existing, `\\/`) && existing == exeName(exe))
+	})
+	if on {
+		s.Games = append(s.Games, entry)
+	}
+	return s.Normalize()
+}
+
 // companion returns an entry of the companions as it is kept: a path, told
 // by its folder, in lower case with backslashes; else a name, as exeName
 // returns it.
@@ -484,6 +524,7 @@ func (s Settings) Clone() Settings {
 	s.Companions = slices.Clone(s.Companions)
 	s.KeepTogether = slices.Clone(s.KeepTogether)
 	s.Excluded = slices.Clone(s.Excluded)
+	s.Games = slices.Clone(s.Games)
 	return s
 }
 

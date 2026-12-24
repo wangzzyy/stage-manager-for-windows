@@ -10,6 +10,7 @@ var ja = Strings{
 	TabOverview:   "すべてのウインドウ",
 	TabCompanions: "例外",
 	TabExcluded:   "除外",
+	TabGames:      "ゲーム",
 	TabAbout:      "情報",
 
 	Language:           "言語",
@@ -123,6 +124,10 @@ var ja = Strings{
 	FlightSpeedDesc:  "ウインドウがサイドバーからステージへ、ステージからサイドバーへ飛ぶ速さです。",
 
 	CompanionLabel: "開いても現在のアプリをしまわない",
+	GamesLabel: "全画面表示でサイドバーを隠すアプリ",
+	GamesEmpty: "ゲームはまだ追加されていません。",
+	AddGame: "ゲームを追加",
+	GameTip: "この一覧のアプリはゲームとして扱われます。全画面またはボーダーレス全画面でディスプレイ全体を覆うと、そのディスプレイのサイドバーを隠し、画面端へのマウス移動による表示も無効にします。ウィンドウ表示には影響しません。",
 	ExcludedLabel: "Stage Manager が管理しないアプリ",
 	ExcludedEmpty: "除外したアプリはありません。",
 	AddExcluded: "アプリを除外",

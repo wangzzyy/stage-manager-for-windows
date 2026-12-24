@@ -1,6 +1,12 @@
 package app
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/e1roy/stage_manager_for_windows/internal/settings"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
+)
 
 func TestEdgeWakeAllowed(t *testing.T) {
 	const top, bottom, deadZone = 100, 1100, 80
@@ -236,3 +242,113 @@ func TestCardRestoreZOrderLock(t *testing.T) {
 	}
 }
 
+
+func TestGameFullscreenRestoreShown(t *testing.T) {
+	tests := []struct {
+		name string
+		mode settings.Mode
+		want bool
+	}{
+		{name: "fixed mode restores visible sidebar", mode: settings.Fixed, want: true},
+		{name: "floating mode waits for edge reveal", mode: settings.Floating, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gameFullscreenRestoreShown(tt.mode); got != tt.want {
+				t.Fatalf("gameFullscreenRestoreShown(%v) = %v, want %v", tt.mode, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGameFullscreenIdentityChanged(t *testing.T) {
+	tests := []struct {
+		name string
+		foreground, previousForeground winapi.HWND
+		pid, previousPID uint32
+		want bool
+	}{
+		{name: "foreground window changed", foreground: 20, previousForeground: 10, pid: 100, previousPID: 100, want: true},
+		{name: "process identity changed with reused HWND", foreground: 10, previousForeground: 10, pid: 200, previousPID: 100, want: true},
+		{name: "same foreground and process", foreground: 10, previousForeground: 10, pid: 100, previousPID: 100, want: false},
+		{name: "foreground disappeared", previousForeground: 10, previousPID: 100, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := gameFullscreenIdentityChanged(tt.foreground, tt.previousForeground, tt.pid, tt.previousPID); got != tt.want {
+				t.Fatalf("gameFullscreenIdentityChanged() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSameProcessFullscreenOwner(t *testing.T) {
+	tests := []struct {
+		name string
+		foreground, owner winapi.HWND
+		foregroundPID, ownerPID uint32
+		want bool
+	}{
+		{name: "same-process owned popup follows fullscreen owner", foreground: 10, owner: 20, foregroundPID: 100, ownerPID: 100, want: true},
+		{name: "different process cannot inherit fullscreen state", foreground: 10, owner: 20, foregroundPID: 100, ownerPID: 200},
+		{name: "same window is not an owner fallback", foreground: 10, owner: 10, foregroundPID: 100, ownerPID: 100},
+		{name: "missing foreground is rejected", owner: 20, ownerPID: 100},
+		{name: "missing owner is rejected", foreground: 10, foregroundPID: 100},
+		{name: "zero process identity is rejected", foreground: 10, owner: 20, ownerPID: 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sameProcessFullscreenOwner(tt.foreground, tt.owner, tt.foregroundPID, tt.ownerPID); got != tt.want {
+				t.Fatalf("sameProcessFullscreenOwner() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestShouldSuppressFullscreenSidebar(t *testing.T) {
+	tests := []struct {
+		name                                                          string
+		fullscreen, sameMonitor, manuallySelected, engineDetected bool
+		want                                                        bool
+	}{
+		{name: "selected app covering its monitor", fullscreen: true, sameMonitor: true, manuallySelected: true, want: true},
+		{name: "selected app in a window", sameMonitor: true, manuallySelected: true},
+		{name: "selected app fullscreen on another monitor", fullscreen: true, manuallySelected: true},
+		{name: "unselected ordinary app is unaffected", fullscreen: true, sameMonitor: true},
+		{name: "unselected engine app remains the automatic exception", fullscreen: true, sameMonitor: true, engineDetected: true, want: true},
+		{name: "engine app in a window is unaffected", sameMonitor: true, engineDetected: true},
+		{name: "engine app on another monitor is unaffected", fullscreen: true, engineDetected: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := shouldSuppressFullscreenSidebar(tt.fullscreen, tt.sameMonitor, tt.manuallySelected, tt.engineDetected)
+			if got != tt.want {
+				t.Fatalf("shouldSuppressFullscreenSidebar() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+
+func TestGameFullscreenUpdateSchedule(t *testing.T) {
+	tests := []struct {
+		name        string
+		event       uint32
+		timerPending bool
+		wantDelay   time.Duration
+		wantSchedule bool
+	}{
+		{name: "first geometry event schedules bounded check", event: winapi.EventObjectLocationChange, wantDelay: gameFullscreenGeometryCheckInterval, wantSchedule: true},
+		{name: "continuous geometry event does not reset pending check", event: winapi.EventObjectLocationChange, timerPending: true, wantSchedule: false},
+		{name: "foreground event keeps settle debounce", event: winapi.EventSystemForeground, timerPending: true, wantDelay: gameFullscreenSettleDelay, wantSchedule: true},
+		{name: "state event keeps settle debounce", event: winapi.EventObjectStateChange, wantDelay: gameFullscreenSettleDelay, wantSchedule: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotDelay, gotSchedule := gameFullscreenUpdateSchedule(tt.event, tt.timerPending)
+			if gotDelay != tt.wantDelay || gotSchedule != tt.wantSchedule {
+				t.Fatalf("gameFullscreenUpdateSchedule() = (%v, %v), want (%v, %v)", gotDelay, gotSchedule, tt.wantDelay, tt.wantSchedule)
+			}
+		})
+	}
+}

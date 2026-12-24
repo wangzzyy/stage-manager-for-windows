@@ -1461,6 +1461,16 @@ func (a *App) applySettings(s settings.Settings) {
 	}
 	old := a.settings
 	a.settings = s.Clone()
+	if !slices.Equal(old.Games, s.Games) {
+		for _, d := range a.displays {
+			if d.strip != nil {
+				// Re-evaluate against the new list immediately. Cancel a pending
+				// debounced event first, so an older callback cannot race a
+				// remove/re-add operation and leave stale suppression behind.
+				d.strip.refreshGameFullscreenAfterSettingsChange()
+			}
+		}
+	}
 	if old.DWMContinuousCorrection || s.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true
 	}

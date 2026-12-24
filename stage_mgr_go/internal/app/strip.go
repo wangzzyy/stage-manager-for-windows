@@ -56,6 +56,16 @@ type strip struct {
 	dragThumbRaised bool // DWM host temporarily raised while dragging a flat card
 	holding      bool // the button went down on a card and is still down
 	fullScreen     bool // a full-screen app is on the display
+	gameCheckPID uint32
+	gameCheckResult bool
+	gameEngineCheckedAt time.Time
+	gameFullscreenTimer *time.Timer // coalesce bursts of foreground/geometry events
+	gameForeground winapi.HWND // foreground window used for the current classification
+	gameCandidate winapi.HWND // fullscreen owner window, when a same-process popup is foreground
+	gamePID uint32 // process identity used for the current classification
+	gameMonitor string // display identity used for the current classification
+	gameSuppressed bool // native strip and Fixed-mode AppBar are suspended for a detected game
+	gameSuppressPending bool // finish the strip's slide-out before hiding its native windows
 	pointerOnStrip bool // the pointer is over the visible strip band
 	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
 	pointerOnExposedStrip bool // the pointer is over an uncovered part of the visible strip
@@ -76,6 +86,7 @@ type strip struct {
 	taskbarMoveTo winapi.Rect
 	taskbarMoveStarted time.Time
 	unhookTaskbar func()
+	unhookGameEvents func()
 	wasInside    bool
 	coverageKnown bool // whether the previous poll measured full coverage
 	wasFullyCovered bool // the sidebar was fully covered on the previous poll
@@ -202,7 +213,23 @@ func newStrip(a *App, d *display) *strip {
 			})
 		})
 	}
+	s.unhookGameEvents = winapi.HookGameWindowEvents(func(event uint32, _ winapi.HWND) {
+		// WinEvent hooks run on MyGo's message thread. Keep the native callback
+		// short, then schedule classification on the UI thread. Geometry events
+		// use a bounded throttle so continuous movement cannot starve updates.
+		post(func() {
+			if !s.a.quitting && s.d.strip == s {
+				s.scheduleGameFullscreenUpdate(event)
+			}
+		})
+	})
 	s.shown = a.settings.Mode == settings.Fixed
+	// Cover a game that was already foreground when Stage Manager started.
+	post(func() {
+		if !s.a.quitting && s.d.strip == s {
+			s.updateGameFullscreen()
+		}
+	})
 	return s
 }
 
@@ -212,6 +239,22 @@ func (s *strip) right() bool { return s.a.right(s.d) }
 // place puts the window where the mode and the side want it: in a band of
 // the work area it reserves, or over that edge of the work area.
 func (s *strip) place() {
+	// Layout/settings changes must not resurrect a strip while a fullscreen
+	// game owns this display. The normal placement path resumes on exit.
+	if s.gameSuppressed {
+		if s.bar.Registered() {
+			s.bar.Remove()
+		}
+		s.shown = false
+		s.visible = false
+		s.win.Hide()
+		s.thumbWin.Hide()
+		return
+	}
+	if s.gameSuppressPending {
+		// The current slide-out owns the native window until its final frame.
+		return
+	}
 	right := s.right()
 	if s.bar.Registered() && right != s.placed {
 		// The band on the other edge goes back first, so that the shell
@@ -433,6 +476,11 @@ func cardRestoreZOrderLock(locked, floating, hideWhenCovered, covered, fullyCove
 }
 
 func (s *strip) zOrder() winapi.HWND {
+	// Keep a manually selected fullscreen app from cutting off the sidebar's
+	// slide-out: it stays above the app until the renderer settles at the edge.
+	if s.gameSuppressPending && !s.away {
+		return winapi.HwndTopmost
+	}
 	// During overview closing, the strip must stay below the stage windows
 	// and their shrink animation, regardless of pointer or coverage changes.
 	if s.overviewClosing || s.overviewLowered {
@@ -549,11 +597,9 @@ func (s *strip) setPointerOnStrip(v bool) {
 		return
 	}
 	s.pointerOnStrip = v
-	s.syncZOrder()
-}
+	s.syncZOrder()}
 
-// keepVisibleForCardRestore preserves a hovered strip when a dragged
-// maximized window is restored after its card flight has finished. The
+// keepVisibleForCardRestore preserves a hovered strip when a dragged// maximized window is restored after its card flight has finished. The
 // maximized HWND can cover the whole card band as soon as it is unparked;
 // latch the same reveal lifetime used by an explicit edge reveal so the
 // pointer, rather than that transient coverage change, owns dismissal.
@@ -637,7 +683,225 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 // edge and goes once the pointer has left it, and clicks go through
 // wherever no card is. While the overview shows the display's windows, the
 // strip under it takes nothing.
+// updateGameFullscreen reacts to native foreground/window events. It hides
+// this display's strip only when the foreground window covers the monitor
+// and its process is explicitly listed or exposes a known game-engine runtime.
+const (
+	gameFullscreenSettleDelay = 120 * time.Millisecond
+	gameFullscreenGeometryCheckInterval = 40 * time.Millisecond
+)
+
+// gameFullscreenUpdateSchedule decides whether an event should start/reset
+// the classifier timer. Location changes are throttled, not trailing-debounced:
+// continuous window movement must not postpone fullscreen reclassification
+// indefinitely. Other events retain the short settle debounce for transitions
+// such as foreground changes and popup/overlay activation.
+func gameFullscreenUpdateSchedule(event uint32, timerPending bool) (time.Duration, bool) {
+	if event == winapi.EventObjectLocationChange {
+		if timerPending {
+			return 0, false
+		}
+		return gameFullscreenGeometryCheckInterval, true
+	}
+	return gameFullscreenSettleDelay, true
+}
+
+func (s *strip) scheduleGameFullscreenUpdate(event uint32) {
+	delay, schedule := gameFullscreenUpdateSchedule(event, s.gameFullscreenTimer != nil)
+	if !schedule {
+		return
+	}
+	if s.gameFullscreenTimer != nil {
+		s.gameFullscreenTimer.Stop()
+	}
+	s.gameFullscreenTimer = after(delay, func() {
+		s.gameFullscreenTimer = nil
+		if !s.a.quitting && s.d.strip == s {
+			s.updateGameFullscreen()
+		}
+	})
+}
+
+// sameProcessFullscreenOwner allows a fullscreen owner to stand in for a
+// smaller foreground popup only when both windows belong to the same process.
+// This prevents Alt+Tab, Task View, and unrelated owned windows from inheriting
+// another application's fullscreen-game classification.
+func sameProcessFullscreenOwner(foreground, owner winapi.HWND, foregroundPID, ownerPID uint32) bool {
+	return foreground != 0 && owner != 0 && owner != foreground &&
+		foregroundPID != 0 && foregroundPID == ownerPID
+}
+
+// gameFullscreenIdentityChanged detects a stale suppression owner even when
+// Windows reuses the same foreground HWND for a different process/window
+// lifecycle. The candidate and PID are tracked separately because a popup
+// can temporarily become foreground while its fullscreen root owner remains
+// the actual suppression owner.
+func gameFullscreenIdentityChanged(foreground, previousForeground winapi.HWND, pid, previousPID uint32) bool {
+	return foreground != previousForeground || pid != previousPID
+}
+
+// shouldSuppressFullscreenSidebar keeps the decision scoped to a confirmed
+// fullscreen window on this strip's monitor. A manually selected app is an
+// explicit override; otherwise the existing engine fingerprint remains the
+// automatic exception. It never changes the target window itself.
+func shouldSuppressFullscreenSidebar(fullscreen, sameMonitor, manuallySelected, engineDetected bool) bool {
+	return fullscreen && sameMonitor && (manuallySelected || engineDetected)
+}
+
+// refreshGameFullscreenAfterSettingsChange cancels any pending event debounce
+// before immediately reclassifying the current foreground window. Repeated add/remove cycles therefore use the latest list.
+func (s *strip) refreshGameFullscreenAfterSettingsChange() {
+	if s.gameFullscreenTimer != nil {
+		s.gameFullscreenTimer.Stop()
+		s.gameFullscreenTimer = nil
+	}
+	// The configured executable list does not change loaded process modules.
+	// Keep the PID-scoped engine fingerprint cache instead of forcing an
+	// expensive module enumeration after every add/remove operation.
+	s.updateGameFullscreen()
+}
+
+func (s *strip) updateGameFullscreen() {
+	fg := winapi.Foreground()
+
+	candidate := fg
+	mon, full := winapi.FullscreenMonitor(candidate)
+	foregroundPID, _ := winapi.ProcessID(fg)
+	// A fullscreen game may activate a popup whose own bounds are smaller.
+	// Only follow the root-owner chain when it remains within the same process;
+	// cross-process owner chains are deliberately not allowed to transfer state.
+	if !full && fg != 0 {
+		if owner := winapi.RootOwner(fg); sameProcessFullscreenOwner(fg, owner, foregroundPID, func() uint32 {
+			pid, _ := winapi.ProcessID(owner)
+			return pid
+		}()) {
+			if ownerMon, ownerFull := winapi.FullscreenMonitor(owner); ownerFull {
+				candidate, mon, full = owner, ownerMon, true
+			}
+		}
+	}
+	manuallySelected := false
+	engineDetected := false
+	var pid uint32
+	monitor := ""
+	sameMonitor := false
+	if full {
+		monitor = mon.Device
+		pid, _ = winapi.ProcessID(candidate)
+		sameMonitor = monitor == s.d.mon.Device && pid != 0
+		if sameMonitor {
+			exe := winapi.ProcessPath(pid)
+			// A manually selected app is an explicit per-user override.
+			// Keep engine-module recognition as the independent automatic
+			// exception for apps that were not manually added.
+			manuallySelected = s.a.settings.GameExe(exe)
+			if !manuallySelected {
+				now := time.Now()
+				cacheTTL := 10 * time.Second
+				if !s.gameCheckResult {
+					cacheTTL = time.Second
+				}
+				if pid == s.gameCheckPID && now.Sub(s.gameEngineCheckedAt) < cacheTTL {
+					engineDetected = s.gameCheckResult
+				} else {
+					s.gameCheckPID = pid
+					s.gameEngineCheckedAt = now
+					s.gameCheckResult = winapi.ProcessGameEngine(pid)
+					engineDetected = s.gameCheckResult
+				}
+			}
+		}
+	}
+	game := shouldSuppressFullscreenSidebar(full, sameMonitor, manuallySelected, engineDetected)
+
+	// Keep the identity of the window that justified the decision, rather
+	// than treating gameSuppressed as a process-wide or sticky mode. The
+	// engine-module cache remains PID-scoped; the suppression decision does not.
+	s.gameForeground = fg
+	s.gameCandidate = candidate
+	s.gamePID = pid
+	s.gameMonitor = monitor
+
+	wasSuppressed := s.gameSuppressed
+	if game {
+		if !wasSuppressed && !s.gameSuppressPending {
+			debugf("strip %s: starting sidebar slide-out for fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
+			s.gameSuppressPending = true
+			// Reuse the renderer-owned slide-out lifecycle. Keep the strip
+			// topmost until view() confirms that its final frame has settled.
+			s.shown = false
+			s.slideOutLocked = true
+			s.edgeRevealZOrder = true
+			s.zOrderKnown = false
+			s.syncZOrder()
+			s.win.Invalidate()
+		}
+		return
+	}
+	if wasSuppressed || s.gameSuppressPending {
+		s.gameSuppressPending = false
+		s.gameSuppressed = false
+		s.restoreAfterGameFullscreen(fg, candidate, pid)
+	}
+}
+
+// gameFullscreenRestoreShown returns the resting visibility for each sidebar
+// mode after a game releases exclusive or borderless fullscreen.
+func gameFullscreenRestoreShown(mode settings.Mode) bool {
+	return mode == settings.Fixed
+}
+
+// restoreAfterGameFullscreen restores the mode-specific resting state instead
+// of forcing every strip open. Fixed mode reserves and shows its band again;
+// Floating mode returns to its tucked-away edge state and waits for a fresh
+// pointer-edge reveal. Transient interaction/coverage latches are discarded
+// because poll() deliberately stops advancing them while the game owns the
+// display.
+func (s *strip) restoreAfterGameFullscreen(foreground, candidate winapi.HWND, pid uint32) {
+	debugf("strip %s: restoring sidebar after fullscreen game foreground=%x candidate=%x pid=%d mode=%v",
+		s.d.mon.Device, foreground, candidate, pid, s.a.settings.Mode)
+
+	shown := gameFullscreenRestoreShown(s.a.settings.Mode)
+	s.shown = shown
+	s.visible = false
+	s.away = !shown
+	s.revealFromHidden = false
+	s.slideOutLocked = false
+
+	s.lastInside = time.Time{}
+	s.holdUntil = time.Time{}
+	s.edgeSince = time.Time{}
+	s.lastPointerAt = time.Time{}
+	s.wasInside = false
+	s.coverageKnown = false
+	s.wasFullyCovered = false
+	s.fullyCoveredAt = time.Time{}
+	s.fullyCoveredCache = false
+
+	s.edgeRaise = false
+	s.edgeReveal = false
+	s.edgeRevealZOrder = false
+	s.pointerOnStrip = false
+	s.pointerOnExposedStrip = false
+	s.zOrderKnown = false
+	s.near = 0
+	s.setClickThrough(true)
+
+	// place() re-registers the Fixed-mode AppBar and shows that strip. In
+	// Floating mode it only updates geometry; shown remains false so the
+	// normal edge-reveal path owns the next appearance.
+	s.place()
+}
+
 func (s *strip) poll(cur winapi.Point, now time.Time) {
+	// While suppressed, pointer polling is unnecessary: foreground changes
+	// (including transitions back to this process via Alt+Tab/Win+Tab) are
+	// delivered by HookGameWindowEvents and reclassified on the UI thread.
+	// Returning here avoids several Win32 queries on every 16 ms poll tick.
+	if s.gameSuppressed {
+		return
+	}
+
 	// Taskbar layout changes are deferred while stage windows fly between
 	// cards and the desktop. Start the smooth repositioning on the first
 	// poll after the flight transition releases its lock.
@@ -840,10 +1104,21 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// ago, and the next frame finds it over, the strip in at once
 		// whatever its speed.
 		if !s.shown && s.visible && s.away {
+			if s.gameSuppressPending {
+				// The renderer has drawn the final tucked-away frame. Only now
+				// release the Fixed-mode work-area reservation and hide HWNDs.
+				if s.bar.Registered() {
+					s.bar.Remove()
+				}
+				s.gameSuppressPending = false
+				s.gameSuppressed = true
+				debugf("strip %s: fullscreen-game slide-out complete; hiding sidebar", s.d.mon.Device)
+			}
 			s.win.Hide()
 			s.thumbWin.Hide()
 			s.visible = false
 			s.slideOutLocked = false
+			s.edgeRevealZOrder = false
 		}
 	}
 	// A press that began on a card keeps the window taking the pointer
@@ -1107,7 +1382,7 @@ func (s *strip) toLocal(p winapi.Point) (x,y float32) {
 	return float32(float64(p.X-s.rect.Left)/s.scale)-s.viewOffsetX,
 		float32(float64(p.Y-s.rect.Top)/s.scale)
 }
-
+ 
 // rectToLocal converts a screen rectangle to the strip's logical DIPs.
 func (s *strip) rectToLocal(r winapi.Rect) ui.Rect {
 	x,y:=s.toLocal(winapi.Point{X:r.Left,Y:r.Top})
@@ -1136,6 +1411,14 @@ func (s *strip) close() {
 	if s.unhookTaskbar != nil {
 		s.unhookTaskbar()
 		s.unhookTaskbar = nil
+	}
+	if s.unhookGameEvents != nil {
+		s.unhookGameEvents()
+		s.unhookGameEvents = nil
+	}
+	if s.gameFullscreenTimer != nil {
+		s.gameFullscreenTimer.Stop()
+		s.gameFullscreenTimer = nil
 	}
 	s.dropThumbs()
 	s.bar.Remove()

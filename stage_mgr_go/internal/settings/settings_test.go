@@ -10,6 +10,51 @@ import (
 	"github.com/e1roy/stage_manager_for_windows/internal/i18n"
 )
 
+func TestConfiguredFullscreenGames(t *testing.T) {
+	const gamePath = `C:\Games\Example.exe`
+	const otherPath = `D:\Tools\Example.exe`
+
+	s := (Settings{}).WithGame(gamePath, true)
+	if !s.GameExe(gamePath) {
+		t.Fatal("configured game should match its exact executable path")
+	}
+	if s.GameExe(otherPath) || s.GameExe("example.exe") {
+		t.Fatal("a path-specific game rule must not match another app with the same filename")
+	}
+	if len(s.Games) != 1 || s.Games[0] != companion(gamePath) {
+		t.Fatalf("path-specific rule was not stored canonically: %#v", s.Games)
+	}
+
+	clone := s.Clone()
+	clone.Games[0] = "other"
+	if !s.GameExe(gamePath) {
+		t.Fatal("Clone should not share the games slice")
+	}
+
+	// Removing by the same executable path clears only this application's rule.
+	s = s.WithGame(gamePath, false)
+	if s.GameExe(gamePath) || len(s.Games) != 0 {
+		t.Fatal("removing a configured game should clear its path entry")
+	}
+
+	// A legacy name-only entry remains supported for settings created by older versions.
+	legacy := (Settings{Games: []string{"example"}}).Normalize()
+	if !legacy.GameExe(gamePath) || !legacy.GameExe(otherPath) {
+		t.Fatal("legacy name-based game entry should remain compatible")
+	}
+
+	// Repeated add/remove cycles must not accumulate duplicates or leave stale entries.
+	for cycle := 0; cycle < 5; cycle++ {
+		s = s.WithGame(gamePath, true)
+		if !s.GameExe(gamePath) || len(s.Games) != 1 {
+			t.Fatalf("cycle %d: adding a game failed: %#v", cycle+1, s.Games)
+		}
+		s = s.WithGame(gamePath, false)
+		if s.GameExe(gamePath) || len(s.Games) != 0 {
+			t.Fatalf("cycle %d: removing a game failed: %#v", cycle+1, s.Games)
+		}
+	}
+}
 func TestNormalizeClamps(t *testing.T) {
 	s := Settings{Mode: "sideways", Width: 9000, IconScale: 0.1, Quality: "ultra"}.Normalize()
 	if s.Mode != Fixed || s.Width != MaxWidth || s.IconScale != MinIconScale || s.Quality != Low {

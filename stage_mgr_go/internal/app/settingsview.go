@@ -154,6 +154,7 @@ var settingsIcons = []*ui.SVG{
 	lineIcon(`<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>`),
 	lineIcon(`<path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/><rect x="9" y="9" width="12" height="12" rx="2"/>`),
 	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>`),
+	lineIcon(`<path d="M6 7h12l2 10H4L6 7Z"/><path d="M8 11h4M10 9v4M16 11h.01M18 14h.01"/>`),
 	lineIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/>`),
 }
 
@@ -163,7 +164,8 @@ var settingsIcons = []*ui.SVG{
 const (
 	overviewTab = 3
 	excludedTab = 5
-	aboutTab    = 6
+	gamesTab    = 6
+	aboutTab    = 7
 )
 
 // The sidebar's width, and its width as icons alone in a window too
@@ -426,7 +428,7 @@ func (sw *settingsWindow) view(c *ui.Context) {
 		}
 	}
 
-	names := []string{tr.TabGeneral, tr.TabStrip, tr.TabStage, tr.TabOverview, tr.TabCompanions, tr.TabExcluded, tr.TabAbout}
+	names := []string{tr.TabGeneral, tr.TabStrip, tr.TabStage, tr.TabOverview, tr.TabCompanions, tr.TabExcluded, tr.TabGames, tr.TabAbout}
 	w, _ := c.Size()
 	// Use the settings window's surface and text colors for this notice,
 	// with a fully rounded capsule rather than MyGo's inverse-color toast.
@@ -467,6 +469,8 @@ func (sw *settingsWindow) view(c *ui.Context) {
 						sw.companionsPane(c, f, tr)
 					case excludedTab:
 						sw.excludedPane(c, f, tr)
+					case gamesTab:
+						sw.gamesPane(c, f, tr)
 					case aboutTab:
 						sw.aboutPane(c, f, tr)
 					}
@@ -996,7 +1000,7 @@ func (sw *settingsWindow) appItems(entries []string, tr *i18n.Strings) []appItem
 // apps at hand or from a file, rather than have their executables typed.
 // The button that adds one is at the head of the list, where the eye is
 // when the list is empty or long.
-type appList struct { title string; tip *tip; entries []string; empty string; has func(exe string) bool; add func(exe string); remove func(entry string) }
+type appList struct { title string; addLabel string; tip *tip; entries []string; empty string; has func(exe string) bool; add func(exe string); remove func(entry string) }
 func (sw *settingsWindow) apps(c *ui.Context, f form, tr *i18n.Strings, l appList) {
 	f.group(c, l.title, l.tip, func() {
 		sw.appListRows(c, f, tr, l)
@@ -1005,7 +1009,9 @@ func (sw *settingsWindow) apps(c *ui.Context, f form, tr *i18n.Strings, l appLis
 
 func (sw *settingsWindow) appListAdd(c *ui.Context, tr *i18n.Strings, l appList) func() {
 	return func() {
-		ui.MenuButton(c, tr.AddCompanion, func(m *ui.Menu) {
+		label := l.addLabel
+		if label == "" { label = tr.AddCompanion }
+		ui.MenuButton(c, label, func(m *ui.Menu) {
 			for _, g := range sw.running() {
 				if exe := g.front().Exe; exe != "" && !l.has(exe) && m.Item(g.name).Chosen() {
 					l.add(exe)
@@ -1014,7 +1020,7 @@ func (sw *settingsWindow) appListAdd(c *ui.Context, tr *i18n.Strings, l appList)
 			}
 			m.Separator()
 			if m.Item(tr.Browse).Chosen() {
-				sw.browse(tr, l.add)
+				sw.browse(tr, label, l.add)
 			}
 		})
 	}
@@ -1054,8 +1060,8 @@ func (sw *settingsWindow) companionsPane(c *ui.Context, f form, tr *i18n.Strings
 		add: func(exe string) { sw.s = sw.s.WithCompanion(exe, true) },
 		remove: func(e string) { sw.s.Companions = slices.DeleteFunc(slices.Clone(sw.s.Companions), func(x string) bool { return x == e }) }})
 }
-func (sw *settingsWindow) browse(tr *i18n.Strings, add func(exe string)) {
-	opts := mygo.OpenDialogOptions{Parent: sw.win, Title: tr.AddCompanion, Filters: []mygo.FileFilter{{Name: tr.Programs, Extensions: []string{"exe"}}}}
+func (sw *settingsWindow) browse(tr *i18n.Strings, title string, add func(exe string)) {
+	opts := mygo.OpenDialogOptions{Parent: sw.win, Title: title, Filters: []mygo.FileFilter{{Name: tr.Programs, Extensions: []string{"exe"}}}}
 	go func() { paths, err := mygo.Dialog.Open(opts); if err != nil || len(paths) == 0 { return }; sw.win.Update(func() { add(paths[0]); sw.apply() }) }()
 }
 
@@ -1093,6 +1099,20 @@ func (sw *settingsWindow) excludedPane(c *ui.Context, f form, tr *i18n.Strings) 
 			})
 		}
 	}, add)
+}
+
+// gamesPane lists applications explicitly treated as games for fullscreen sidebar suppression.
+func (sw *settingsWindow) gamesPane(c *ui.Context, f form, tr *i18n.Strings) {
+	sw.apps(c, f, tr, appList{
+		title: tr.GamesLabel,
+		addLabel: tr.AddGame,
+		tip: &tip{lead: tr.GameTip},
+		entries: sw.s.Games,
+		empty: tr.GamesEmpty,
+		has: sw.s.GameExe,
+		add: func(exe string) { sw.s = sw.s.WithGame(exe, true) },
+		remove: func(entry string) { sw.s = sw.s.WithGame(entry, false) },
+	})
 }
 
 // aboutPane is the app's own page, as the About window of a Mac app: who

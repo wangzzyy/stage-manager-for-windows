@@ -408,3 +408,34 @@ func TestWindowDragSnapshotAdaptsSnappedFrameInsetsForRightSidebar(t *testing.T)
 		t.Fatalf("adapted snap target = %+v, want frame %+v", got.snap, got.frame)
 	}
 }
+
+
+ 
+func TestClassifyWindowDragSnapshotUsesSampledState(t *testing.T) {
+	monitor := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+	}
+	cases := []struct {
+		name string
+		frame winapi.Rect
+		style uint32
+		maximized bool
+		want windowDragMode
+	}{
+		{name: "fullscreen", frame: monitor.Monitor, want: windowDragFullscreen},
+		{name: "maximized", frame: monitor.Work, style: 0x01000000, want: windowDragMaximized},
+		{name: "maximized from sampled IsZoomed", frame: monitor.Work, maximized: true, want: windowDragMaximized},
+		{name: "snapped", frame: winapi.Rect{Left: 0, Top: 40, Right: 960, Bottom: 1040}, want: windowDragSnapped},
+		{name: "normal", frame: winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}, want: windowDragNormal},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := windowDragSnapshot{frame: tc.frame, monitor: monitor}
+			got := classifyWindowDragSnapshot(snapshot, tc.style, tc.maximized)
+			if got.mode != tc.want {
+				t.Fatalf("mode = %v, want %v (snapshot: %+v)", got.mode, tc.want, got)
+			}
+		})
+	}
+}

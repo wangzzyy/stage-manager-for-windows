@@ -78,6 +78,18 @@ func captureWindowDragSnapshotFromSamples(h winapi.HWND, window, frame winapi.Re
 	fullscreen := frameCovers(s.frame, s.monitor.Monitor) && style&wsCaption == 0
 	maximized = maximized || style&wsMaximize != 0 ||
 		(s.placementValid && s.placement.ShowCmd == 3)
+\treturn classifyWindowDragSnapshot(s, style, maximized)
+}
+
+func classifyWindowDragSnapshot(s windowDragSnapshot, style uint32, maximized bool) windowDragSnapshot {
+	const (
+		wsMaximize = 0x01000000
+		wsCaption = 0x00C00000
+		wsThickFrame = 0x00040000
+	)
+	fullscreen := frameCovers(s.frame, s.monitor.Monitor) && style&wsCaption == 0
+	maximized = maximized || style&wsMaximize != 0 ||
+		(s.placementValid && s.placement.ShowCmd == 3)
 	switch {
 	case fullscreen:
 		s.mode = windowDragFullscreen
@@ -93,8 +105,6 @@ func captureWindowDragSnapshotFromSamples(h winapi.HWND, window, frame winapi.Re
 		s.mode = windowDragNormal
 	}
 	return s
-}
-
 // preserveDragOrigin keeps the pre-parking normal home/placement while
 // accepting the newly settled visible frame and snap cell from Snap Assist.
 func preserveDragOrigin(current, previous windowDragSnapshot, hasPrevious bool, parkingHome winapi.Rect, hasParkingHome bool) windowDragSnapshot {

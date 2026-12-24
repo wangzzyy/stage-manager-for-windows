@@ -642,6 +642,18 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// the result for both the Snap Assist branch and the floating-strip
 		// coverage branch below.
 		root := winapi.Root(h)
+		// Some location-change paths need the same live rectangle for both
+		// Snap Assist detection and parking-layout invalidation. Sample it
+		// lazily so unrelated notifications do not pay for an extra query.
+		var locationRect winapi.Rect
+		hasLocationRect := false
+		currentRect := func() winapi.Rect {
+			if !hasLocationRect {
+				locationRect = winapi.WindowRect(h)
+				hasLocationRect = true
+			}
+			return locationRect
+		}
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
 		} else if root == h {
@@ -655,7 +667,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				// otherwise a parked card can leave a capture debounce pending
 				// and make the next explicit card pick wait for it.
 				if home, ok := a.park.Home(h); ok {
-					current := winapi.WindowRect(h)
+					current := currentRect()
 					changed := snapAssistGeometryChanged(current, home)
 					debugf("Snap Assist location candidate hwnd=%x current=%+v saved_home=%+v escaped=%v changed=%v", h, current, home, !a.park.IsParked(h), changed)
 					if changed {
@@ -700,7 +712,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.settings.DWMContinuousCorrection {
 			_, snapAssistPending := a.snapAssistTimers[h]
-			sizeChanged := a.parkingSizeChanged(h)
+			sizeChanged := a.parkingSizeChanged(h, currentRect)
 			displayChanged := (a.drag == nil || a.drag.h != h) && a.parkingDisplayChanged(h)
 			if !snapAssistPending && (sizeChanged || displayChanged) {
 				a.parkingLayoutDirty = true

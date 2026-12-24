@@ -191,7 +191,8 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 		return Window{}, false
 	}
 	w := Window{HWND: h, Title: title, Foreground: h == fg}
-	w.Rect, w.Frame = winapi.WindowRect(h), winapi.FrameBounds(h)
+	w.Rect = winapi.WindowRect(h)
+	w.Frame = winapi.FrameBoundsOr(h, w.Rect)
 	if w.Frame.W() < 40 || w.Frame.H() < 30 {
 		return Window{}, false
 	}

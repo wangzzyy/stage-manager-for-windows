@@ -664,25 +664,18 @@ func (a *App) refreshDragHints() {
 		if a.park != nil {
 			parkingHome, hasParkingHome = a.park.Home(h)
 		}
-		var window winapi.Rect
-		hasWindowRect := false
-		physicallyParked := false
-		if a.park != nil && a.park.IsParked(h) {
-			window = winapi.WindowRect(h)
-			hasWindowRect = true
-			physicallyParked = winapi.MostlyOffscreen(window)
-		}
+		// Catalog.Windows already sampled both rectangles for this HWND in
+		// the current refresh/init pass. Reuse those values rather than asking
+		// DWM and GetWindowRect for the same geometry again.
+		window, frame := w.Rect, w.Frame
+		physicallyParked := a.park != nil && a.park.IsParked(h) && winapi.MostlyOffscreen(window)
 		if physicallyParked && hasPrevious && previous.stateful() {
 			continue
 		}
-		frame := winapi.FrameBounds(h)
 		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
 		style := winapi.Style(h)
 		maximized := winapi.IsZoomed(h)
 		if dragHintCandidate(frame, monitor, style, maximized) {
-			if !hasWindowRect {
-				window = winapi.WindowRect(h)
-			}
 			if snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized); snapshot.stateful() {
 				snapshot = preserveDragOrigin(snapshot, previous, hasPrevious, parkingHome, hasParkingHome)
 				a.dragHints[h] = snapshot

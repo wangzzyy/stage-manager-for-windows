@@ -211,7 +211,6 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 
 	// Classify the already-foreground window without waiting for another
 	// foreground transition.
-	pid, _ := ProcessID(Foreground())
 	refreshGameWindowHooks()
 
 	return func() {

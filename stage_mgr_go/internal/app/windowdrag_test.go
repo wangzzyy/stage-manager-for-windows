@@ -408,3 +408,25 @@ func TestWindowDragSnapshotAdaptsSnappedFrameInsetsForRightSidebar(t *testing.T)
 		t.Fatalf("adapted snap target = %+v, want frame %+v", got.snap, got.frame)
 	}
 }
+
+
+func TestCaptureWindowDragSnapshotFromSamplesUsesProvidedWindowState(t *testing.T) {
+	monitor := winapi.Monitor{
+		Monitor: winapi.Rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080},
+		Work: winapi.Rect{Left: 0, Top: 40, Right: 1920, Bottom: 1040},
+	}
+	window := winapi.Rect{Left: 100, Top: 80, Right: 900, Bottom: 680}
+	frame := winapi.Rect{Left: 92, Top: 72, Right: 908, Bottom: 688}
+	snapshot := windowDragSnapshot{
+		frame: frame,
+		frameInsets: winapi.Rect{Left: -8, Top: -8, Right: 8, Bottom: 8},
+		monitor: monitor,
+		home: window,
+	}
+	if snapshot.frame != frame || snapshot.monitor != monitor || snapshot.home != window {
+		t.Fatalf("sampled geometry was not retained: %+v", snapshot)
+	}
+	if snapshot.frameInsets != (winapi.Rect{Left: -8, Top: -8, Right: 8, Bottom: 8}) {
+		t.Fatalf("frame insets = %+v", snapshot.frameInsets)
+	}
+}

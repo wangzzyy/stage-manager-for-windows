@@ -8,7 +8,17 @@ import (
 )
 
 const (
+	eventSystemMoveSizeStart = 0x000A
+	eventSystemMoveSizeEnd   = 0x000B
 	eventObjectLocationChange = 0x800B
+)
+
+// EventSystemMoveSizeStart and EventSystemMoveSizeEnd bracket the native
+// Windows move/size modal loop. They let observers distinguish a transient
+// restored rectangle during title-bar dragging from the final window state.
+const (
+	EventSystemMoveSizeStart = eventSystemMoveSizeStart
+	EventSystemMoveSizeEnd   = eventSystemMoveSizeEnd
 )
 
 var (
@@ -74,9 +84,11 @@ var (
 			return 0
 		}
 		ev, window := uint32(event), HWND(hwnd)
-		// Foreground changes always matter. Geometry/visibility/state events
-		// matter only for the current foreground window.
-		if ev != EventSystemForeground && window != Foreground() {
+		// Foreground changes always matter. Move/size loop boundaries must
+		// also be delivered on END even if focus changed during the loop.
+		// Other geometry/visibility/state events matter only for foreground.
+		moveSizeEvent := ev == EventSystemMoveSizeStart || ev == EventSystemMoveSizeEnd
+		if ev != EventSystemForeground && !moveSizeEvent && window != Foreground() {
 			return 0
 		}
 		gameEventMu.RLock()
@@ -101,6 +113,7 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 	}
 	ranges := [][2]uint32{
 		{EventSystemForeground, EventSystemForeground},
+		{EventSystemMoveSizeStart, EventSystemMoveSizeEnd},
 		{EventSystemMinimizeStart, EventSystemMinimizeEnd},
 		{EventObjectShow, EventObjectHide},
 		{EventObjectStateChange, EventObjectStateChange},

@@ -461,15 +461,15 @@ func (a *App) updateParkingLayout() {
 
 // parkingSizeChanged detects a resize from location-change notifications.
 // Position-only moves do not invalidate the cached layout.
-func (a *App) parkingSizeChanged(h winapi.HWND) bool {
-	if a == nil || h == 0 {
+func (a *App) parkingSizeChanged(h winapi.HWND, currentRect func() winapi.Rect) bool {
+	if a == nil || h == 0 || currentRect == nil {
 		return false
 	}
 	old, ok := a.parkingSizes[h]
 	if !ok {
 		return false
 	}
-	now := winapi.WindowRect(h)
+	now := currentRect()
 	return !now.Empty() && (old.W() != now.W() || old.H() != now.H())
 }
 

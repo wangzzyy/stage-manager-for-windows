@@ -197,8 +197,7 @@ func newStrip(a *App, d *display) *strip {
 				if s.taskbarLayoutTimer != nil {
 					s.taskbarLayoutTimer.Stop()
 				}
-				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {
-					s.taskbarLayoutTimer = nil
+				s.taskbarLayoutTimer = after(180*time.Millisecond, func() {					s.taskbarLayoutTimer = nil
 					if s.a.quitting || s.d.strip != s {
 						return
 					}
@@ -397,8 +396,7 @@ func (s *strip) positionThumbOverlay() {
 // placeThumbOverlay restores the icon-only transparent window immediately
 // above the strip, but is called only when the strip's Z-order actually
 // changes or another window (such as the flight layer) is inserted.
-func (s *strip) placeThumbOverlay() {
-	if s.thumbHWND == 0 || s.hwnd == 0 {
+func (s *strip) placeThumbOverlay() {	if s.thumbHWND == 0 || s.hwnd == 0 {
 		return
 	}
 	prev := winapi.PreviousWindow(s.hwnd)
@@ -597,8 +595,7 @@ func (s *strip) setPointerOnStrip(v bool) {
 		return
 	}
 	s.pointerOnStrip = v
-	s.syncZOrder()
-}
+	s.syncZOrder()}
 
 // keepVisibleForCardRestore preserves a hovered strip when a dragged
 // maximized window is restored after its card flight has finished. The
@@ -758,9 +755,9 @@ func (s *strip) refreshGameFullscreenAfterSettingsChange() {
 		s.gameFullscreenTimer.Stop()
 		s.gameFullscreenTimer = nil
 	}
-	s.gameCheckPID = 0
-	s.gameCheckResult = false
-	s.gameEngineCheckedAt = time.Time{}
+	// The configured executable list does not change loaded process modules.
+	// Keep the PID-scoped engine fingerprint cache instead of forcing an
+	// expensive module enumeration after every add/remove operation.
 	s.updateGameFullscreen()
 }
 
@@ -797,8 +794,7 @@ func (s *strip) updateGameFullscreen() {
 			// A manually selected app is an explicit per-user override.
 			// Keep engine-module recognition as the independent automatic
 			// exception for apps that were not manually added.
-			manuallySelected = s.a.settings.GameExe(exe)
-			if !manuallySelected {
+			manuallySelected = s.a.settings.GameExe(exe)			if !manuallySelected {
 				now := time.Now()
 				cacheTTL := 10 * time.Second
 				if !s.gameCheckResult {
@@ -897,25 +893,12 @@ func (s *strip) restoreAfterGameFullscreen(foreground, candidate winapi.HWND, pi
 }
 
 func (s *strip) poll(cur winapi.Point, now time.Time) {
-	// WinEvent is the primary signal, but a suppressed strip no longer has
-	// normal pointer interaction to expose a missed foreground transition.
-	// Compare the cheap foreground HWND snapshot before short-circuiting so
-	// Alt+Tab/Win+Tab can never leave the previous window's suppression stuck.
+	// While suppressed, pointer polling is unnecessary: foreground changes
+	// (including transitions back to this process via Alt+Tab/Win+Tab) are
+	// delivered by HookGameWindowEvents and reclassified on the UI thread.
+	// Returning here avoids several Win32 queries on every 16 ms poll tick.
 	if s.gameSuppressed {
-		fg := winapi.Foreground()
-		candidatePID := uint32(0)
-		candidateValid := winapi.IsWindow(s.gameCandidate)
-		if candidateValid {
-			candidatePID, _ = winapi.ProcessID(s.gameCandidate)
-		}
-		if !candidateValid || gameFullscreenIdentityChanged(
-			fg, s.gameForeground, candidatePID, s.gamePID,
-		) {
-			s.updateGameFullscreen()
-		}
-		if s.gameSuppressed {
-			return
-		}
+		return
 	}
 
 	// Taskbar layout changes are deferred while stage windows fly between
@@ -997,8 +980,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		if c := s.a.cardDrag; c != nil && c.aim == aimMove && c.to == s.d {
 			s.lastInside = now
 		}
-		// Keep the strip open while the pointer remains in its band.
-		// Do not rely on pointerOnStrip here: it is updated later in this
+		// Keep the strip open while the pointer remains in its band.		// Do not rely on pointerOnStrip here: it is updated later in this
 		// poll, so on the first tick after a card animation changes hit
 		// geometry it can still be false and let the strip start hiding.
 		if s.visible && !s.slideOutLocked && !s.d.inOverview {
@@ -1197,8 +1179,7 @@ func (s *strip) fullyCovered() bool {
 	if band.Empty() {
 		return false
 	}
-	type interval struct{ top, bottom int32 }
-	var windows []winapi.Rect
+	type interval struct{ top, bottom int32 }	var windows []winapi.Rect
 	xs := []int32{band.Left, band.Right}
 	for _, w := range s.a.coverageWindows(s.d) {
 		if s.a.hidden(w) || !winapi.IsWindow(w.HWND) || winapi.IsIconic(w.HWND) {
@@ -1397,48 +1378,4 @@ func (s *strip) toScreen(r ui.Rect) (x, y, w, h float64) {
 func (s *strip) toLocal(p winapi.Point) (x,y float32) {
 	return float32(float64(p.X-s.rect.Left)/s.scale)-s.viewOffsetX,
 		float32(float64(p.Y-s.rect.Top)/s.scale)
-}
-
-// rectToLocal converts a screen rectangle to the strip's logical DIPs.
-func (s *strip) rectToLocal(r winapi.Rect) ui.Rect {
-	x,y:=s.toLocal(winapi.Point{X:r.Left,Y:r.Top})
-	return ui.Rect{X:x,Y:y,W:float32(float64(r.Right-r.Left)/s.scale),H:float32(float64(r.Bottom-r.Top)/s.scale)}
-}
-
-// toPixels converts a rectangle in the strip's logical DIPs to screen pixels,
-// rounding outward so the returned rectangle covers the whole input.
-func (s *strip) toPixels(r ui.Rect) winapi.Rect {
-	x,y,w,h:=s.toScreen(r)
-	return winapi.Rect{
-		Left:int32(math.Floor(x)),Top:int32(math.Floor(y)),
-		Right:int32(math.Ceil(x+w)),Bottom:int32(math.Ceil(y+h)),
-	}
-}
-
-func (s *strip) close() {
-	if s.taskbarLayoutTimer != nil {
-		s.taskbarLayoutTimer.Stop()
-		s.taskbarLayoutTimer = nil
-	}
-	if s.taskbarMoveTimer != nil {
-		s.taskbarMoveTimer.Stop()
-		s.taskbarMoveTimer = nil
-	}
-	if s.unhookTaskbar != nil {
-		s.unhookTaskbar()
-		s.unhookTaskbar = nil
-	}
-	if s.unhookGameEvents != nil {
-		s.unhookGameEvents()
-		s.unhookGameEvents = nil
-	}
-	if s.gameFullscreenTimer != nil {
-		s.gameFullscreenTimer.Stop()
-		s.gameFullscreenTimer = nil
-	}
-	s.dropThumbs()
-	s.bar.Remove()
-	winapi.Unsubclass(s.hwnd)
-	s.thumbWin.Destroy()
-	s.win.Destroy()
 }

@@ -408,7 +408,10 @@ func (a *App) updateParkingLayout() {
 		if d == nil || !a.managed(d) {
 			continue
 		}
-		r := winapi.WindowRect(w.HWND)
+		// Catalog.Windows already sampled the current rectangle for this
+		// refresh pass. Reuse it for parking dimensions instead of issuing
+		// another GetWindowRect call for the same HWND.
+		r := w.Rect
 		home, parked := a.park.Home(w.HWND)
 		if !parked {
 			home = r

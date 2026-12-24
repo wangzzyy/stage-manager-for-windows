@@ -66,7 +66,6 @@ type strip struct {
 	gameMonitor string // display identity used for the current classification
 	gameSuppressed bool // native strip and Fixed-mode AppBar are suspended for a detected game
 	gameSuppressPending bool // finish the strip's slide-out before hiding its native windows
-	gameMoveSizeWindow winapi.HWND // target in the native Windows move/size loop; do not restore mid-drag
 	pointerOnStrip bool // the pointer is over the visible strip band
 	slideOutLocked bool // ignore pointer reveal requests until the slide-out finishes
 	pointerOnExposedStrip bool // the pointer is over an uncovered part of the visible strip
@@ -214,30 +213,13 @@ func newStrip(a *App, d *display) *strip {
 			})
 		})
 	}
-	s.unhookGameEvents = winapi.HookGameWindowEvents(func(event uint32, hwnd winapi.HWND) {
-		// Observe the native move/size loop without subclassing, sending
-		// messages to, or otherwise controlling the target application.
+	s.unhookGameEvents = winapi.HookGameWindowEvents(func(_ uint32, _ winapi.HWND) {
+		// WinEvent hooks run on MyGo's message thread. Keep the native callback
+		// short, then coalesce event bursts on the UI thread before classifying.
 		post(func() {
-			if s.a.quitting || s.d.strip != s {
-				return
+			if !s.a.quitting && s.d.strip == s {
+				s.scheduleGameFullscreenUpdate()
 			}
-			switch event {
-			case winapi.EventSystemMoveSizeStart:
-				s.gameMoveSizeWindow = hwnd
-				return
-			case winapi.EventSystemMoveSizeEnd:
-				if s.gameMoveSizeWindow == hwnd {
-					s.gameMoveSizeWindow = 0
-					// The native drag has ended. Classify the final window
-					// geometry now; no timer or guessed drag duration.
-					s.updateGameFullscreen()
-				}
-				return
-			}
-			if gameFullscreenRestoreDeferred(s.gameMoveSizeWindow, winapi.Foreground(), s.gameCandidate) {
-				return
-			}
-			s.scheduleGameFullscreenUpdate()
 		})
 	})
 	s.shown = a.settings.Mode == settings.Fixed
@@ -738,14 +720,6 @@ func gameFullscreenIdentityChanged(foreground, previousForeground winapi.HWND, p
 	return foreground != previousForeground || pid != previousPID
 }
 
-// gameFullscreenRestoreDeferred prevents a temporary restored geometry
-// during a native title-bar drag from being mistaken for the user's final
-// window state. Only the window participating in the move/size loop can defer
-// restoration; unrelated foreground windows never inherit its suppression.
-func gameFullscreenRestoreDeferred(moving, foreground, candidate winapi.HWND) bool {
-	return moving != 0 && (moving == foreground || moving == candidate)
-}
-
 // shouldSuppressFullscreenSidebar keeps the decision scoped to a confirmed
 // fullscreen window on this strip's monitor. A manually selected app is an
 // explicit override; otherwise the existing engine fingerprint remains the
@@ -820,14 +794,6 @@ func (s *strip) updateGameFullscreen() {
 		}
 	}
 	game := shouldSuppressFullscreenSidebar(full, sameMonitor, manuallySelected, engineDetected)
-
-	// A maximized window dragged by its title bar temporarily becomes a
-	// restored, moving window. Keep the current sidebar suppression until
-	// Windows exits its native move/size loop, then classify the final state.
-	// This observes the OS lifecycle only; it never changes the target window.
-	if !game && gameFullscreenRestoreDeferred(s.gameMoveSizeWindow, fg, candidate) {
-		return
-	}
 
 	// Keep the identity of the window that justified the decision, rather
 	// than treating gameSuppressed as a process-wide or sticky mode. The

@@ -79,6 +79,7 @@ type strip struct {
 	zOrderTopmost  bool
 	lastBar      time.Time
 	lastTaskbarCheck time.Time // throttle fallback checks for taskbar geometry changes
+	lastCardThumbnailPrune time.Time // throttle dead-HWND checks for hidden card thumbnail registrations
 	taskbarLayoutTimer *time.Timer // debounce repeated taskbar location notifications
 	taskbarMoveTimer *time.Timer
 	taskbarMovePending bool // taskbar repositioning waits until stage flights finish

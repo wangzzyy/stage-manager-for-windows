@@ -614,7 +614,7 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	if !hasWindowRect {
 		window = winapi.WindowRect(h)
 	}
-	snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized)
+	snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized, winapi.ExStyle(h)&winapi.WsExToolWindow != 0)
 	if !snapshot.stateful() {
 		return false
 	}
@@ -676,7 +676,7 @@ func (a *App) refreshDragHints() {
 		style := winapi.Style(h)
 		maximized := winapi.IsZoomed(h)
 		if dragHintCandidate(frame, monitor, style, maximized) {
-			if snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized); snapshot.stateful() {
+			if snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized, w.ToolWindow); snapshot.stateful() {
 				snapshot = preserveDragOrigin(snapshot, previous, hasPrevious, parkingHome, hasParkingHome)
 				a.dragHints[h] = snapshot
 				a.captureMaximizedDragHint(h, snapshot)

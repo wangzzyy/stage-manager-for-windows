@@ -17,6 +17,8 @@ import (
 type Window struct {
 	HWND  winapi.HWND
 	Title string
+	// ToolWindow records the extended-style bit already sampled during inspect().
+	ToolWindow bool
 	// App is the grouping identity used by the stage model.
 	App string
 	// Program is the underlying executable/application identity, shared by
@@ -201,7 +203,7 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 	if title == "" {
 		return Window{}, false
 	}
-	w := Window{HWND: h, Title: title, Foreground: h == fg}
+	w := Window{HWND: h, Title: title, Foreground: h == fg, ToolWindow: ex&winapi.WsExToolWindow != 0}
 	w.Rect = winapi.WindowRect(h)
 	w.Frame = winapi.FrameBoundsOr(h, w.Rect)
 	if w.Frame.W() < 40 || w.Frame.H() < 30 {

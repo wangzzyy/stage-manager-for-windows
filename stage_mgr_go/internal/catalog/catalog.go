@@ -114,9 +114,12 @@ func (c *Catalog) Windows() []Window {
 	for _, w := range out {
 		listed[w.HWND] = true
 	}
+	// Dialogs can share an owner chain. Read each HWND's direct owner at
+	// most once during this enumeration instead of walking shared links again.
+	owners := make(map[winapi.HWND]winapi.HWND)
 	kept := out[:0]
 	for _, w := range out {
-		if !ownedByListed(w.HWND, listed) {
+		if !ownedByListed(w.HWND, listed, owners) {
 			w.Z = len(kept)
 			kept = append(kept, w)
 		}
@@ -139,13 +142,21 @@ func (c *Catalog) Movable() []winapi.HWND {
 	return out
 }
 
-func ownedByListed(h winapi.HWND, listed map[winapi.HWND]bool) bool {
-	o := winapi.Owner(h)
+func ownedByListed(h winapi.HWND, listed map[winapi.HWND]bool, owners map[winapi.HWND]winapi.HWND) bool {
+	owner := func(h winapi.HWND) winapi.HWND {
+		if o, ok := owners[h]; ok {
+			return o
+		}
+		o := winapi.Owner(h)
+		owners[h] = o
+		return o
+	}
+	o := owner(h)
 	for i := 0; o != 0 && i < 16; i++ {
 		if listed[o] {
 			return true
 		}
-		o = winapi.Owner(o)
+		o = owner(o)
 	}
 	return false
 }

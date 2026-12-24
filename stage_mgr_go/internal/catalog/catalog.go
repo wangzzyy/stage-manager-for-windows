@@ -207,7 +207,7 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 	if w.Frame.W() < 40 || w.Frame.H() < 30 {
 		return Window{}, false
 	}
-	id := c.resolve(h, class, pid)
+	id := c.resolve(h, class, pid, title)
 	if c.filter != nil && !c.filter[settings.ExeName(id.exe)] {
 		return Window{}, false
 	}
@@ -218,7 +218,7 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 // resolve finds the app of a window. UWP windows are hosted by
 // ApplicationFrameHost, and the app is the process of the CoreWindow
 // inside; a suspended app has detached it and stays apart.
-func (c *Catalog) resolve(h winapi.HWND, class string, pid uint32) identity {
+func (c *Catalog) resolve(h winapi.HWND, class string, pid uint32, title string) identity {
 	if class == applicationFrameClass {
 		hosted := uint32(0)
 		winapi.EnumChildWindows(h, func(child winapi.HWND) bool {
@@ -232,7 +232,7 @@ func (c *Catalog) resolve(h winapi.HWND, class string, pid uint32) identity {
 			return true
 		})
 		if hosted == 0 {
-			return identity{key: "frame:" + strings.ToUpper(winapi.Title(h)), pid: pid}
+			return identity{key: "frame:" + strings.ToUpper(title), pid: pid}
 		}
 		pid = hosted
 	}

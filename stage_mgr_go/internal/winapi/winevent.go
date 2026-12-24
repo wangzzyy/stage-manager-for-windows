@@ -73,6 +73,7 @@ var (
 	gameForegroundHook uintptr
 	gameWindowHooks    []uintptr
 	gameWindowPID      uint32
+	gameWindowGeneration uint64
 
 	gameForegroundProc = syscall.NewCallback(func(_, event, hwnd, objectID, childID, _, _ uintptr) uintptr {
 		if event != uintptr(EventSystemForeground) || hwnd == 0 ||
@@ -81,7 +82,7 @@ var (
 		}
 		window := HWND(hwnd)
 		pid, _ := ProcessID(window)
-		refreshGameWindowHooks(pid)
+		refreshGameWindowHooks()
 		dispatchGameWindowEvent(EventSystemForeground, window)
 		return 0
 	})
@@ -115,36 +116,72 @@ func dispatchGameWindowEvent(event uint32, window HWND) {
 
 // refreshGameWindowHooks replaces the geometry/state subscription whenever
 // the foreground process changes. It never observes unrelated processes.
-func refreshGameWindowHooks(pid uint32) {
+func refreshGameWindowHooks() {
+	// Resolve the foreground PID here rather than trusting the HWND from a
+	// possibly delayed notification. A stale callback can therefore never
+	// reinstall hooks for a process that is no longer foreground.
+	pid, _ := ProcessID(Foreground())
+
 	gameEventMu.Lock()
-	defer gameEventMu.Unlock()
-	if pid == gameWindowPID {
-		return
-	}
-	for _, hook := range gameWindowHooks {
-		procUnhookWinEvent.Call(hook)
-	}
-	gameWindowHooks = nil
-	gameWindowPID = pid
-	if pid == 0 || len(gameEventCallbacks) == 0 {
+	if len(gameEventCallbacks) == 0 ||
+		(pid == gameWindowPID && (pid == 0 || len(gameWindowHooks) != 0)) {
+		gameEventMu.Unlock()
 		return
 	}
 
-	ranges := [][2]uint32{
-		{EventSystemMinimizeStart, EventSystemMinimizeEnd},
-		{EventObjectShow, EventObjectHide},
-		{EventObjectStateChange, EventObjectStateChange},
-		{EventObjectLocationChange, EventObjectLocationChange},
+	// Invalidate any older in-flight registration. Win32 hook operations are
+	// deliberately performed outside the mutex so callbacks/unregistration
+	// cannot deadlock against the subscription manager.
+	gameWindowGeneration++
+	generation := gameWindowGeneration
+	oldHooks := gameWindowHooks
+	gameWindowHooks = nil
+	gameWindowPID = 0
+	gameEventMu.Unlock()
+
+	for _, hook := range oldHooks {
+		procUnhookWinEvent.Call(hook)
 	}
-	for _, r := range ranges {
-		hook, _, _ := procSetWinEventHook.Call(
-			uintptr(r[0]), uintptr(r[1]), 0, gameWindowProc,
-			uintptr(pid), 0, winEventOutOfContext,
-		)
-		if hook != 0 {
-			gameWindowHooks = append(gameWindowHooks, hook)
+
+	var newHooks []uintptr
+	if pid != 0 {
+		ranges := [][2]uint32{
+			{EventSystemMinimizeStart, EventSystemMinimizeEnd},
+			{EventObjectShow, EventObjectHide},
+			{EventObjectStateChange, EventObjectStateChange},
+			{EventObjectLocationChange, EventObjectLocationChange},
+		}
+		for _, r := range ranges {
+			hook, _, _ := procSetWinEventHook.Call(
+				uintptr(r[0]), uintptr(r[1]), 0, gameWindowProc,
+				uintptr(pid), 0, winEventOutOfContext,
+			)
+			if hook != 0 {
+				newHooks = append(newHooks, hook)
+			}
 		}
 	}
+
+	// Do not publish hooks if the foreground process changed while Win32 was
+	// registering them. The corresponding foreground notification will retry
+	// for the new process.
+	currentPID, _ := ProcessID(Foreground())
+	gameEventMu.Lock()
+	if generation != gameWindowGeneration || len(gameEventCallbacks) == 0 || currentPID != pid {
+		gameEventMu.Unlock()
+		for _, hook := range newHooks {
+			procUnhookWinEvent.Call(hook)
+		}
+		return
+	}
+
+	// If all registrations failed, leave PID unset so a later notification
+	// can retry instead of treating a failed subscription as active.
+	if len(newHooks) != 0 {
+		gameWindowHooks = newHooks
+		gameWindowPID = pid
+	}
+	gameEventMu.Unlock()
 }
 
 // HookGameWindowEvents subscribes to foreground changes. Detailed window
@@ -175,7 +212,7 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 	// Classify the already-foreground window without waiting for another
 	// foreground transition.
 	pid, _ := ProcessID(Foreground())
-	refreshGameWindowHooks(pid)
+	refreshGameWindowHooks()
 
 	return func() {
 		gameEventMu.Lock()
@@ -184,6 +221,7 @@ func HookGameWindowEvents(fn func(uint32, HWND)) func() {
 			gameEventMu.Unlock()
 			return
 		}
+		gameWindowGeneration++
 		foregroundHook := gameForegroundHook
 		windowHooks := gameWindowHooks
 		gameForegroundHook = 0

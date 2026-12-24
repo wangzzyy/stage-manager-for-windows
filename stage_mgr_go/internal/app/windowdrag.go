@@ -45,13 +45,13 @@ func captureWindowDragSnapshot(h winapi.HWND) windowDragSnapshot {
 	frame := winapi.FrameBounds(h)
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
 	style := winapi.Style(h)
-	return captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, winapi.IsZoomed(h))
+	return captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, winapi.IsZoomed(h), winapi.ExStyle(h)&winapi.WsExToolWindow != 0)
 }
 
 // captureWindowDragSnapshotFromSamples builds a drag snapshot from geometry
 // and style values already sampled by the caller. Keeping this separate lets
 // refreshDragHints avoid repeating native queries in the same refresh pass.
-func captureWindowDragSnapshotFromSamples(h winapi.HWND, window, frame winapi.Rect, monitor winapi.Monitor, style uint32, maximized bool) windowDragSnapshot {
+func captureWindowDragSnapshotFromSamples(h winapi.HWND, window, frame winapi.Rect, monitor winapi.Monitor, style uint32, maximized, toolWindow bool) windowDragSnapshot {
 	s := windowDragSnapshot{
 		frame: frame,
 		frameInsets: winapi.Rect{
@@ -61,7 +61,7 @@ func captureWindowDragSnapshotFromSamples(h winapi.HWND, window, frame winapi.Re
 			Bottom: frame.Bottom - window.Bottom,
 		},
 		monitor: monitor,
-		toolWindow: winapi.ExStyle(h)&winapi.WsExToolWindow != 0,
+		toolWindow: toolWindow,
 	}
 	s.placement, s.placementValid = winapi.CaptureWindowPlacement(h)
 	if s.placementValid {

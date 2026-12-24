@@ -262,7 +262,15 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		handles[i] = w.HWND
 	}
 	order := cardThumbnailRegistrationOrder(handles)
-	order = slices.DeleteFunc(order, func(h winapi.HWND) bool { return !winapi.IsWindow(h) })
+	// Validate each unique HWND once per paint. The registration-order filter
+	// and the drawing loop use the same snapshot, avoiding a second Win32
+	// IsWindow call for every card window on every frame.
+	live := make(map[winapi.HWND]bool, len(order))
+	order = slices.DeleteFunc(order, func(h winapi.HWND) bool {
+		ok := winapi.IsWindow(h)
+		live[h] = ok
+		return !ok
+	})
 	oldOrder := s.line.cardOrder[g.key]
 	orderChanged := !sameCardThumbnailOrder(oldOrder, order)
 	oldThumbs := s.line.cards[g.key]
@@ -294,7 +302,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	for i := len(g.windows) - 1; i >= 0; i-- {
 		w := g.windows[i]
 		h := w.HWND
-		if h == 0 || !winapi.IsWindow(h) {
+		if h == 0 || !live[h] {
 			if th := thumbs[h]; th != nil {
 				th.t.Unregister()
 				delete(thumbs, h)

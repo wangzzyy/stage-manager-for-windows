@@ -1372,3 +1372,47 @@ func (s *strip) toLocal(p winapi.Point) (x,y float32) {
 	return float32(float64(p.X-s.rect.Left)/s.scale)-s.viewOffsetX,
 		float32(float64(p.Y-s.rect.Top)/s.scale)
 }
+ 
+// rectToLocal converts a screen rectangle to the strip's logical DIPs.
+func (s *strip) rectToLocal(r winapi.Rect) ui.Rect {
+	x,y:=s.toLocal(winapi.Point{X:r.Left,Y:r.Top})
+	return ui.Rect{X:x,Y:y,W:float32(float64(r.Right-r.Left)/s.scale),H:float32(float64(r.Bottom-r.Top)/s.scale)}
+}
+
+// toPixels converts a rectangle in the strip's logical DIPs to screen pixels,
+// rounding outward so the returned rectangle covers the whole input.
+func (s *strip) toPixels(r ui.Rect) winapi.Rect {
+	x,y,w,h:=s.toScreen(r)
+	return winapi.Rect{
+		Left:int32(math.Floor(x)),Top:int32(math.Floor(y)),
+		Right:int32(math.Ceil(x+w)),Bottom:int32(math.Ceil(y+h)),
+	}
+}
+
+func (s *strip) close() {
+	if s.taskbarLayoutTimer != nil {
+		s.taskbarLayoutTimer.Stop()
+		s.taskbarLayoutTimer = nil
+	}
+	if s.taskbarMoveTimer != nil {
+		s.taskbarMoveTimer.Stop()
+		s.taskbarMoveTimer = nil
+	}
+	if s.unhookTaskbar != nil {
+		s.unhookTaskbar()
+		s.unhookTaskbar = nil
+	}
+	if s.unhookGameEvents != nil {
+		s.unhookGameEvents()
+		s.unhookGameEvents = nil
+	}
+	if s.gameFullscreenTimer != nil {
+		s.gameFullscreenTimer.Stop()
+		s.gameFullscreenTimer = nil
+	}
+	s.dropThumbs()
+	s.bar.Remove()
+	winapi.Unsubclass(s.hwnd)
+	s.thumbWin.Destroy()
+	s.win.Destroy()
+}

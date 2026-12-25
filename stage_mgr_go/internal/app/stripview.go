@@ -907,7 +907,15 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// No switch follows a click on the stage's own card, so the pointer over
 	// it neither turns nor lifts it, nor takes the pictures of its windows,
 	// which the user is in; held and moved, it is a card like the others.
-	live := hovered && (!g.staged || st.dragging)
+	// The flight layer retains its final image briefly after landing so
+	// the real windows can take over without a flash. Keep the returning
+	// card at rest during that overlap; otherwise a stationary pointer
+	// starts its hover tilt underneath the still, showing two card poses.
+	flightHandoff := false
+	if a.flights != nil {
+		flightHandoff = a.flights.layers[d.mon.Device].holdsCardHandoff(g)
+	}
+	live := hovered && (!g.staged || st.dragging) && !flightHandoff
 	previewing := live && !st.dragging && !g.staged
 	if previewing {
 		// A switch may follow: take the pictures its flights need now, at

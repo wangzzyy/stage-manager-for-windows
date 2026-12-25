@@ -578,14 +578,17 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		a.startDrag(h)
 		return
 	case winapi.EventObjectCreate:
-		if winapi.Root(h) == h && winapi.IsWindow(h) {
+		// Root ownership is stable for this synchronous notification. Reuse
+		// the result for both top-level-window checks in this event.
+		root := winapi.Root(h)
+		if root == h && winapi.IsWindow(h) {
 			a.rememberZoomedWindow(h)
 		}
 		if winapi.ClassName(h) == peekClass {
 			a.peekStart(h)
 			return
 		}
-		if winapi.Root(h) == h && a.settings.DWMContinuousCorrection {
+		if root == h && a.settings.DWMContinuousCorrection {
 			a.parkingLayoutDirty = true
 			a.refreshSoon()
 		}

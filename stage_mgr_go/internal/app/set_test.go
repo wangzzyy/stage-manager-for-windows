@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
+	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 )
 
 // A card shows every app of its set, and the windows it shows overlap as

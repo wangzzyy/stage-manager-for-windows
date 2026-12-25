@@ -1234,12 +1234,13 @@ func (s *strip) fullyCoveredWithWindows(candidates []catalog.Window) bool {
 		xs = append(xs, r.Left, r.Right)
 	}
 	sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })
+	xs = compactSortedInt32(xs)
+	// Reuse the interval buffer for each horizontal band instead of
+	// allocating a new slice for every adjacent pair of x coordinates.
+	spans := make([]interval, 0, len(windows))
 	for i := 0; i+1 < len(xs); i++ {
 		left, right := xs[i], xs[i+1]
-		if left == right {
-			continue
-		}
-		var spans []interval
+		spans = spans[:0]
 		for _, r := range windows {
 			if r.Left <= left && r.Right >= right {
 				spans = append(spans, interval{r.Top, r.Bottom})
@@ -1263,6 +1264,22 @@ func (s *strip) fullyCoveredWithWindows(candidates []catalog.Window) bool {
 		}
 	}
 	return true
+}
+
+// compactSortedInt32 removes adjacent duplicates from a sorted slice in place.
+func compactSortedInt32(values []int32) []int32 {
+	if len(values) < 2 {
+		return values
+	}
+	write := 1
+	for read := 1; read < len(values); read++ {
+		if values[read] == values[write-1] {
+			continue
+		}
+		values[write] = values[read]
+		write++
+	}
+	return values[:write]
 }
 
 // coveredAt reports which visible top-level window is foremost at p.

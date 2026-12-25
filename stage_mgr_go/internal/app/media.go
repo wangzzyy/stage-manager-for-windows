@@ -413,8 +413,9 @@ func (m *media) take(shots []shot, preserveCard bool) {
 				st.fly = st.card
 			} else {
 				put(&st.fly, s.img)
-				w, h := st.fly.Size()
-				st.flyBytes = w * h * 4
+				// put() stores this exact image, so its dimensions are already
+				// known from incomingW/incomingH; avoid querying the bitmap again.
+				st.flyBytes = incomingW * incomingH * 4
 			}
 			m.flyBytes += st.flyBytes
 			st.at = time.Now()

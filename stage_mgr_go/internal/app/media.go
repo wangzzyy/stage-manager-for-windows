@@ -151,15 +151,13 @@ func maximizedStillMatches(st *still, frame winapi.Rect) bool {
 // card, so it costs nothing on the way of a click.
 func (m *media) preview(ws []catalog.Window) {
 	var hs []winapi.HWND
-	seen := make(map[winapi.HWND]struct{}, len(ws))
 	for _, w := range ws {
-		// A card's window list should normally be unique, but keep this
-		// batch defensive: pending is not set until capture() starts, so it
-		// cannot filter duplicate HWNDs within this same preview request.
-		if _, ok := seen[w.HWND]; ok {
+		// A card's window list should normally be unique, but pending is
+		// not set until capture() starts. Skip an HWND already queued in
+		// this batch without allocating a second membership map.
+		if slices.Contains(hs, w.HWND) {
 			continue
 		}
-		seen[w.HWND] = struct{}{}
 		// Hover can fire repeatedly while a capture is in flight. Keep this
 		// de-duplication local to previews: explicit captures must be allowed
 		// to supersede an older request for the same HWND.

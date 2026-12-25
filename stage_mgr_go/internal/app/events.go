@@ -907,7 +907,11 @@ func (a *App) onForeground(h winapi.HWND) {
 	// the debounce timer. Waiting until settleForeground is too late: another
 	// queued foreground/refresh event can otherwise act on the intermediate
 	// foreground and disturb the stage.
-	if a.excludedHandle(h) {
+	rootOwner := winapi.HWND(0)
+	if h != 0 {
+		rootOwner = catalog.RootOwner(h)
+	}
+	if a.excludedHandleWithRootOwner(h, rootOwner) {
 		// An excluded foreground window must also invalidate any older
 		// foreground event still waiting in the debounce timer. Otherwise
 		// settleForeground may follow that stale event after the user has
@@ -917,7 +921,7 @@ func (a *App) onForeground(h winapi.HWND) {
 			a.fg.timer = nil
 		}
 		a.fg.h, a.fg.tries = 0, 0
-		a.fg.prev = catalog.RootOwner(h)
+		a.fg.prev = rootOwner
 		debugf("foreground %x ignored: excluded; pending switch cancelled", h)
 		return
 	}
@@ -931,12 +935,12 @@ func (a *App) onForeground(h winapi.HWND) {
 			a.media.capture([]winapi.HWND{prev}, false, false, time.Second, a.redraw)
 		}
 	}
-	a.fg.prev = catalog.RootOwner(h)
+	a.fg.prev = rootOwner
 	if a.settings.StageList {
 		// The list of the stage's windows rings the one the user is in.
 		a.redraw()
 	}
-	debugf("foreground %x %q at %v iconic=%v parked=%v", h, winapi.ClassName(h), winapi.WindowRect(h), winapi.IsIconic(h), a.park.IsParked(catalog.RootOwner(h)))
+	debugf("foreground %x %q at %v iconic=%v parked=%v", h, winapi.ClassName(h), winapi.WindowRect(h), winapi.IsIconic(h), a.park.IsParked(rootOwner))
 	if catalog.IsDesktop(h) {
 		// Clicking the wallpaper sends the stage to the strip, as on macOS.
 		// The button check keeps Win+D and the like out of it.
@@ -962,12 +966,20 @@ func (a *App) excludedHandle(h winapi.HWND) bool {
 	if h == 0 {
 		return false
 	}
+	return a.excludedHandleWithRootOwner(h, catalog.RootOwner(h))
+}
+
+// excludedHandleWithRootOwner checks exclusions using the owner-chain result
+// already sampled by the foreground event handler.
+func (a *App) excludedHandleWithRootOwner(h, owner winapi.HWND) bool {
+	if h == 0 {
+		return false
+	}
 	// Foreground notifications may identify an owned popup rather than the
 	// top-level window listed by Catalog. Check the event HWND, its root,
 	// and its visible owner separately: RootOwner alone can resolve a popup
 	// to a different executable and hide the excluded process identity.
 	root := winapi.Root(h)
-	owner := catalog.RootOwner(h)
 	for _, candidate := range []winapi.HWND{h, root, owner} {
 		if candidate != 0 && a.excludedWindows[candidate] {
 			return true

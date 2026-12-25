@@ -352,3 +352,31 @@ func TestGameFullscreenUpdateSchedule(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactSortedInt32(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []int32
+		want []int32
+	}{
+		{name: "empty", in: nil, want: nil},
+		{name: "single", in: []int32{4}, want: []int32{4}},
+		{name: "already unique", in: []int32{1, 3, 5}, want: []int32{1, 3, 5}},
+		{name: "duplicates", in: []int32{1, 1, 2, 2, 2, 5, 5}, want: []int32{1, 2, 5}},
+		{name: "all equal", in: []int32{7, 7, 7}, want: []int32{7}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := compactSortedInt32(tt.in)
+			if len(got) != len(tt.want) {
+				t.Fatalf("compactSortedInt32() = %v, want %v", got, tt.want)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Fatalf("compactSortedInt32() = %v, want %v", got, tt.want)
+				}
+			}
+		})
+	}
+}
+

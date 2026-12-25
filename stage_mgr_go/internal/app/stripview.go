@@ -88,6 +88,19 @@ func cardIconOverlayKey(cardKey, app string, hwnd winapi.HWND) string {
 	return fmt.Sprintf("%s:%s:%x", cardKey, app, hwnd)
 }
 
+// collectVisibleCardIconOverlays reuses the strip's membership map across frames.
+func collectVisibleCardIconOverlays(overlays []cardIconOverlay, visible map[string]bool) map[string]bool {
+	if visible == nil {
+		visible = make(map[string]bool, len(overlays))
+	} else {
+		clear(visible)
+	}
+	for _, item := range overlays {
+		visible[item.cardKey] = true
+	}
+	return visible
+}
+
 // thumbView draws only app icons in a transparent sibling window. DWM keeps
 // rendering live thumbnails on the strip HWND; this view is layered above it.
 func (s *strip) thumbView(c *ui.Context) {
@@ -392,10 +405,8 @@ func (s *strip) view(c *ui.Context) {
 		list = s.lineupView(c, line, staged, x)
 	})
 	s.hits, s.hitKeys, s.footerHit, s.lineupHit = hits, hitKeys, footer, list
-	visibleOverlayCards := make(map[string]bool)
-	for _, item := range s.iconOverlays {
-		visibleOverlayCards[item.cardKey] = true
-	}
+	s.visibleIconOverlayCards = collectVisibleCardIconOverlays(s.iconOverlays, s.visibleIconOverlayCards)
+	visibleOverlayCards := s.visibleIconOverlayCards
 	for key := range s.iconOverlayPresented {
 		if !visibleOverlayCards[key] {
 			delete(s.iconOverlayPresented, key)

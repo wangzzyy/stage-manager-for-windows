@@ -641,9 +641,6 @@ func TestCollectVisibleCardIconOverlaysReusesAndClearsMap(t *testing.T) {
 	if _, ok := got["stale-card"]; ok {
 		t.Fatalf("stale card survived map reuse: %v", got)
 	}
-	if &got == nil { // Keep the result use explicit; map identity is checked by mutation below.
-		t.Fatal("unreachable")
-	}
 	got = collectVisibleCardIconOverlays([]cardIconOverlay{{cardKey: "calendar"}}, got)
 	if len(got) != 1 || !got["calendar"] {
 		t.Fatalf("second frame membership = %v, want calendar only", got)

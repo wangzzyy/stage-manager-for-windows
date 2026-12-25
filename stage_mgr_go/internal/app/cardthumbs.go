@@ -296,7 +296,6 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			s.line.cards[g.key] = thumbs
 		}
 	}
-	want := make(map[winapi.HWND]bool, len(g.windows))
 	// Register from back to front so the front window remains the topmost
 	// thumbnail, matching the existing still-image stack order.
 	for i := len(g.windows) - 1; i >= 0; i-- {
@@ -309,7 +308,6 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			}
 			continue
 		}
-		want[h] = true
 		th := thumbs[h]
 		if th == nil {
 			t, ok := winapi.RegisterThumbnail(host, h)
@@ -361,7 +359,9 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		visible = visible || th.visible
 	}
 	for h, th := range thumbs {
-		if !want[h] && th.visible {
+		// live contains exactly the nonzero HWNDs retained from this card's
+		// registration order, so it also serves as the current membership set.
+		if !live[h] && th.visible {
 			th.t.Hide()
 			th.visible = false
 		}

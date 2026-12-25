@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -471,19 +472,28 @@ func shrink(img *image.RGBA, height int) *image.RGBA {
 // memory than the budget allows; those windows fly to the stage at their
 // card's size, which is less sharp.
 func (m *media) trim() {
-	for m.flyBytes > m.budget {
-		var oldest *still
-		for _, st := range m.stills {
-			if st.flyBytes > 0 && (oldest == nil || st.at.Before(oldest.at)) {
-				oldest = st
-			}
+	if m.flyBytes <= m.budget {
+		return
+	}
+	// Find eviction candidates once. Repeatedly scanning the whole map for
+	// each evicted still becomes quadratic when a large capture batch pushes
+	// the cache well over budget.
+	oldestFirst := make([]*still, 0, len(m.stills))
+	for _, st := range m.stills {
+		if st.flyBytes > 0 {
+			oldestFirst = append(oldestFirst, st)
 		}
-		if oldest == nil {
-			return
+	}
+	sort.Slice(oldestFirst, func(i, j int) bool {
+		return oldestFirst[i].at.Before(oldestFirst[j].at)
+	})
+	for _, st := range oldestFirst {
+		if m.flyBytes <= m.budget {
+			break
 		}
-		oldest.fly = oldest.card
-		m.flyBytes -= oldest.flyBytes
-		oldest.flyBytes = 0
+		st.fly = st.card
+		m.flyBytes -= st.flyBytes
+		st.flyBytes = 0
 	}
 }
 

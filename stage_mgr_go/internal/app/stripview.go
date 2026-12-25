@@ -289,11 +289,19 @@ func mergeLayoutSlotCount(sets []*set, stage []string, cards map[string]*cardSta
 
 // cardLayout is the strip's resting card layout, including logical slots
 // retained by in-flight merges but excluding cards that are not live.
-func (s *strip) cardLayout(w,h float32) stripLayout {
-	d:=s.d
-	count:=len(d.sets)+mergeLayoutSlotCount(d.sets,d.model.Stage(),d.cards)
-	l:=layoutStrip(count,w,h,d.scroll,float32(s.a.settings.Spacing),s.a.panel(),s.lineupFor(w,h).extent,float32(s.a.settings.CardsAt),s.right())
-	if len(l.cards)>len(d.sets){l.cards=l.cards[:len(d.sets)]}
+func (s *strip) cardLayout(w, h float32) stripLayout {
+	return s.cardLayoutWithLineupExtent(w, h, s.lineupFor(w, h).extent)
+}
+
+// cardLayoutWithLineupExtent lays out the cards using the lineup height
+// already calculated for this view, without rebuilding the stage-window list.
+func (s *strip) cardLayoutWithLineupExtent(w, h, lineupExtent float32) stripLayout {
+	d := s.d
+	count := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
+	l := layoutStrip(count, w, h, d.scroll, float32(s.a.settings.Spacing), s.a.panel(), lineupExtent, float32(s.a.settings.CardsAt), s.right())
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	return l
 }
 
@@ -318,11 +326,11 @@ func (s *strip) view(c *ui.Context) {
 	gap, p, at := float32(a.settings.Spacing), a.panel(), float32(a.settings.CardsAt)
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
-	line := s.lineupFor(w,h)
-	l := s.cardLayout(w,h)
+	line := layoutLineup(len(staged), w, h, right)
+	l := s.cardLayoutWithLineupExtent(w, h, line.extent)
 	if d.scroll > l.maxScroll(h) {
 		d.scroll = l.maxScroll(h)
-		l = s.cardLayout(w,h)
+		l = s.cardLayoutWithLineupExtent(w, h, line.extent)
 	}
 	d.layout = l
 	slots, n, order := s.room()

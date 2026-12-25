@@ -833,8 +833,23 @@ func (a *App) groupsOfDisplay(d *display, windows []catalog.Window) []*group {
 	// membership must be sorted by the last live order captured before parking.
 	for _, g := range out {
 		sortWindowsByCardZOrder(g.windows, d.zOrder, d.cardZOrder)
+		// newSet sorts the visible card stack by Window.Z. Parked windows'
+		// catalog Z values can describe the old desktop snapshot, so carry
+		// the saved card-local order into that field before the set is built.
+		applySavedCardZOrder(g.windows, d.cardZOrder)
 	}
 	return out
+}
+
+// applySavedCardZOrder copies the card-local saved rank into the window
+// snapshot consumed by newSet's frontFirst sort. Without this, newSet can
+// undo groupsOfDisplay's stable ordering with stale catalog Z values.
+func applySavedCardZOrder(windows []catalog.Window, stable map[winapi.HWND]int) {
+	for i := range windows {
+		if rank, ok := stable[windows[i].HWND]; ok {
+			windows[i].Z = rank
+		}
+	}
 }
 
 // sortWindowsByCardZOrder gives saved card order priority over a live

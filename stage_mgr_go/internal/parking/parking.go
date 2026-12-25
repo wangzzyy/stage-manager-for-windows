@@ -94,6 +94,7 @@ type Service struct {
 	edgeZTokens map[winapi.HWND]*atomic.Uint64
 	edgeZBatch  int
 	edgeZDirty  bool
+	edgeZDone   []func()
 	journal     string
 	closed      bool
 	lifted      map[winapi.HWND]bool // parked windows home for a moment, see Lift

@@ -330,15 +330,7 @@ func (s *Service) EndEdgeZOrderBatch() {
 	s.edgeZBatch--
 	if s.edgeZBatch == 0 && s.edgeZDirty {
 		s.edgeZDirty = false
-		callbacks := s.edgeZDone
-		s.edgeZDone = nil
-		s.applyEdgeZOrder(func() {
-			for _, done := range callbacks {
-				if done != nil {
-					done()
-				}
-			}
-		})
+		s.applyEdgeZOrder()
 	}
 }
 
@@ -364,36 +356,6 @@ func edgeLayoutOwnsCardOrder(handles []winapi.HWND, parkedWindows map[winapi.HWN
 	return false
 }
 
-// reorderParkedCardRanks assigns the requested card order to the same rank
-// slots its parked members already occupy. Other parked cards keep their
-// relative positions, while the dragged source stays ahead of its target.
-func reorderParkedCardRanks(handles []winapi.HWND, parkedWindows map[winapi.HWND]parked, layout map[winapi.HWND]edgeSlot, isTopmost func(winapi.HWND) bool) {
-	groups := make(map[edgeZGroupKey][]winapi.HWND)
-	for _, h := range handles {
-		if _, ok := parkedWindows[h]; !ok {
-			continue
-		}
-		slot, ok := layout[h]
-		if !ok {
-			continue
-		}
-		key := edgeZGroupKey{display: slot.group.display, right: slot.group.right, topmost: isTopmost(h)}
-		groups[key] = append(groups[key], h)
-	}
-	for _, group := range groups {
-		ranks := make([]int, 0, len(group))
-		for _, h := range group {
-			ranks = append(ranks, layout[h].rank)
-		}
-		slices.Sort(ranks)
-		for i, h := range group {
-			slot := layout[h]
-			slot.rank = ranks[len(ranks)-1-i]
-			layout[h] = slot
-		}
-	}
-}
-
 // ApplyCardZOrder applies a card's logical order through the same serialized
 // native Z-order path used by parking and edge layout.
 func (s *Service) ApplyCardZOrder(handles []winapi.HWND, done func()) {
@@ -415,10 +377,10 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND, done func()) {
 
 	gen := raising.Add(1)
 	if edgeLayoutOwnsCardOrder(ordered, s.parked, s.edgeLayout) {
-		reorderParkedCardRanks(ordered, s.parked, s.edgeLayout, func(h winapi.HWND) bool {
-			return winapi.ExStyle(h)&winapi.WsExTopmost != 0
-		})
-		s.applyEdgeZOrder(done)
+		s.applyEdgeZOrder()
+		if done != nil {
+			done()
+		}
 		return
 	}
 	for _, h := range ordered {
@@ -504,16 +466,9 @@ func (s *Service) ApplyCardZOrder(handles []winapi.HWND, done func()) {
 // applyEdgeZOrder changes only parked root windows. The parked stack stays
 // below every non-parked window in its Z band; within that stack, lower
 // title-bar slots sit above the ones before them.
-func (s *Service) applyEdgeZOrder(callbacks ...func()) {
-	var done func()
-	if len(callbacks) > 0 {
-		done = callbacks[0]
-	}
+func (s *Service) applyEdgeZOrder() {
 	if s.edgeZBatch > 0 {
 		s.edgeZDirty = true
-		if done != nil {
-			s.edgeZDone = append(s.edgeZDone, done)
-		}
 		return
 	}
 	s.edgeZDirty = false
@@ -546,25 +501,12 @@ func (s *Service) applyEdgeZOrder(callbacks ...func()) {
 		ordered = append(ordered, edgeZGroup{key: key, items: items})
 	}
 	if len(ordered) == 0 {
-		if done != nil {
-			done()
-		}
 		return
 	}
 
 	go func() {
 		raiseOrder.Lock()
-		asyncUsed := false
-		defer func() {
-			raiseOrder.Unlock()
-			if done != nil {
-				if asyncUsed {
-					time.AfterFunc(500*time.Millisecond, done)
-				} else {
-					done()
-				}
-			}
-		}()
+		defer raiseOrder.Unlock()
 		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
 			winapi.SwpNoRedraw | winapi.SwpNoOwnerZOrder
 		shell := winapi.ShellWindow()
@@ -598,7 +540,6 @@ func (s *Service) applyEdgeZOrder(callbacks ...func()) {
 					continue
 				}
 				if winapi.IsHung(item.handle) || !winapi.SetWindowPos(item.handle, after, 0, 0, 0, 0, flags) {
-					asyncUsed = true
 					winapi.SetWindowPos(item.handle, after, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 				}
 				after = item.handle

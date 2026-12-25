@@ -188,3 +188,31 @@ func TestPreviewDeduplicatesWindowBatch(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+func TestTrimEvictsOldestFlightStillsUntilWithinBudget(t *testing.T) {
+	m := newMedia()
+	base := time.Unix(100, 0)
+	oldest := &still{flyBytes: 6, at: base}
+	middle := &still{flyBytes: 5, at: base.Add(time.Second)}
+	newest := &still{flyBytes: 4, at: base.Add(2 * time.Second)}
+	m.stills = map[winapi.HWND]*still{
+		1: oldest,
+		2: middle,
+		3: newest,
+	}
+	m.flyBytes = 15
+	m.budget = 10
+
+	m.trim()
+
+	if oldest.flyBytes != 0 {
+		t.Fatalf("oldest still retained %d flight bytes, want eviction", oldest.flyBytes)
+	}
+	if middle.flyBytes != 5 || newest.flyBytes != 4 {
+		t.Fatalf("newer stills changed: middle=%d newest=%d, want 5 and 4", middle.flyBytes, newest.flyBytes)
+	}
+	if m.flyBytes != 9 {
+		t.Fatalf("total flight bytes = %d, want 9", m.flyBytes)
+	}
+}
+

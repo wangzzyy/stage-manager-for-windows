@@ -589,7 +589,8 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// Root ownership is stable for this synchronous notification. Reuse
 		// the result for both top-level-window checks in this event.
 		root := winapi.Root(h)
-		if root == h && winapi.IsWindow(h) {
+		if root == h {
+			// rememberZoomedWindow performs its own HWND validity check.
 			a.rememberZoomedWindow(h)
 		}
 		if winapi.ClassName(h) == peekClass {

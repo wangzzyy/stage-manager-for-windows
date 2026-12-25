@@ -937,6 +937,17 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		return pollCoverage
 	}
+	// Both exposure checks use this poll's same cursor point and window
+	// snapshot. Evaluate the native geometry test at most once when needed.
+	coveredAtReady := false
+	coveredAt := false
+	isCoveredAtCursor := func() bool {
+		if !coveredAtReady {
+			coveredAt = s.coveredAtWithWindows(cur, coverageWindows())
+			coveredAtReady = true
+		}
+		return coveredAt
+	}
 	inside := !s.slideOutLocked && s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are
@@ -1150,7 +1161,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// While the overview shows, it takes nothing, as the cards it shows do
 	// not: the overview's window is what the pointer is on.
 	band := s.visible && s.shown && !s.d.inOverview && s.rect.Contains(cur)
-	if s.overviewLowered && band && !s.coveredAtWithWindows(cur, coverageWindows()) {
+	if s.overviewLowered && band && !isCoveredAtCursor() {
 		// An uncovered part of the sidebar is an intentional reveal. Keep
 		// covered portions below the stage, even while the pointer passes by.
 		s.overviewLowered = false
@@ -1164,7 +1175,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// latch that state for the whole time it remains inside the strip.
 	// Rechecking window coverage after raising would see the window behind
 	// the strip and lower it again, causing a z-order oscillation.
-	exposedStrip := eligibleExposedStrip && (s.pointerOnExposedStrip || s.edgeRaise || wasTopmost || !s.coveredAtWithWindows(cur, coverageWindows()))
+	exposedStrip := eligibleExposedStrip && (s.pointerOnExposedStrip || s.edgeRaise || wasTopmost || !isCoveredAtCursor())
 	s.setPointerOnExposedStrip(exposedStrip)
 	// The renderer marks away only after the last slide-out frame. Recheck
 	// here so a full-screen window is raised only after that frame completes.

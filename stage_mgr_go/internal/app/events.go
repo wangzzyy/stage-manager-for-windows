@@ -1046,8 +1046,9 @@ func (a *App) settleForeground() {
 	a.windows = a.cat.Windows()
 	// The system foreground may have changed while the debounce timer was
 	// pending. Re-check against the fresh catalog, not just the event HWND
-	// that originally scheduled this callback.
-	if a.excludedHandle(h) {
+	// that originally scheduled this callback. The root-owner result above
+	// is still the same sample for this synchronous settle callback.
+	if a.excludedHandleWithRootOwner(h, root) {
 		debugf("foreground %x (root %x) ignored at settle: excluded", h, root)
 		a.fg.h, a.fg.tries = 0, 0
 		return

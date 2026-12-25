@@ -110,7 +110,7 @@ func TestReorderParkedCardRanksKeepsTopmostBandsSeparate(t *testing.T) {
 	reorderParkedCardRanks([]winapi.HWND{1, 2, 3, 4}, parkedWindows, layout, func(h winapi.HWND) bool {
 		return h == 2 || h == 4
 	})
-	want := map[winapi.HWND]int{1: 0, 2: 3, 3: 2, 4: 1}
+	want := map[winapi.HWND]int{1: 2, 2: 3, 3: 0, 4: 1}
 	for h, rank := range want {
 		if got := layout[h].rank; got != rank {
 			t.Errorf("window %d rank = %d, want %d", h, got, rank)

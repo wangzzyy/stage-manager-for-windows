@@ -1323,7 +1323,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
 				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
-					key: cardIconOverlayKey(g.key, app, g.apps[i].front().HWND), cardKey: g.key,
+					key: cardIconOverlayKey(g.key, app, w.HWND), cardKey: g.key,
 					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
 					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
 				})

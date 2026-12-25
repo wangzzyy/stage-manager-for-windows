@@ -1096,7 +1096,7 @@ func (a *App) rescueLost(now time.Time) {
 // borders around it.
 func bringOnScreen(h winapi.HWND, frame winapi.Rect) bool {
 	to, r := winapi.FitOnScreen(frame), winapi.WindowRect(h)
-	debugf("rescue %x %q from %v to %v", h, winapi.Title(h), frame, to)
+	debugf("rescue %x from %v to %v", h, frame, to)
 	return winapi.MoveAsync(h, winapi.Point{X:r.Left+to.Left-frame.Left,Y:r.Top+to.Top-frame.Top})
 }
 

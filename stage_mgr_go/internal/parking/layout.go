@@ -554,10 +554,15 @@ func (s *Service) applyEdgeZOrder(callbacks ...func()) {
 
 	go func() {
 		raiseOrder.Lock()
+		asyncUsed := false
 		defer func() {
 			raiseOrder.Unlock()
 			if done != nil {
-				done()
+				if asyncUsed {
+					time.AfterFunc(500*time.Millisecond, done)
+				} else {
+					done()
+				}
 			}
 		}()
 		const flags = winapi.SwpNoMove | winapi.SwpNoSize | winapi.SwpNoActivate |
@@ -593,6 +598,7 @@ func (s *Service) applyEdgeZOrder(callbacks ...func()) {
 					continue
 				}
 				if winapi.IsHung(item.handle) || !winapi.SetWindowPos(item.handle, after, 0, 0, 0, 0, flags) {
+					asyncUsed = true
 					winapi.SetWindowPos(item.handle, after, 0, 0, 0, 0, flags|winapi.SwpAsyncWindowPos)
 				}
 				after = item.handle

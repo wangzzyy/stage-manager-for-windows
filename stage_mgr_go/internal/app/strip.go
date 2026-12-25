@@ -1036,9 +1036,8 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		s.wasFullyCovered = fullyCovered
 		if edgeWake {
-			debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v taskbarTop=%d",
-				s.d.mon.Device, cur.X, cur.Y, s.hardEdge(cur), pointerFast, winapi.Foreground(), s.switching,
-				func() int32 { top, _ := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); return top }())
+			debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v",
+				s.d.mon.Device, cur.X, cur.Y, s.hardEdge(cur), pointerFast, winapi.Foreground(), s.switching)
 			s.revealFast = pointerFast
 			// Reaching the screen edge is an explicit request to reveal the
 			// sidebar again after an overview has lowered it.

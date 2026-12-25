@@ -296,6 +296,12 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			s.line.cards[g.key] = thumbs
 		}
 	}
+	// The card clip and opacity are shared by every window in this card.
+	// Calculate them once per paint instead of repeating identical geometry
+	// and clamping work for each thumbnail.
+	clip := cardThumbnailBounds(card, ui.Rect{W: card.W, H: card.H},
+		originX, originY, verticalCompensation, lift, dx, dy, outerScale)
+	op := float64(min(max(opacity, 0), 1))
 	// Register from back to front so the front window remains the topmost
 	// thumbnail, matching the existing still-image stack order.
 	for i := len(g.windows) - 1; i >= 0; i-- {
@@ -335,8 +341,6 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		// same origin before the outer card transform; clipping to card.X/Y
 		// alone cuts off the enlarged DWM image and makes it stop matching
 		// the card during hover/lift.
-		clip := cardThumbnailBounds(card, ui.Rect{W: card.W, H: card.H},
-			originX, originY, verticalCompensation, lift, dx, dy, outerScale)
 		bounds, source, ok := clipCardThumbnail(bounds, source, clip)
 		if !ok {
 			th.t.Hide()
@@ -349,7 +353,6 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 			Right: int32(math.Round(float64(bounds.Right) * s.scale)),
 			Bottom: int32(math.Round(float64(bounds.Bottom) * s.scale)),
 		}
-		op := float64(min(max(opacity, 0), 1))
 		if th.visible && dest == th.dest && source == th.src && math.Abs(op-th.op) < 0.004 {
 			visible = true
 			continue

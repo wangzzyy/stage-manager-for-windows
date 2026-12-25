@@ -156,3 +156,35 @@ func TestReusedHandleCannotAcceptForgottenCapture(t *testing.T) {
 		t.Fatalf("new capture token = %d, want 2", got)
 	}
 }
+
+func TestPreviewDeduplicatesWindowBatch(t *testing.T) {
+	m := newMedia()
+	const h = winapi.HWND(0x7ffffff0)
+	started := make(chan winapi.HWND, 2)
+	release := make(chan struct{})
+	defer close(release)
+	m.shoot = func(h winapi.HWND, _ int) *image.RGBA {
+		started <- h
+		<-release
+		return nil
+	}
+
+	m.preview([]catalog.Window{{HWND: h}, {HWND: h}})
+
+	if got := m.captureSeq[h]; got != 1 {
+		t.Fatalf("duplicate HWND started %d capture generations, want 1", got)
+	}
+	select {
+	case got := <-started:
+		if got != h {
+			t.Fatalf("preview captured HWND %x, want %x", got, h)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("preview capture did not start")
+	}
+	select {
+	case got := <-started:
+		t.Fatalf("preview started a second capture for duplicate HWND %x", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+}

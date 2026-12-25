@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
@@ -189,11 +190,11 @@ func cardThumbnailMergeTargetAllowed(drag *cardDrag, d *display, key string) boo
 	return drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == key
 }
 
-func cardThumbnailRegistrationOrder(windows []winapi.HWND) []winapi.HWND {
+func cardThumbnailRegistrationOrder(windows []catalog.Window) []winapi.HWND {
 	order := make([]winapi.HWND, 0, len(windows))
 	seen := make(map[winapi.HWND]bool, len(windows))
 	for i := len(windows) - 1; i >= 0; i-- {
-		h := windows[i]
+		h := windows[i].HWND
 		if h == 0 || seen[h] {
 			continue
 		}
@@ -257,11 +258,7 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	// UpdateThumbnailProperties calls. Rebuild when either membership or
 	// front-to-back order changes; otherwise the thumbnail stack can disagree
 	// with the live Z order captured for the card.
-	handles := make([]winapi.HWND, len(g.windows))
-	for i, w := range g.windows {
-		handles[i] = w.HWND
-	}
-	order := cardThumbnailRegistrationOrder(handles)
+	order := cardThumbnailRegistrationOrder(g.windows)
 	// Validate each unique HWND once per paint. The registration-order filter
 	// and the drawing loop use the same snapshot, avoiding a second Win32
 	// IsWindow call for every card window on every frame.

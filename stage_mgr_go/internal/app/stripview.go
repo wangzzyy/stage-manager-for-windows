@@ -170,6 +170,12 @@ func (d *display) card(key string) *cardState {
 
 // landingOf reports whether windows are flying into a card, or are out in
 // the overview: either way it holds still and shows nothing till they land.
+// cardLivePreviewAllowed keeps DWM thumbnails and their icon overlay hidden
+// until the full-display landing layer has completed its card handoff.
+func cardLivePreviewAllowed(landing, landingLayerPresent bool) bool {
+	return !landing && !landingLayerPresent
+}
+
 func (d *display) landingOf(s *set) bool {
 	if d.inOverview {
 		return true
@@ -1227,7 +1233,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// The icon copy lives in a sibling HWND, so its first paint trails this
 	// strip frame. Arm a one-time handoff barrier before exposing DWM.
 	iconOverlayEligible := a.settings.DWMContinuousCorrection && a.settings.Tilt == 0 &&
-		!st.externalLayer && !g.staged && !landing &&
+		!st.externalLayer && !g.staged && cardLivePreviewAllowed(landing, landingLayer != nil) &&
 		(idleCard || draggingCard || mergeTargetCard) && !mergeFrame && thumbOpacity > 0
 	if iconOverlayEligible && !s.iconOverlayPresented[g.key] {
 		if s.iconOverlayPending == nil {
@@ -1257,7 +1263,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if !a.settings.DWMContinuousCorrection {
 		// Disabled means no live DWM registrations, not merely hidden images.
 		s.dropCardThumbnails(g.key)
-	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && !landing &&
+	} else if (!dwmSuppressed || flatAlwaysLive) && !g.staged && cardLivePreviewAllowed(landing, landingLayer != nil) &&
 		(idleCard || draggingCard) && !mergeFrame &&
 		!st.externalLayer && !st.externalAnimating && thumbBlend > 0 && !s.iconOverlayPending[g.key] {
 		// Bounds is the previous frame's transformed card rectangle. The

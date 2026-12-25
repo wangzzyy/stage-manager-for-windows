@@ -128,3 +128,26 @@ func TestFlightRefreshesLateStill(t *testing.T) {
 		t.Fatalf("late still binding = (%v, %p), want (%v, %p)", fl.stillAt, fl.still, later, laterBitmap)
 	}
 }
+
+func TestLayerHoldsCardHandoffOnlyForReturningFlightAfterLanding(t *testing.T) {
+	const hwnd = winapi.HWND(0x1234)
+	g := &set{windows: []catalog.Window{{HWND: hwnd}}}
+	l := &layer{trip: &trip{phase: tripFlying}, list: []flight{{hwnd: hwnd}}}
+	if l.holdsCardHandoff(g) {
+		t.Fatal("an in-flight card was treated as being in the landing overlap")
+	}
+	l.trip.phase = tripLanded
+	if !l.holdsCardHandoff(g) {
+		t.Fatal("a returning flight did not hold its card through the landing overlap")
+	}
+	if l.holdsCardHandoff(&set{windows: []catalog.Window{{HWND: hwnd + 1}}}) {
+		t.Fatal("a different card was held by this flight")
+	}
+	l.list[0].lands = true
+	if l.holdsCardHandoff(g) {
+		t.Fatal("a flight arriving on the stage held a strip card")
+	}
+	if (*layer)(nil).holdsCardHandoff(g) {
+		t.Fatal("a missing flight layer held a card")
+	}
+}

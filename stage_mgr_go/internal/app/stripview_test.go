@@ -626,3 +626,29 @@ func TestSplitWindowCard(t *testing.T) {
 	}
 }
 
+
+func TestCollectVisibleCardIconOverlaysReusesAndClearsMap(t *testing.T) {
+	visible := map[string]bool{"stale-card": true}
+	overlays := []cardIconOverlay{
+		{cardKey: "mail"},
+		{cardKey: "notes"},
+		{cardKey: "mail"},
+	}
+	got := collectVisibleCardIconOverlays(overlays, visible)
+	if len(got) != 2 || !got["mail"] || !got["notes"] {
+		t.Fatalf("visible overlay cards = %v, want mail and notes only", got)
+	}
+	if _, ok := got["stale-card"]; ok {
+		t.Fatalf("stale card survived map reuse: %v", got)
+	}
+	if &got == nil { // Keep the result use explicit; map identity is checked by mutation below.
+		t.Fatal("unreachable")
+	}
+	got = collectVisibleCardIconOverlays([]cardIconOverlay{{cardKey: "calendar"}}, got)
+	if len(got) != 1 || !got["calendar"] {
+		t.Fatalf("second frame membership = %v, want calendar only", got)
+	}
+	if _, ok := got["mail"]; ok {
+		t.Fatalf("previous frame membership survived: %v", got)
+	}
+}

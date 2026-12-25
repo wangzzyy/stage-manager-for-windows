@@ -649,3 +649,23 @@ func TestCollectVisibleCardIconOverlaysReusesAndClearsMap(t *testing.T) {
 		t.Fatalf("previous frame membership survived: %v", got)
 	}
 }
+
+func TestCardLivePreviewWaitsForLandingLayerHandoff(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		landing      bool
+		landingLayer bool
+		want         bool
+	}{
+		{name: "normal card", want: true},
+		{name: "landing still active", landing: true},
+		{name: "overlay handoff after landing flag clears", landingLayer: true},
+		{name: "both landing states active", landing: true, landingLayer: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cardLivePreviewAllowed(tt.landing, tt.landingLayer); got != tt.want {
+				t.Fatalf("cardLivePreviewAllowed(%v, %v) = %v, want %v", tt.landing, tt.landingLayer, got, tt.want)
+			}
+		})
+	}
+}

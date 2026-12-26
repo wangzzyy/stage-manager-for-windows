@@ -190,20 +190,27 @@ type shot struct {
 // the stage; the others are a card's size, which a window flying out shrinks
 // into and a flight back in grows from.
 func (m *media) capture(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
-	m.captureInternal(hs, full, preserveCard, timeout, done, false, 0, winapi.Rect{})
+	m.captureInternal(hs, full, preserveCard, timeout, done, false, 0, winapi.Rect{}, false)
+}
+
+// captureForSwitch marks this as the authoritative still for the next flight.
+// Unlike maintenance captures, a switch capture must replace an older,
+// higher-resolution image when that image shows stale window content.
+func (m *media) captureForSwitch(hs []winapi.HWND, timeout time.Duration, done func()) {
+	m.captureInternal(hs, false, false, timeout, done, false, 0, winapi.Rect{}, true)
 }
 
 // captureActive is reserved for an explicit drag/card handoff. Background
 // previews use capture(), which excludes HWNDs in an active native move loop.
 func (m *media) captureActive(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func()) {
-	m.captureInternal(hs, full, preserveCard, timeout, done, true, 0, winapi.Rect{})
+	m.captureInternal(hs, full, preserveCard, timeout, done, true, 0, winapi.Rect{}, false)
 }
 
 // captureAtHeight captures the full pre-drag frame at the snapshot's height,
 // even if Windows has already normalized the live HWND for its native drag.
 func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration) {
 	logWindowDragState(fmt.Sprintf("capture/pre-drag-request height=%d timeout=%s", height, timeout), h, time.Now(), nil)
-	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, height, winapi.Rect{})
+	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, height, winapi.Rect{}, false)
 }
 
 // captureMaximizedFrame accepts only a full-size maximized frame. Two
@@ -212,10 +219,10 @@ func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration
 // actively repainting content are rejected rather than replacing a good still.
 func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout time.Duration, done func()) {
 	logWindowDragState(fmt.Sprintf("capture/maximized-request frame=%+v timeout=%s", frame, timeout), h, time.Now(), nil)
-	m.captureInternal([]winapi.HWND{h}, true, true, timeout, done, true, int(frame.H()), frame)
+	m.captureInternal([]winapi.HWND{h}, true, true, timeout, done, true, int(frame.H()), frame, false)
 }
 
-func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect) {
+func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeout time.Duration, done func(), allowActive bool, heightOverride int, expectedFrame winapi.Rect, replaceFlight bool) {
 	if !allowActive {
 		hs = slices.DeleteFunc(slices.Clone(hs), func(h winapi.HWND) bool {
 			return winapi.IsHung(h) || (m.skipActive != nil && m.skipActive(h))
@@ -283,14 +290,14 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 		}
 		first := drain()
 		post(func() {
-			m.take(first, preserveCard)
+			m.take(first, preserveCard, replaceFlight)
 			if done != nil {
 				done()
 			}
 		})
 		<-finished
 		if late := drain(); len(late) > 0 {
-			post(func() { m.take(late, preserveCard) })
+			post(func() { m.take(late, preserveCard, replaceFlight) })
 		}
 	}()
 }
@@ -363,7 +370,7 @@ func preferExistingFlight(existingW, existingH, incomingW, incomingH int) bool {
 		existingW*existingH > incomingW*incomingH
 }
 
-func (m *media) take(shots []shot, preserveCard bool) {
+func (m *media) take(shots []shot, preserveCard, replaceFlight bool) {
 	for _, s := range shots {
 		// A click may request a fresh still while a hover preview is still
 		// being captured. Ignore the older result, even if it arrives last.
@@ -391,7 +398,7 @@ func (m *media) take(shots []shot, preserveCard bool) {
 			existingW, existingH = st.fly.Size()
 		}
 		incomingW, incomingH := s.img.Bounds().Dx(), s.img.Bounds().Dy()
-		keepMaximizedFlight := winapi.IsZoomed(s.h) &&
+		keepMaximizedFlight := !replaceFlight && winapi.IsZoomed(s.h) &&
 			preferExistingFlight(existingW, existingH, incomingW, incomingH)
 		if !keepMaximizedFlight {
 			m.flyBytes -= st.flyBytes

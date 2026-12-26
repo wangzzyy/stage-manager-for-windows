@@ -497,10 +497,10 @@ func (h *handover) takeOff() {
 		// The late activation in land() runs after UnparkUnder has restored
 		// its native frame. This also avoids asking Explorer to reveal the
 		// auto-hidden taskbar for an off-screen foreground window.
-		top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
 		if debugOn {
+			top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
 			debugf("activate deferred %x rect=%+v fg=%x taskbar_top=%d taskbar_known=%v",
-			h.focus, winapi.WindowRect(h.focus), winapi.Foreground(), top, known)
+				h.focus, winapi.WindowRect(h.focus), winapi.Foreground(), top, known)
 		}
 	}
 }

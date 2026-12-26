@@ -819,8 +819,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	if debugOn {
 		debugf("%q prepared for direct strip-card handoff", w.Title)
 	}
-	started := time.Now()
-	if session != nil && !session.started.IsZero() { started = session.started }
 	if a.activeWindowHandoffs == nil {
 		a.activeWindowHandoffs = make(map[winapi.HWND]time.Time)
 	}

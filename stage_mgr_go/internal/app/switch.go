@@ -242,7 +242,7 @@ func (a *App) start(r *switchRequest) {
 	captureWait := 150 * time.Millisecond
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
-	a.media.capture(hs, false, false, captureWait, func() {
+	a.media.captureForSwitch(hs, captureWait, func() {
 		debugf("switch: captured %d in %v", len(hs), time.Since(t0))
 		sw := newStopwatch()
 		defer sw.report("switch: setting the flights off")

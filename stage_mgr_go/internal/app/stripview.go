@@ -459,7 +459,9 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 	// A click lights the panel up and lets it go with a little pop, so it
 	// is seen to take the click in the moment before the overview opens.
 	if el.Clicked() {
-		debugf("overview panel clicked on %s", d.mon.Device)
+		if debugOn {
+			debugf("overview panel clicked on %s", d.mon.Device)
+		}
 		a.requestOverview(d)
 		d.flashAt = now
 		if hint := s.joint(); hint != nil {
@@ -861,12 +863,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		if a.running != nil && a.running.d == d {
 			runningNext = slices.Clone(a.running.next)
 		}
-		debugf("card click hit display=%s key=%q title=%q apps=%v hwnds=%v staged=%v modifiers=%v moved=%v held=%v hovered=%v merge_frame=%v merge_animating=%v merge_age=%v merge_remaining=%v merge_from=%v merge_to=%v merge_target_remaining=%v layout_box=%v hit_box=%v visual_box_prev=%v stage=%v heading=%v busy=%v running_next=%v queued_next=%v",
+		if debugOn {
+			debugf("card click hit display=%s key=%q title=%q apps=%v hwnds=%v staged=%v modifiers=%v moved=%v held=%v hovered=%v merge_frame=%v merge_animating=%v merge_age=%v merge_remaining=%v merge_from=%v merge_to=%v merge_target_remaining=%v layout_box=%v hit_box=%v visual_box_prev=%v stage=%v heading=%v busy=%v running_next=%v queued_next=%v",
 			d.mon.Device, g.key, g.title(), g.names(), hwnds(g.windows), g.staged,
 			el.ClickModifiers(), st.moved, held, el.Hovered(), mergeFrame,
 			st.mergeAnimating, mergeAge(st.mergeStarted, c.Now()), mergeRemaining(st.mergeStarted, c.Now()),
 			st.mergeFrom, st.mergeTo, remainingUntil(st.mergeTargetUntil, c.Now()),
 			layoutBox, box, st.visualBox, d.model.Stage(), a.heading(d), a.busy, runningNext, queuedNext)
+		}
 		switch {
 		case g.staged:
 			// Nothing to switch to, and a click that does nothing looks like

@@ -1212,7 +1212,9 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		}()
 		normalPlacement := placement
 		normalPlacement.ShowCmd = 1 // SW_SHOWNORMAL
-		s.logRestoreTrace("maximized-before-placement", h, state, fmt.Sprintf("apply-normal-placement cloak=%v alpha=%v", cloakedByUs || wasCloaked, temporaryAlpha))
+		if s.Logf != nil {
+			s.logRestoreTrace("maximized-before-placement", h, state, fmt.Sprintf("apply-normal-placement cloak=%v alpha=%v", cloakedByUs || wasCloaked, temporaryAlpha))
+		}
 		if !winapi.SetWindowPlacementSnapshot(h, normalPlacement) {
 			s.logRestoreTrace("maximized-normal-placement-failed", h, state, "SetWindowPlacement=false")
 			return false
@@ -1241,7 +1243,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			// Sample every native verification pass. The earlier boundary-only
 			// trace could prove the final geometry but could not show whether
 			// the HWND briefly occupied an intermediate rectangle.
-			if sample == 1 || verified || !time.Now().Before(deadline) {
+			if s.Logf != nil && (sample == 1 || verified || !time.Now().Before(deadline)) {
 				s.logRestoreTrace("maximized-frame-sample", h, state,
 					fmt.Sprintf("sample=%d verified=%v alpha=%v cloak=%v", sample, verified, temporaryAlpha, winapi.IsCloaked(h)))
 			}
@@ -1300,8 +1302,10 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 					temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
 				}
 			}
-			s.logRestoreTrace("snap-visual-suppression", h, state,
-				fmt.Sprintf("was_cloaked=%v temporary_cloak=%v temporary_alpha=%v", wasCloaked, temporaryCloak, temporaryAlpha))
+			if s.Logf != nil {
+				s.logRestoreTrace("snap-visual-suppression", h, state,
+					fmt.Sprintf("was_cloaked=%v temporary_cloak=%v temporary_alpha=%v", wasCloaked, temporaryCloak, temporaryAlpha))
+			}
 			if !wasCloaked && !temporaryCloak && !temporaryAlpha {
 				s.logRestoreTrace("snap-visual-suppression-unavailable", h, state, "defer-native-placement-to-avoid-visible-intermediate-frame")
 				return false
@@ -1338,9 +1342,13 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		}
 		outer := snappedOuterForVisibleFrame(state.Rect, insets)
 		flags := uint32(winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpShowWindow)
-		s.logRestoreTrace("snap-before-setpos", h, state, fmt.Sprintf("outer=%+v insets=%+v flags=%#x", outer, insets, flags))
+		if s.Logf != nil {
+			s.logRestoreTrace("snap-before-setpos", h, state, fmt.Sprintf("outer=%+v insets=%+v flags=%#x", outer, insets, flags))
+		}
 		if !winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags) {
-			s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
+			if s.Logf != nil {
+				s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
+			}
 			if temporaryAlpha {
 				winapi.RestoreTemporaryWindowAlpha(h)
 				winapi.DwmFlush()

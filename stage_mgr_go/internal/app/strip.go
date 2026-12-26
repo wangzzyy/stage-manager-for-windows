@@ -188,8 +188,13 @@ func newStrip(a *App, d *display) *strip {
 		s.unhookTaskbar = winapi.HookTaskbarLocationChanges(func() {
 			// Capture the pointer and foreground at the instant Explorer reports
 			// a taskbar move; the deferred layout may run after its animation.
-			observedAt := time.Now()
-			cur, fg := winapi.Cursor(), winapi.Foreground()
+			var observedAt time.Time
+			var cur winapi.Point
+			var fg winapi.HWND
+			if debugOn {
+				observedAt = time.Now()
+				cur, fg = winapi.Cursor(), winapi.Foreground()
+			}
 			post(func() {
 				if s.a.quitting || s.d.strip != s {
 					return

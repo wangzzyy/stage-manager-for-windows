@@ -152,3 +152,24 @@ func TestLayerHoldsCardHandoffOnlyForReturningFlightAfterLanding(t *testing.T) {
 		t.Fatal("a missing flight layer held a card")
 	}
 }
+
+func TestSwitchFlightCaptureHandlesRefreshesBothDirections(t *testing.T) {
+	departing := []catalog.Window{{HWND: 1}, {HWND: 2}}
+	arriving := []catalog.Window{{HWND: 3}, {HWND: 4}}
+	got := switchFlightCaptureHandles(departing, arriving, nil)
+	want := []winapi.HWND{1, 2, 3, 4}
+	if !slices.Equal(got, want) {
+		t.Fatalf("capture handles = %v, want %v", got, want)
+	}
+}
+
+func TestSwitchFlightCaptureHandlesKeepsAirborneBitmap(t *testing.T) {
+	departing := []catalog.Window{{HWND: 1}, {HWND: 2}}
+	arriving := []catalog.Window{{HWND: 2}, {HWND: 3}}
+	air := map[winapi.HWND]aloft{2: {}}
+	got := switchFlightCaptureHandles(departing, arriving, air)
+	want := []winapi.HWND{1, 3}
+	if !slices.Equal(got, want) {
+		t.Fatalf("capture handles = %v, want %v", got, want)
+	}
+}

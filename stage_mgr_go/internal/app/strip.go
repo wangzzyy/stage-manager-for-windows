@@ -491,6 +491,16 @@ func cardRestoreZOrderLock(locked, floating, hideWhenCovered, covered, fullyCove
 }
 
 func (s *strip) zOrder() winapi.HWND {
+	// A window-to-card landing owns the topmost flight layer for its entire
+	// lifetime. Keep the strip (and its icon sibling) in the ordinary band;
+	// allowing pointer enter/leave to toggle the strip's topmost status here
+	// makes the cards and the shrinking overlay exchange bands on successive
+	// mouse polls, producing visible z-order flicker.
+	if s.a != nil && s.a.flights != nil && s.d != nil {
+		if l := s.a.flights.layers[s.d.mon.Device]; l != nil && l.landing != nil {
+			return winapi.HwndBottom
+		}
+	}
 	// Keep a manually selected fullscreen app from cutting off the sidebar's
 	// slide-out: it stays above the app until the renderer settles at the edge.
 	if s.gameSuppressPending && !s.away {

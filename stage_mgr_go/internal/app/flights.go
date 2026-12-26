@@ -1147,6 +1147,11 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	cs.externalFrom = pose{}
 	cs.externalStarted = time.Time{}
 	l.landing = &cardLanding{d: d, key: f.a.groupKey(w), hwnd: w.HWND, still: st.fly, from: from, handoff: handoff, rollback: rollback}
+	// Lock the strip below the landing layer until the real card has been
+	// presented. Pointer movement must not toggle it in and out of the
+	// topmost band while the shrink is running.
+	d.strip.zOrderKnown = false
+	d.strip.syncZOrder()
 	l.win.Invalidate()
 	l.pace.frame(l.win)
 	return true
@@ -1341,6 +1346,10 @@ func (l *layer) view(c *ui.Context) {
 									d.strip.win.Invalidate()
 								}
 								l.landing = nil
+								if d.strip != nil {
+									d.strip.zOrderKnown = false
+									d.strip.syncZOrder()
+								}
 								l.win.Invalidate()
 								if l.owner != nil {
 									l.owner.hideLater(l)
@@ -1376,6 +1385,10 @@ func (l *layer) view(c *ui.Context) {
 			} else {
 				st.externalPresented = false
 				l.landing = nil
+				if d.strip != nil {
+					d.strip.zOrderKnown = false
+					d.strip.syncZOrder()
+				}
 				// The strip has already presented the real card; now clear
 				// the overlay without exposing an intermediate frame.
 				l.win.Invalidate()

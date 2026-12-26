@@ -584,6 +584,27 @@ func TestCardDrawOrderKeepsHeldAndHoveredCardsOnTop(t *testing.T) {
 }
 
 
+func TestCardDrawOrderKeepsExternalLandingAnimationAboveNeighbours(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.d.cards["mail"].visualBox = ui.Rect{Y: 300, W: 100, H: 100}
+	s.d.cards["notes"].visualBox = ui.Rect{Y: 100, W: 100, H: 100}
+	s.d.cards["mail"].externalAnimating = true
+	s.d.cards["notes"].over = true
+
+	got := s.cardDrawOrder([]int{0, 1})
+	if !slices.Equal(got, []int{1, 0}) {
+		t.Fatalf("landing animation draw order = %v, want animated card last", got)
+	}
+
+	// Once the shrink has finished, ordinary visual-position and hover
+	// ordering resumes without leaving a permanent topmost card.
+	s.d.cards["mail"].externalAnimating = false
+	got = s.cardDrawOrder([]int{0, 1})
+	if !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("post-landing draw order = %v, want visual/hover order [0 1]", got)
+	}
+}
+
 func TestCardIconOverlayKeysAreUniquePerWindow(t *testing.T) {
 	first := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0x230af4)
 	second := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0xe0578)

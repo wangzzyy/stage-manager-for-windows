@@ -102,7 +102,9 @@ func (a *App) startDrag(h winapi.HWND) {
 	// Excluded windows are outside Stage Manager's drag model too. Do not
 	// let their move/size events make another display's stage yield.
 	if a.excludedHandle(h) {
-		debugf("drag %x ignored: excluded", h)
+		if debugOn {
+			debugf("drag %x ignored: excluded", h)
+		}
 		return
 	}
 	if previous := a.drag; previous != nil && previous.h == h && previous.state != nil && previous.state.stateful() {
@@ -133,9 +135,11 @@ func (a *App) startDrag(h winapi.HWND) {
 		// only snapshot.stateful() is not a safe way to choose the source.
 		snapshot = preferCachedDragSnapshot(snapshot, hint, ok)
 		if snapshot.stateful() {
-			debugf("drag %x: using cached pre-drag state mode=%d placement_valid=%v show=%d normal=%+v frame=%+v home=%+v",
+			if debugOn {
+				debugf("drag %x: using cached pre-drag state mode=%d placement_valid=%v show=%d normal=%+v frame=%+v home=%+v",
 				h, snapshot.mode, snapshot.placementValid, snapshot.placement.ShowCmd,
 				snapshot.placement.NormalPosition, snapshot.frame, snapshot.home)
+			}
 		}
 		delete(a.dragHints, h)
 	}
@@ -275,7 +279,9 @@ func (a *App) windowMovedLegacyOrdinary(h winapi.HWND) {
 	}
 	w := a.windows[i]
 	if a.excluded(w) {
-		debugf("move-size-end %x ignored: excluded", h)
+		if debugOn {
+			debugf("move-size-end %x ignored: excluded", h)
+		}
 		return
 	}
 	if d := a.stripUnder(winapi.Cursor()); moved && d != nil {
@@ -312,7 +318,9 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 	// This legacy entry point bypasses sendDraggedToStrip, so capture the
 	// live order here before any member of the app group is parked.
 	a.captureStageZOrder(d)
-	debugf("%q prepared for legacy ordinary-window card handoff", w.Title)
+	if debugOn {
+		debugf("%q prepared for legacy ordinary-window card handoff", w.Title)
+	}
 	handoff := func(done func(bool)) {
 		// Keep the native HWND continuously visible to DWM. SW_HIDE/SW_SHOW
 		// around the drag-loop cancellation can invalidate the compositor's
@@ -321,7 +329,9 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 		// before this callback runs, so cancel and park without hiding it.
 		liveWindow := winapi.WindowRect(w.HWND)
 		if !winapi.CancelMoveSize(w.HWND) {
-			debugf("drag into card: could not end native move loop for %v; leaving real window untouched", w.HWND)
+			if debugOn {
+				debugf("drag into card: could not end native move loop for %v; leaving real window untouched", w.HWND)
+			}
 			done(false)
 			return
 		}
@@ -346,7 +356,9 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 			a.parkCardGroupSiblings(d, w)
 		}
 		if a.settings.HideInactive && !parked {
-			debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+			if debugOn {
+				debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+			}
 		}
 		done(true)
 	}
@@ -390,7 +402,9 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 			if d.strip != nil {
 				d.strip.win.Invalidate()
 			}
-			debugf("drag into card: capture produced no drawable animation; restored real card")
+			if debugOn {
+				debugf("drag into card: capture produced no drawable animation; restored real card")
+			}
 		}
 		a.redraw()
 	})
@@ -523,7 +537,9 @@ func (a *App) windowMoved(h winapi.HWND) {
 	// A move/size-end can arrive even when its start was not tracked (or
 	// after the window became excluded). Never stage an excluded window.
 	if a.excluded(w) {
-		debugf("move-size-end %x ignored: excluded", h)
+		if debugOn {
+			debugf("move-size-end %x ignored: excluded", h)
+		}
 		return
 	}
 	// A strip drop not already handed off during the drag is converted here,
@@ -594,14 +610,18 @@ func (a *App) restartFullscreenDrag(g *drag) bool {
 			}
 			if !cancelled {
 				g.restartPending = false
-				debugf("fullscreen drag %x: native move loop did not end", g.h)
+				if debugOn {
+					debugf("fullscreen drag %x: native move loop did not end", g.h)
+				}
 				return
 			}
 			if !winapi.Position(g.h, 0, g.state.home.Left, g.state.home.Top,
 				g.state.home.W(), g.state.home.H(),
 				winapi.SwpNoZOrder|winapi.SwpNoActivate|winapi.SwpFrameChanged|winapi.SwpShowWindow) {
 				g.restartPending = false
-				debugf("fullscreen drag %x: could not normalize the window", g.h)
+				if debugOn {
+					debugf("fullscreen drag %x: could not normalize the window", g.h)
+				}
 				return
 			}
 			winapi.DwmFlush()
@@ -715,7 +735,9 @@ func (a *App) parkCardGroupSiblings(d *display, dragged catalog.Window) {
 		}
 		home := a.home(sibling)
 		if !a.parkWindow(sibling.HWND, true) {
-			debugf("drag into card: could not park sibling HWND %v in app group %q", sibling.HWND, key)
+			if debugOn {
+				debugf("drag into card: could not park sibling HWND %v in app group %q", sibling.HWND, key)
+			}
 			continue
 		}
 		a.park.Rehome(sibling.HWND, home)
@@ -764,7 +786,9 @@ func (a *App) followMoved() bool {
 	if d == nil || !a.managed(d) || d.model.OnStage(a.groupKey(w)) || d.model.Settling(time.Now()) {
 		return false
 	}
-	debugf("%q moved to %s", w.Title, d.mon.Device)
+	if debugOn {
+		debugf("%q moved to %s", w.Title, d.mon.Device)
+	}
 	a.switchStage(d, []string{a.groupKey(w)}, w.HWND, false, false)
 	return true
 }
@@ -797,7 +821,9 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 		a.sendDraggedToStripPreRewrite(d, w, next, home, origin, cancelMove)
 		return
 	}
-	debugf("%q prepared for direct strip-card handoff", w.Title)
+	if debugOn {
+		debugf("%q prepared for direct strip-card handoff", w.Title)
+	}
 	started := time.Now()
 	if session != nil && !session.started.IsZero() { started = session.started }
 	logWindowDragState("handoff/prepared", w.HWND, started, state)
@@ -864,7 +890,9 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				flags := uint32(winapi.SwpNoSize | winapi.SwpNoZOrder | winapi.SwpNoActivate)
 				winapi.Position(w.HWND, 0, home.Left, home.Top, 0, 0, flags)
 				if a.settings.HideInactive {
-					debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+					if debugOn {
+						debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+					}
 				}
 			} else {
 				a.parkCardGroupSiblings(d, w)
@@ -880,14 +908,18 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				winapi.DwmFlush()
 				winapi.RestoreTemporaryWindowAlpha(w.HWND)
 				alphaHidden = false
-				debugf("drag into card: restored temporary layered alpha for HWND %v", w.HWND)
+				if debugOn {
+					debugf("drag into card: restored temporary layered alpha for HWND %v", w.HWND)
+				}
 			}
 			// Reveal only after the HWND is safely at its off-screen parking
 			// spot (or back at home if parking failed). DWM cloak leaves Win32
 			// visibility untouched, so it cannot be mistaken for a close.
 			if a.handoffHidden[w.HWND] != (time.Time{}) {
 				if !winapi.SetCloaked(w.HWND, false) {
-					debugf("drag into card: could not uncloak HWND %v after parking", w.HWND)
+					if debugOn {
+						debugf("drag into card: could not uncloak HWND %v after parking", w.HWND)
+					}
 				} else {
 					logWindowDragState("handoff/uncloaked-after-park", w.HWND, started, state)
 				}
@@ -944,9 +976,13 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				delete(a.handoffHidden, w.HWND)
 				if winapi.SetTemporaryWindowAlpha(w.HWND, 0) {
 					alphaHidden = true
-					debugf("drag into card: DWM-cloak failed; using temporary layered alpha for HWND %v", w.HWND)
+					if debugOn {
+						debugf("drag into card: DWM-cloak failed; using temporary layered alpha for HWND %v", w.HWND)
+					}
 				} else {
-					debugf("drag into card: DWM-cloak and layered-alpha fallback failed for HWND %v; continuing handoff without visual suppression", w.HWND)
+					if debugOn {
+						debugf("drag into card: DWM-cloak and layered-alpha fallback failed for HWND %v; continuing handoff without visual suppression", w.HWND)
+					}
 				}
 				return
 			}
@@ -1113,13 +1149,17 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				(state != nil && state.mode == windowDragMaximized && !maximizedStillMatches(st, state.frame)) {
 				cancelled = true
 				rollback()
-				debugf("drag into card: no validated drawable still; rolled back the handoff")
+				if debugOn {
+					debugf("drag into card: no validated drawable still; rolled back the handoff")
+				}
 				return
 			}
 			flightStarted = true
 			if !startFlight() {
 				rollback()
-				debugf("drag into card: capture produced no drawable animation; rolled back the card handoff")
+				if debugOn {
+					debugf("drag into card: capture produced no drawable animation; rolled back the card handoff")
+				}
 			}
 			a.redraw()
 		}
@@ -1152,12 +1192,16 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 // used before the stateful handoff rewrite. It intentionally preserves the
 // original capture, native-loop cancellation, parking and animation order.
 func (a *App) sendDraggedToStripPreRewrite(d *display, w catalog.Window, next []string, home, origin winapi.Rect, cancelMove bool) {
-	debugf("%q prepared for pre-rewrite strip-card handoff", w.Title)
+	if debugOn {
+		debugf("%q prepared for pre-rewrite strip-card handoff", w.Title)
+	}
 	handoff := func(done func(bool)) {
 		liveWindow := winapi.WindowRect(w.HWND)
 		liveFrame := winapi.FrameBounds(w.HWND)
 		if cancelMove && !winapi.CancelMoveSize(w.HWND) {
-			debugf("drag into card: could not end native move loop for %v; leaving HWND untouched", w.HWND)
+			if debugOn {
+				debugf("drag into card: could not end native move loop for %v; leaving HWND untouched", w.HWND)
+			}
 			done(false)
 			return
 		}
@@ -1190,7 +1234,9 @@ func (a *App) sendDraggedToStripPreRewrite(d *display, w catalog.Window, next []
 			winapi.Position(w.HWND, 0, home.Left, home.Top, 0, 0,
 				winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 			if a.settings.HideInactive {
-				debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+				if debugOn {
+					debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
+				}
 			}
 		} else {
 			a.parkCardGroupSiblings(d, w)
@@ -1223,7 +1269,9 @@ func (a *App) sendDraggedToStripPreRewrite(d *display, w catalog.Window, next []
 			if d.strip != nil {
 				d.strip.win.Invalidate()
 			}
-			debugf("drag into card: capture produced no drawable animation; restored real card")
+			if debugOn {
+				debugf("drag into card: capture produced no drawable animation; restored real card")
+			}
 		}
 		a.redraw()
 	})
@@ -1233,7 +1281,9 @@ func (a *App) sendDraggedToStripPreRewrite(d *display, w catalog.Window, next []
 // the stage, into a card of its own; the others stay. The window goes back
 // to where the drag began, for when its app returns.
 func (a *App) sendToStrip(d *display, w catalog.Window, from winapi.Rect) {
-	debugf("%q dragged into the strip", w.Title)
+	if debugOn {
+		debugf("%q dragged into the strip", w.Title)
+	}
 	next := slices.DeleteFunc(a.heading(d), func(app string) bool { return app == a.groupKey(w) })
 	if a.settings.HideInactive {
 		a.dropHomes[w.HWND] = from
@@ -1250,7 +1300,9 @@ func (a *App) sendToStrip(d *display, w catalog.Window, from winapi.Rect) {
 // the window came over. The window moves onto that display, clear of the
 // strip, for when its app comes out of the card.
 func (a *App) sendAcross(d *display, w catalog.Window, stage []string) {
-	debugf("%q dragged into the strip of %s", w.Title, d.mon.Device)
+	if debugOn {
+		debugf("%q dragged into the strip of %s", w.Title, d.mon.Device)
+	}
 	f := winapi.FitInto(w.Frame, d.mon.Handle)
 	x, y := w.Rect.Left+f.Left-w.Frame.Left, w.Rect.Top+f.Top-w.Frame.Top
 	winapi.Position(w.HWND, 0, x, y, 0, 0, winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)

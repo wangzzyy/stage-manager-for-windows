@@ -320,23 +320,18 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 		// for this parked window. The flight layer already covers the source
 		// before this callback runs, so cancel and park without hiding it.
 		liveWindow := winapi.WindowRect(w.HWND)
-		if cancelMove := a.drag != nil && a.drag.h == w.HWND; cancelMove {
-			if !winapi.CancelMoveSize(w.HWND) {
-				debugf("drag into card: could not end native move loop for %v; leaving real window untouched", w.HWND)
-				done(false)
-				return
-			}
-			if !liveWindow.Empty() {
-				if now := winapi.WindowRect(w.HWND); now != liveWindow {
-					winapi.Position(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
-						winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
-				}
+		if !winapi.CancelMoveSize(w.HWND) {
+			debugf("drag into card: could not end native move loop for %v; leaving real window untouched", w.HWND)
+			done(false)
+			return
+		}
+		if !liveWindow.Empty() {
+			if now := winapi.WindowRect(w.HWND); now != liveWindow {
+				winapi.Position(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
+					winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
 			}
 		}
-		parkFrom := winapi.WindowRect(w.HWND)
-		if parkFrom.Empty() {
-			parkFrom = liveWindow
-		}
+		parkFrom := liveWindow
 		parked := false
 		if a.settings.HideInactive {
 			parked = a.park.ParkImmediateFrom(w.HWND, parkFrom)

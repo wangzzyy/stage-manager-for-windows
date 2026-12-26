@@ -370,6 +370,10 @@ func preferExistingFlight(existingW, existingH, incomingW, incomingH int) bool {
 		existingW*existingH > incomingW*incomingH
 }
 
+func keepExistingMaximizedFlight(maximized, replaceFlight bool, existingW, existingH, incomingW, incomingH int) bool {
+	return maximized && !replaceFlight && preferExistingFlight(existingW, existingH, incomingW, incomingH)
+}
+
 func (m *media) take(shots []shot, preserveCard, replaceFlight bool) {
 	for _, s := range shots {
 		// A click may request a fresh still while a hover preview is still
@@ -398,8 +402,7 @@ func (m *media) take(shots []shot, preserveCard, replaceFlight bool) {
 			existingW, existingH = st.fly.Size()
 		}
 		incomingW, incomingH := s.img.Bounds().Dx(), s.img.Bounds().Dy()
-		keepMaximizedFlight := !replaceFlight && winapi.IsZoomed(s.h) &&
-			preferExistingFlight(existingW, existingH, incomingW, incomingH)
+		keepMaximizedFlight := keepExistingMaximizedFlight(winapi.IsZoomed(s.h), replaceFlight, existingW, existingH, incomingW, incomingH)
 		if !keepMaximizedFlight {
 			m.flyBytes -= st.flyBytes
 			st.flyBytes = 0

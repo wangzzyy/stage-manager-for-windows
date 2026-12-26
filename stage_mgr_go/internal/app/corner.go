@@ -114,7 +114,9 @@ func (s *strip) setJoined(v bool) {
 		return
 	}
 	s.joined = v
-	debugf("strip %s joined to its corner=%v", s.d.mon.Device, v)
+	if debugOn {
+		debugf("strip %s joined to its corner=%v", s.d.mon.Device, v)
+	}
 	s.win.Invalidate()
 }
 
@@ -392,7 +394,9 @@ func (h *cornerHint) click() {
 	if d == nil {
 		return
 	}
-	debugf("hot corner clicked on %s, overview open=%v", d.mon.Device, h.open)
+	if debugOn {
+		debugf("hot corner clicked on %s, overview open=%v", d.mon.Device, h.open)
+	}
 	if !h.open {
 		h.a.requestOverview(d)
 		return

@@ -1210,9 +1210,13 @@ func (a *App) startPolling() {
 			case <-a.stopPoll:
 				return
 			case <-t.C:
-				t0 := time.Now()
-				mygo.RunOnMain(poll)
-				pollStats.add(time.Since(t0))
+				if debugOn {
+					t0 := time.Now()
+					mygo.RunOnMain(poll)
+					pollStats.add(time.Since(t0))
+				} else {
+					mygo.RunOnMain(poll)
+				}
 			}
 		}
 	}()

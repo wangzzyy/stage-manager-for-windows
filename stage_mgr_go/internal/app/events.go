@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -23,7 +22,6 @@ func (a *App) syncHooks() {
 
 func (a *App) hookEvents() {
 	a.unhook = winapi.HookWinEvents(func(event uint32, h winapi.HWND) {
-		defer tookLong(time.Now(), func() string { return fmt.Sprintf("win event %#x for %x", event, h) })
 		a.onWinEvent(event, h)
 	},
 		[2]uint32{winapi.EventSystemForeground, winapi.EventSystemForeground},

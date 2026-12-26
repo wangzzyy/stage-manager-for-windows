@@ -1310,9 +1310,10 @@ func (a *App) arrange(d *display, groups []*group, now time.Time) {
 			apps[i] = by[app]
 		}
 		s := newSet(apps)
-		// newSet's fallback sort uses catalog Z values. Replace that order
-		// with the stable live snapshot while these HWNDs are parked.
-		sortWindowsByCapturedZOrder(s.windows, d.zOrder)
+		// newSet's fallback sort uses catalog Z values. Reapply the
+		// card-local saved order after combining groups; the live snapshot
+		// may predate the merge and must not override its source-first order.
+		applyCardWindowOrder(s.windows, d.zOrder, d.cardZOrder)
 		// A strip that lists every stage has the stage's own set in it.
 		s.staged = d.model.OnStage(names[0])
 		d.sets = append(d.sets, s)

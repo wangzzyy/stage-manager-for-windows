@@ -1429,7 +1429,60 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if !s.shown {
 		return ui.Rect{}
 	}
+	s.acknowledgeCardLanding(g, landing)
 	return visualBox
+}
+
+// acknowledgeCardLanding lets the flight layer retire each departing image
+// only after this strip frame has built the corresponding real card. This
+// prevents the final, resting flight pose from lingering underneath a card
+// that has already begun its pointer-hover tilt animation.
+func (s *strip) acknowledgeCardLanding(g *set, landing bool) {
+	if landing || g == nil || s.a.flights == nil {
+		return
+	}
+	l := s.a.flights.layers[s.d.mon.Device]
+	if l == nil || l.trip == nil {
+		return
+	}
+	t := l.trip
+	if t.phase != tripLanded || t.handoff != nil {
+		return
+	}
+	var presented []winapi.HWND
+	for _, fl := range l.list {
+		if fl.lands || t.cardPresented[fl.hwnd] {
+			continue
+		}
+		for _, w := range g.windows {
+			if w.HWND == fl.hwnd {
+				presented = append(presented, fl.hwnd)
+				break
+			}
+		}
+	}
+	if len(presented) == 0 {
+		return
+	}
+	post(func() {
+		if l.trip != t || t.phase != tripLanded || t.handoff != nil {
+			return
+		}
+		if t.cardPresented == nil {
+			t.cardPresented = make(map[winapi.HWND]bool)
+		}
+		changed := false
+		for _, hwnd := range presented {
+			if !t.cardPresented[hwnd] {
+				t.cardPresented[hwnd] = true
+				changed = true
+			}
+		}
+		if changed {
+			l.win.Invalidate()
+			l.pace.frame(l.win)
+		}
+	})
 }
 
 

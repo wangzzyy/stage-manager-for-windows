@@ -128,3 +128,37 @@ func TestFlightRefreshesLateStill(t *testing.T) {
 		t.Fatalf("late still binding = (%v, %p), want (%v, %p)", fl.stillAt, fl.still, later, laterBitmap)
 	}
 }
+
+
+func TestTripDrawsDepartingFlightsUntilTheirCardsArePresented(t *testing.T) {
+	const hwnd = winapi.HWND(0x1234)
+	departing := flight{hwnd: hwnd}
+	arriving := flight{hwnd: hwnd + 1, lands: true}
+	trip := &trip{phase: tripFlying}
+
+	if !trip.draws(departing) || !trip.draws(arriving) {
+		t.Fatal("both flight directions should remain visible while flying")
+	}
+
+	trip.phase = tripLanded
+	trip.handoff = func() {}
+	if !trip.draws(departing) || !trip.draws(arriving) {
+		t.Fatal("both flight directions should remain visible until the handoff callback runs")
+	}
+
+	trip.handoff = nil
+	if !trip.draws(departing) {
+		t.Fatal("departing flight disappeared before its destination card was presented")
+	}
+	if !trip.draws(arriving) {
+		t.Fatal("arriving flight must remain visible through the native-window handoff")
+	}
+
+	trip.cardPresented = map[winapi.HWND]bool{hwnd: true}
+	if trip.draws(departing) {
+		t.Fatal("departing flight remained visible after its real card was presented")
+	}
+	if !trip.draws(arriving) {
+		t.Fatal("presenting a card must not hide an arriving flight")
+	}
+}

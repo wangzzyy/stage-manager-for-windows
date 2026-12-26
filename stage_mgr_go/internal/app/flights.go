@@ -268,6 +268,11 @@ func (p tripPhase) down() bool { return p==tripLanded || p==tripDone }
 // take off once they cover the real windows, and land.
 type trip struct {
 	phase tripPhase
+	// cardPresented records which departing flights have been replaced by
+	// their real strip cards. Keep each flight visible until its own card
+	// has actually been built, then remove it before the card's hover
+	// transform can diverge from the landing pose.
+	cardPresented map[winapi.HWND]bool
 	hold time.Duration
 	start time.Time
 	stoppedAt float64
@@ -279,6 +284,16 @@ type trip struct {
 }
 
 // progress is how far into its flight time a trip is at now.
+// draws keeps a departing flight over its destination until the strip has
+// built the matching card. Arriving flights still cover their native HWNDs
+// through the DWM handoff delay.
+func (t *trip) draws(fl flight) bool {
+	if t == nil || t.phase != tripLanded || t.handoff != nil || fl.lands {
+		return true
+	}
+	return !t.cardPresented[fl.hwnd]
+}
+
 func (t *trip) progress(now time.Time) float64 {
 	switch t.phase {
 	case tripStopped:
@@ -1454,6 +1469,9 @@ func (l *layer) view(c *ui.Context) {
 	}
 	if !cut {
 		for i, s := range stills {
+			if !t.draws(l.list[i]) {
+				continue
+			}
 			l.draw(c, i, l.list[i].still, s.at, s.op, s.sh, 0, 0)
 		}
 	} else {
@@ -1462,6 +1480,9 @@ func (l *layer) view(c *ui.Context) {
 		for b, r := range around(ui.Rect{W: float32(float64(l.rect.W()) / l.scale), H: float32(float64(l.rect.H()) / l.scale)}, hole) {
 			ui.Box(c.Key(-1-b)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Clip().Children(func() {
 				for i, s := range stills {
+					if !t.draws(l.list[i]) {
+						continue
+					}
 					l.draw(c, i, l.list[i].still, s.at, s.op, s.sh, r.X, r.Y)
 				}
 			})

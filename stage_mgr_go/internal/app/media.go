@@ -239,7 +239,7 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 		m.captureSeq[h] = seq
 		m.pending[h] = true
 		m.tried[h] = time.Now()
-		if heightOverride > 0 { logWindowDragState(fmt.Sprintf("capture/native-start seq=%d height=%d", seq, heightOverride), h, time.Now(), nil) }
+		// Native-start capture is part of the capture pipeline; no drag diagnostic is needed.
 		height := cardStillHeight
 		if full {
 			height = stillHeight(h, light)
@@ -418,7 +418,7 @@ func (m *media) take(shots []shot, preserveCard bool) {
 			m.flyBytes += st.flyBytes
 			st.at = time.Now()
 		}
-		if w, h := s.img.Bounds().Dx(), s.img.Bounds().Dy(); w > 0 && h > 0 { logWindowDragState(fmt.Sprintf("capture/result size=%dx%d seq=%d", w, h, s.seq), s.h, time.Now(), nil) }
+
 		// Right away, so that a batch of captures never holds more than
 		// the budget at once.
 		m.trim()

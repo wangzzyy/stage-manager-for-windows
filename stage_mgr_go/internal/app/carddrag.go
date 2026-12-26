@@ -659,7 +659,9 @@ func (a *App) mergeSet(d *display, source *set, target string) {
 	// keeping its pre-merge snapshot would briefly draw the old stack order
 	// until the next scheduled refresh.
 	a.windows = a.cat.Windows()
-	debugf("merge card %q into %q on %s", source.title(), target, d.mon.Device)
+	if debugOn {
+		debugf("merge card %q into %q on %s", source.title(), target, d.mon.Device)
+	}
 	a.arrange(d, a.groupsOf(d), time.Now())
 	// The first post-merge paint resolves each destination from the actual
 	// layout box passed to card(), not the previous frame's cached layout.
@@ -793,7 +795,9 @@ func (a *App) reorder(d *display, s *set, at int) {
 	if s == nil {
 		return
 	}
-	debugf("reorder %q to slot %d on %s", s.title(), at, d.mon.Device)
+	if debugOn {
+		debugf("reorder %q to slot %d on %s", s.title(), at, d.mon.Device)
+	}
 	now := time.Now()
 	d.model.Move(s.key, at)
 	a.arrange(d, a.groupsOf(d), now)
@@ -822,7 +826,9 @@ func (a *App) moveSet(to *display, s *set, at int, drop winapi.Rect) {
 	if len(apps) == 0 {
 		return
 	}
-	debugf("move %v from %s to %s, slot %d", apps, from.mon.Device, to.mon.Device, at)
+	if debugOn {
+		debugf("move %v from %s to %s, slot %d", apps, from.mon.Device, to.mon.Device, at)
+	}
 	src, dst := from.mon.Work, to.mon.Work
 	there := a.heading(to)
 	var show []winapi.HWND

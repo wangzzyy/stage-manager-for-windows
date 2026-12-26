@@ -651,12 +651,19 @@ func (s *strip) cardDrawOrder(order []int) []int {
 	}
 
 	s.drawOrder = s.drawOrder[:0]
-	hoverIndex, heldIndex := -1, -1
+	hoverIndex, heldIndex, animatingIndex := -1, -1, -1
 	for _, i := range order {
 		if i < 0 || i >= len(s.d.sets) {
 			continue
 		}
 		key := s.d.sets[i].key
+		if st := s.d.cards[key]; st != nil && st.externalAnimating {
+			// A window being shrunk into this card can extend well beyond its
+			// slot. Keep the whole animation above neighbouring cards instead
+			// of letting their independently animated layers interleave it.
+			animatingIndex = i
+			continue
+		}
 		if key == hoverKey {
 			hoverIndex = i
 			continue
@@ -698,6 +705,12 @@ func (s *strip) cardDrawOrder(order []int) []int {
 	}
 	if heldIndex >= 0 && heldIndex != hoverIndex {
 		s.drawOrder = append(s.drawOrder, heldIndex)
+	}
+	// The external window-to-card shrink is a temporary foreground layer.
+	// It takes precedence over ordinary hover/held-card ordering until its
+	// final animation frame has been presented.
+	if animatingIndex >= 0 {
+		s.drawOrder = append(s.drawOrder, animatingIndex)
 	}
 	return s.drawOrder
 }

@@ -40,7 +40,9 @@ func (a *App) refreshCardThumbnailSource(h winapi.HWND) bool {
 	window, frame := winapi.WindowRect(h), winapi.FrameBounds(h)
 	source, ok := cardThumbnailSourceBounds(frame, window)
 	if !ok {
-		debugf("card thumbnail refresh: invalid source bounds hwnd=%x window=%+v frame=%+v", h, window, frame)
+		if debugOn {
+			debugf("card thumbnail refresh: invalid source bounds hwnd=%x window=%+v frame=%+v", h, window, frame)
+		}
 		return false
 	}
 	found := false
@@ -56,10 +58,14 @@ func (a *App) refreshCardThumbnailSource(h winapi.HWND) bool {
 			found = true
 			if th.t.Refresh(th.dest, source, th.op, th.visible) {
 				th.src = source
-				debugf("card thumbnail refresh: hwnd=%x card=%q window=%+v frame=%+v source=%+v visible=%v",
+				if debugOn {
+					debugf("card thumbnail refresh: hwnd=%x card=%q window=%+v frame=%+v source=%+v visible=%v",
 					h, key, window, frame, source, th.visible)
+				}
 			} else {
-				debugf("card thumbnail refresh: DwmUpdateThumbnailProperties failed hwnd=%x card=%q", h, key)
+				if debugOn {
+					debugf("card thumbnail refresh: DwmUpdateThumbnailProperties failed hwnd=%x card=%q", h, key)
+				}
 			}
 		}
 	}
@@ -68,7 +74,9 @@ func (a *App) refreshCardThumbnailSource(h winapi.HWND) bool {
 		// first card paint creates it after the flight layer releases the card.
 		// The caller can retry once after that paint instead of treating this
 		// expected registration gap as a failed refresh.
-		debugf("card thumbnail refresh: no existing registration yet hwnd=%x", h)
+		if debugOn {
+			debugf("card thumbnail refresh: no existing registration yet hwnd=%x", h)
+		}
 	}
 	return found
 }
@@ -274,7 +282,9 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 	thumbs := oldThumbs
 	replacingStack := false
 	if orderChanged {
-		debugf("card thumbnail order changed: card=%q old=%x new=%x", g.key, oldOrder, order)
+		if debugOn {
+			debugf("card thumbnail order changed: card=%q old=%x new=%x", g.key, oldOrder, order)
+		}
 		replacement, ok := prepareCardThumbnailStack(order,
 			func(h winapi.HWND) (winapi.Thumbnail, bool) { return winapi.RegisterThumbnail(host, h) },
 			func(t winapi.Thumbnail) { t.Unregister() })
@@ -284,7 +294,9 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		} else {
 			// Keep the old, visible stack intact. The next paint retries the
 			// replacement because cardOrder is deliberately left unchanged.
-			debugf("card thumbnail rebuild deferred: card=%q; retaining old stack", g.key)
+			if debugOn {
+				debugf("card thumbnail rebuild deferred: card=%q; retaining old stack", g.key)
+			}
 		}
 	}
 	if thumbs == nil {
@@ -315,12 +327,16 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 		if th == nil {
 			t, ok := winapi.RegisterThumbnail(host, h)
 			if !ok {
-				debugf("card thumbnail register: DwmRegisterThumbnail failed hwnd=%x card=%q host=%x", h, g.key, host)
+				if debugOn {
+					debugf("card thumbnail register: DwmRegisterThumbnail failed hwnd=%x card=%q host=%x", h, g.key, host)
+				}
 				continue
 			}
 			th = &lineThumb{t: t}
 			thumbs[h] = th
-			debugf("card thumbnail register: created hwnd=%x card=%q host=%x", h, g.key, host)
+			if debugOn {
+				debugf("card thumbnail register: created hwnd=%x card=%q host=%x", h, g.key, host)
+			}
 		}
 		frame, window := winapi.FrameBounds(h), winapi.WindowRect(h)
 		if frame.Empty() || window.Empty() || stack[i].W <= 0 || stack[i].H <= 0 {
@@ -390,7 +406,9 @@ func (s *strip) showCardThumbnails(g *set, stack []ui.Rect, card ui.Rect, origin
 // remain visible while the merge is being committed and reflowed.
 func (s *strip) dropCardThumbnails(key string) {
 	if len(s.line.cards[key]) > 0 {
-		debugf("card thumbnail drop: card=%q count=%d", key, len(s.line.cards[key]))
+		if debugOn {
+			debugf("card thumbnail drop: card=%q count=%d", key, len(s.line.cards[key]))
+		}
 	}
 	for _, th := range s.line.cards[key] {
 		th.t.Unregister()
@@ -450,7 +468,9 @@ func (s *strip) keepCardThumbnails(sets []*set) {
 		if hasLiveWindow {
 			continue
 		}
-		debugf("card thumbnail prune: card=%q count=%d", key, len(thumbs))
+		if debugOn {
+			debugf("card thumbnail prune: card=%q count=%d", key, len(thumbs))
+		}
 		for _, th := range thumbs {
 			th.t.Unregister()
 		}

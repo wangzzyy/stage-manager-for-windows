@@ -211,7 +211,10 @@ func timed(fn func()) func() {
 // tookLong logs a task on the main thread begun at start, named by what,
 // should it have held the thread up for longer than slowTask.
 func tookLong(start time.Time, what func() string) {
-	if el := time.Since(start); debugOn && el > slowTask {
+	if !debugOn {
+		return
+	}
+	if el := time.Since(start); el > slowTask {
 		debugf("main thread: %s took %v", what(), el.Round(100*time.Microsecond))
 	}
 }

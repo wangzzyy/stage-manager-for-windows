@@ -229,7 +229,9 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 	full = full || m.full
 	light, shoot := m.light, m.shoot
 	if shoot == nil { shoot = winapi.Capture }
-	debugf("capture %x full=%v", hs, full)
+	if debugOn {
+		debugf("capture %x full=%v", hs, full)
+	}
 	var mu sync.Mutex
 	var got []shot
 	var wg sync.WaitGroup

@@ -261,7 +261,9 @@ func (s *strip) lineTile(c *ui.Context, w catalog.Window, name string, i, n int,
 		return newSet([]*group{{app: a.groupKey(w), windows: []catalog.Window{w}}})
 	}
 	if el.Clicked() {
-		debugf("lineup: %x %q clicked", w.HWND, title)
+		if debugOn {
+			debugf("lineup: %x %q clicked", w.HWND, title)
+		}
 		a.request(actFront, d, one())
 	}
 	el.ContextMenu(func(m *ui.Menu) {
@@ -406,7 +408,9 @@ func (s *strip) placeThumbs(want map[winapi.HWND]thumbAt, dx float32) {
 			}
 			t, ok := winapi.RegisterThumbnail(s.hwnd, h)
 			if !ok {
-				debugf("lineup: no thumbnail of %x", h)
+				if debugOn {
+					debugf("lineup: no thumbnail of %x", h)
+				}
 				s.line.failed[h] = true
 				continue
 			}
@@ -528,7 +532,9 @@ func (s *strip) sampleTints() {
 				}
 			}
 			if changed {
-				debugf("lineup %s: tints %d", s.d.mon.Device, len(s.line.tints))
+				if debugOn {
+					debugf("lineup %s: tints %d", s.d.mon.Device, len(s.line.tints))
+				}
 			}
 			// Again, for those due, or the wake for the next.
 			s.win.Invalidate()

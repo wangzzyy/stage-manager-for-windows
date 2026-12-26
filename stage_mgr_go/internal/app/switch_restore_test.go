@@ -217,6 +217,27 @@ func TestMergedCardWindowOrderMatchesSavedSourceThenTargetOrder(t *testing.T) {
 }
 
 
+
+func TestSortWindowsByCardZOrderKeepsDraggedSourceAboveMergeTarget(t *testing.T) {
+	const (
+		source winapi.HWND = 101
+		target winapi.HWND = 202
+	)
+	// The live snapshot predates the merge and puts the target first.
+	// The merge transaction's card order must take precedence when arrange
+	// rebuilds the merged card after parking/re-enumeration.
+	windows := []catalog.Window{
+		{HWND: target, Z: 0},
+		{HWND: source, Z: 1},
+	}
+	live := map[winapi.HWND]int{target: 0, source: 1}
+	merged := map[winapi.HWND]int{source: 0, target: 1}
+	sortWindowsByCardZOrder(windows, live, merged)
+	if len(windows) != 2 || windows[0].HWND != source || windows[1].HWND != target {
+		t.Fatalf("merged card order = %v, want source %x above target %x", hwnds(windows), source, target)
+	}
+}
+
 func TestSnapAssistCandidateMatchesOnlyChangedGeometryWithinLifetime(t *testing.T) {
 	now := time.Unix(100, 0)
 	home := winapi.Rect{Left: 100, Top: 100, Right: 900, Bottom: 700}

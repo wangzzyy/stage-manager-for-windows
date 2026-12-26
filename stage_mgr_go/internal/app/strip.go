@@ -404,6 +404,18 @@ func (s *strip) placeThumbOverlay() {
 	if s.thumbHWND == 0 || s.hwnd == 0 {
 		return
 	}
+	// During a window-to-card landing, keep the transparent icon sibling
+	// immediately below the full-display flight layer. Pointer polling can
+	// otherwise reinsert the sibling relative to the strip while the flight
+	// HWND is independently being raised, briefly putting icons/cards over
+	// the shrinking window image.
+	if s.a != nil && s.a.flights != nil && s.d != nil {
+		if l := s.a.flights.layers[s.d.mon.Device]; l != nil && l.landing != nil && l.hwnd != 0 {
+			r := s.rect
+			winapi.SetWindowPos(s.thumbHWND, l.hwnd, r.Left, r.Top, r.W(), r.H(), winapi.SwpNoActivate)
+			return
+		}
+	}
 	prev := winapi.PreviousWindow(s.hwnd)
 	// Most frames already have the intended order. Avoid a native
 	// SetWindowPos when the transparent icon surface is in place.

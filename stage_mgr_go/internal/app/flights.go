@@ -846,7 +846,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 		if fl.still != nil {
 			stillW, stillH = fl.still.Size()
 		}
-		debugf("flight plan index=%d hwnd=%x still=%v still_size=%dx%d from=%+v to=%+v from_op=%.3f to_op=%.3f fade_out=%v fade_in=%v holds_shadow=%v casts=%v lands=%v", i, fl.hwnd, fl.still != nil, stillW, stillH, fl.from, fl.to, fl.fromOp, fl.toOp, fl.fadeOut, fl.fadeIn, fl.holdsShadow, fl.casts, fl.lands)
+		if debugOn {
+			debugf("flight plan index=%d hwnd=%x still=%v still_size=%dx%d from=%+v to=%+v from_op=%.3f to_op=%.3f fade_out=%v fade_in=%v holds_shadow=%v casts=%v lands=%v", i, fl.hwnd, fl.still != nil, stillW, stillH, fl.from, fl.to, fl.fromOp, fl.toOp, fl.fadeOut, fl.fadeIn, fl.holdsShadow, fl.casts, fl.lands)
+		}
 	}
 	if len(list) == 0 || mygo.Theme.Preferences().ReduceMotion {
 		d.dropPoses = nil
@@ -899,7 +901,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 			zorder = append(zorder, fmt.Sprintf("%d:%x:%s:%08x:%q", j, h, tracked[h], winapi.ExStyle(h), winapi.Title(h)))
 		}
 	}
-	debugf("flight z-order foreground=%x layer=%x under=%x windows=%v", winapi.Foreground(), l.hwnd, l.uhwnd, zorder)
+	if debugOn {
+		debugf("flight z-order foreground=%x layer=%x under=%x windows=%v", winapi.Foreground(), l.hwnd, l.uhwnd, zorder)
+	}
 	l.release()
 	sw.lap("order layer")
 	for i := range list {
@@ -996,7 +1000,9 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	// Should the layer not draw, the windows still change places.
 	after(takeOffDelay+t.span+flightTimeout, func() {
 		if l.trip==t && t.phase!=tripDone && t.phase!=tripStopped {
-			debugf("flights: timed out, phase=%s",t.phase)
+			if debugOn {
+				debugf("flights: timed out, phase=%s",t.phase)
+			}
 			t.takeOff()
 			t.land()
 		}
@@ -1131,7 +1137,9 @@ func (f *flights) dragIntoCard(d *display, w catalog.Window, from pose, handoff 
 	}
 	st := f.a.media.still(w.HWND)
 	if st == nil || st.fly == nil {
-		debugf("drag into card: no captured still for %v", w.HWND)
+		if debugOn {
+			debugf("drag into card: no captured still for %v", w.HWND)
+		}
 		return false
 	}
 	l := f.show(d)
@@ -1474,8 +1482,10 @@ func (l *layer) view(c *ui.Context) {
 				if fl.still != nil {
 					w, h = fl.still.Size()
 				}
-				debugf("flight draw hwnd=%v draw_order=%d milestone=%.2f progress=%.3f at={x:%.1f y:%.1f w:%.1f h:%.1f} opacity=%.3f fade_in=%v fade_out=%v still_size=%dx%d",
+				if debugOn {
+					debugf("flight draw hwnd=%v draw_order=%d milestone=%.2f progress=%.3f at={x:%.1f y:%.1f w:%.1f h:%.1f} opacity=%.3f fade_in=%v fade_out=%v still_size=%dx%d",
 					fl.hwnd, i, milestone, p, shown.at.x, shown.at.y, shown.at.w, shown.at.h, shown.op, fl.fadeIn, fl.fadeOut, w, h)
+				}
 				fl.traceStep++
 			}
 		}

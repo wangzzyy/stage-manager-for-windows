@@ -331,7 +331,9 @@ func Start(o Options) *App {
 		a.shutdown()
 	})
 	mygo.App.OnQuit(func() {
-		debugf("app lifecycle: OnQuit")
+		if debugOn {
+			debugf("app lifecycle: OnQuit")
+		}
 		a.shutdown()
 	})
 	// Let app bars take their room, and Windows re-maximize windows into
@@ -640,8 +642,10 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 			}
 		}
 	}
-	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parking_home=%v physically_parked=%v",
+	if debugOn {
+		debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parking_home=%v physically_parked=%v",
 		h, snapshot.mode, snapshot.frame, snapshot.home, hasParkingHome, physicallyParked)
+	}
 	return true
 }
 
@@ -1081,13 +1085,17 @@ func (a *App) rescueLost(now time.Time) {
 		since, ok := a.lost[h]
 		if !ok {
 			since = now
-			debugf("lost %x %q at %v, unparked", h, w.Title, w.Frame)
+			if debugOn {
+				debugf("lost %x %q at %v, unparked", h, w.Title, w.Frame)
+			}
 		}
 		if now.Sub(since) < lostGrace {
 			lost[h] = since
 			continue
 		}
-		debugf("lost %x %q off every display", h, w.Title)
+		if debugOn {
+			debugf("lost %x %q off every display", h, w.Title)
+		}
 		bringOnScreen(h, w.Frame)
 	}
 	a.lost = lost
@@ -1098,7 +1106,9 @@ func (a *App) rescueLost(now time.Time) {
 // borders around it.
 func bringOnScreen(h winapi.HWND, frame winapi.Rect) bool {
 	to, r := winapi.FitOnScreen(frame), winapi.WindowRect(h)
-	debugf("rescue %x from %v to %v", h, frame, to)
+	if debugOn {
+		debugf("rescue %x from %v to %v", h, frame, to)
+	}
 	return winapi.MoveAsync(h, winapi.Point{X:r.Left+to.Left-frame.Left,Y:r.Top+to.Top-frame.Top})
 }
 
@@ -1294,7 +1304,9 @@ func (a *App) refresh() {
 			for _, w := range g.windows { a.media.icon(w) }
 		}
 		d.covered = a.coveredForDisplay(d, windowsByDisplay[d])
-		debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
+		if debugOn {
+			debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
+		}
 	}
 	a.syncCalm()
 	a.syncCBT()
@@ -1339,7 +1351,9 @@ func (a *App) refill() {
 		if i >= 0 && a.displayOf(a.windows[i]) == d {
 			continue
 		}
-		debugf("refill %s with %v, activate=%v", d.mon.Device, prev, i < 0)
+		if debugOn {
+			debugf("refill %s with %v, activate=%v", d.mon.Device, prev, i < 0)
+		}
 		a.switchStage(d, prev, 0, i < 0, false)
 		return
 	}
@@ -1564,7 +1578,9 @@ func (a *App) applySettings(s settings.Settings) {
 		log.Println("stagebar: saving settings:", err)
 	}
 	if old.HideInactive && !s.HideInactive {
-		debugf("parking restore-all reason=settings HideInactive true->false")
+		if debugOn {
+			debugf("parking restore-all reason=settings HideInactive true->false")
+		}
 		a.park.RestoreAll()
 	}
 	// Group identities are reconciled in place on the next refresh.
@@ -1702,7 +1718,9 @@ const quitSettle = 600 * time.Millisecond
 // as the app quits and as the session ends, and only once; MyGo closes
 // the strips' windows itself.
 func (a *App) shutdown() {
-	debugf("app shutdown requested quitting=%v", a.quitting)
+	if debugOn {
+		debugf("app shutdown requested quitting=%v", a.quitting)
+	}
 	if a.quitting {
 		return
 	}
@@ -1721,7 +1739,9 @@ func (a *App) shutdown() {
 		close(a.stopPoll)
 	}
 	a.syncWinTab()
-	debugf("parking restore-all reason=app shutdown")
+	if debugOn {
+		debugf("parking restore-all reason=app shutdown")
+	}
 	a.park.Close()
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.

@@ -68,7 +68,10 @@ func (s *strip) frost(r winapi.Rect) {
 	s.glass.seq++
 	seq := s.glass.seq
 	go func() {
-		t0 := time.Now()
+		var t0 time.Time
+		if debugOn {
+			t0 = time.Now()
+		}
 		raw := winapi.CaptureScreen(c)
 		if blank(raw) {
 			// The screen is locked: there is nothing to blur.
@@ -78,12 +81,17 @@ func (s *strip) frost(r winapi.Rect) {
 		if raw != nil {
 			img = frostImage(raw, at, sigma)
 		}
-		took := time.Since(t0)
+		var took time.Duration
+		if debugOn {
+			took = time.Since(t0)
+		}
 		post(func() {
 			if seq != s.glass.seq {
 				return
 			}
-			debugf("glass %s: %v at %+v, sigma %.1f, %v", s.d.mon.Device, c, at, sigma, took)
+			if debugOn {
+				debugf("glass %s: %v at %+v, sigma %.1f, %v", s.d.mon.Device, c, at, sigma, took)
+			}
 			s.glass.raw, s.glass.at = raw, at
 			s.glass.bmp = nil
 			if img != nil {

@@ -206,9 +206,11 @@ func newStrip(a *App, d *display) *strip {
 						return
 					}
 					taskbarTop, ok := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle))
-					debugf("taskbar location settled strip=%s observed=%s cursor={%d,%d} foreground=%x top=%d found=%v stripRect=%+v shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v topmost=%v",
+					if debugOn {
+						debugf("taskbar location settled strip=%s observed=%s cursor={%d,%d} foreground=%x top=%d found=%v stripRect=%+v shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v topmost=%v",
 						s.d.mon.Device, observedAt.Format("15:04:05.000000"), cur.X, cur.Y, fg,
 						taskbarTop, ok, s.rect, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.zOrderTopmost)
+					}
 					if ok && s.rect.Bottom != taskbarTop {
 						s.animateTaskbarPosition()
 					}
@@ -287,7 +289,9 @@ func (s *strip) place() {
 		}
 	}
 	s.rect, s.placed = r, right
-	debugf("strip %s placed %+v scale=%.2f shown=%v", s.d.mon.Device, r, s.scale, s.shown)
+	if debugOn {
+		debugf("strip %s placed %+v scale=%.2f shown=%v", s.d.mon.Device, r, s.scale, s.shown)
+	}
 	if s.shown && !s.visible {
 		s.win.ShowInactive()
 		s.thumbWin.ShowInactive()
@@ -552,8 +556,10 @@ func (s *strip) syncZOrder() {
 	}
 	s.zOrderKnown, s.zOrderTopmost = true, topmost
 	cur := winapi.Cursor()
-	debugf("strip %s z-order topmost=%v cursor={%d,%d} shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v away=%v covered=%v",
+	if debugOn {
+		debugf("strip %s z-order topmost=%v cursor={%d,%d} shown=%v visible=%v switching=%v edgeReveal=%v edgeRaise=%v away=%v covered=%v",
 		s.d.mon.Device, topmost, cur.X, cur.Y, s.shown, s.visible, s.switching, s.edgeReveal, s.edgeRaise, s.away, s.d.covered)
+	}
 	z := winapi.HwndBottom
 	if topmost {
 		z = winapi.HwndTopmost
@@ -670,7 +676,9 @@ func (s *strip) message(msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 	if msg == taskbarCreated && taskbarCreated != 0 {
 		// Explorer restarted. The strip window is unowned, so it hears the
 		// broadcast even while a floating strip is hidden.
-		debugf("strip %s: Explorer restarted, reserving the band again", s.d.mon.Device)
+		if debugOn {
+			debugf("strip %s: Explorer restarted, reserving the band again", s.d.mon.Device)
+		}
 		s.bar.Forget()
 		s.fullScreen = false
 		post(func() {
@@ -850,7 +858,9 @@ func (s *strip) updateGameFullscreen() {
 	wasSuppressed := s.gameSuppressed
 	if game {
 		if !wasSuppressed && !s.gameSuppressPending {
-			debugf("strip %s: starting sidebar slide-out for fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
+			if debugOn {
+				debugf("strip %s: starting sidebar slide-out for fullscreen game foreground=%x candidate=%x pid=%d", s.d.mon.Device, fg, candidate, pid)
+			}
 			s.gameSuppressPending = true
 			// Reuse the renderer-owned slide-out lifecycle. Keep the strip
 			// topmost until view() confirms that its final frame has settled.
@@ -883,8 +893,10 @@ func gameFullscreenRestoreShown(mode settings.Mode) bool {
 // because poll() deliberately stops advancing them while the game owns the
 // display.
 func (s *strip) restoreAfterGameFullscreen(foreground, candidate winapi.HWND, pid uint32) {
-	debugf("strip %s: restoring sidebar after fullscreen game foreground=%x candidate=%x pid=%d mode=%v",
+	if debugOn {
+		debugf("strip %s: restoring sidebar after fullscreen game foreground=%x candidate=%x pid=%d mode=%v",
 		s.d.mon.Device, foreground, candidate, pid, s.a.settings.Mode)
+	}
 
 	shown := gameFullscreenRestoreShown(s.a.settings.Mode)
 	s.shown = shown
@@ -1009,7 +1021,9 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 			// crosses it on its way there: it has to rest a moment.
 			if s.edgeSince.IsZero() {
 				s.edgeSince = now
-				debugf("strip %s: pointer at the edge, hard=%v", s.d.mon.Device, s.hardEdge(cur))
+				if debugOn {
+					debugf("strip %s: pointer at the edge, hard=%v", s.d.mon.Device, s.hardEdge(cur))
+				}
 			}
 			if s.hardEdge(cur) || now.Sub(s.edgeSince) > 250*time.Millisecond {
 				s.lastInside = now
@@ -1070,8 +1084,10 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		s.wasFullyCovered = fullyCovered
 		if edgeWake {
-			debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v",
+			if debugOn {
+				debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v",
 				s.d.mon.Device, cur.X, cur.Y, s.hardEdge(cur), pointerFast, winapi.Foreground(), s.switching)
+			}
 			s.revealFast = pointerFast
 			// Reaching the screen edge is an explicit request to reveal the
 			// sidebar again after an overview has lowered it.
@@ -1158,7 +1174,9 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 				}
 				s.gameSuppressPending = false
 				s.gameSuppressed = true
-				debugf("strip %s: fullscreen-game slide-out complete; hiding sidebar", s.d.mon.Device)
+				if debugOn {
+					debugf("strip %s: fullscreen-game slide-out complete; hiding sidebar", s.d.mon.Device)
+				}
 			}
 			s.win.Hide()
 			s.thumbWin.Hide()
@@ -1360,7 +1378,9 @@ func (s *strip) setShown(v bool) {
 	}
 	s.shown = v
 	s.slideOutLocked = !v
-	debugf("strip %s shown=%v groups=%d covered=%v", s.d.mon.Device, v, len(s.d.sets), s.d.covered)
+	if debugOn {
+		debugf("strip %s shown=%v groups=%d covered=%v", s.d.mon.Device, v, len(s.d.sets), s.d.covered)
+	}
 	if v && !s.visible {
 		// A hidden native window can lose its animation channel while it is
 		// not presenting frames. Prime it off-screen on the first frame after
@@ -1387,7 +1407,9 @@ func (s *strip) setClickThrough(v bool) {
 		return
 	}
 	s.clickThrough = v
-	debugf("strip %s clickThrough=%v hits=%v", s.d.mon.Device, v, s.hits)
+	if debugOn {
+		debugf("strip %s clickThrough=%v hits=%v", s.d.mon.Device, v, s.hits)
+	}
 	if v {
 		winapi.SetExStyleBits(s.hwnd, winapi.WsExTransparent, 0)
 	} else {

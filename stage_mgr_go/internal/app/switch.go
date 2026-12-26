@@ -29,16 +29,18 @@ func (a *App) switchStage(d *display, next []string, focus winapi.HWND, activate
 func (a *App) start(r *switchRequest) {
 	d, next, focus, activate, followed := r.d, r.next, r.focus, r.activate, r.followed
 	if d != nil {
-		var runningNext, previousQueued []string
-		if a.running != nil && a.running.d == d {
-			runningNext = slices.Clone(a.running.next)
+		if debugOn {
+			var runningNext, previousQueued []string
+			if a.running != nil && a.running.d == d {
+				runningNext = slices.Clone(a.running.next)
+			}
+			if previous := a.queued[d]; previous != nil {
+				previousQueued = slices.Clone(previous.next)
+			}
+			debugf("switch request begin id=%p display=%s next=%v focus=%x activate=%v followed=%v restore_handles=%v current_stage=%v heading=%v busy=%v running_id=%p running_next=%v previous_queued=%v",
+				r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
+				d.model.Stage(), a.busy, a.running, runningNext, previousQueued)
 		}
-		if previous := a.queued[d]; previous != nil {
-			previousQueued = slices.Clone(previous.next)
-		}
-		debugf("switch request begin id=%p display=%s next=%v focus=%x activate=%v followed=%v restore_handles=%v current_stage=%v heading=%v busy=%v running_id=%p running_next=%v previous_queued=%v",
-			r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
-			d.model.Stage(), a.heading(d), a.busy, a.running, runningNext, previousQueued)
 	}
 	if !a.live(d) {
 		debugf("switch request ignored id=%p: display is not managed", r)
@@ -409,33 +411,42 @@ func (h *handover) takeOff() {
 		if h.activate && h.focus != 0 && w.HWND == foregroundRoot {
 			h.deferredPark = append(h.deferredPark, w)
 			h.suppressDeferredForeground(w.HWND)
-			var layer winapi.HWND
-			if h.a.flights != nil {
-				if l := h.a.flights.layers[h.d.mon.Device]; l != nil {
-					layer = l.hwnd
+			if debugOn {
+				var layer winapi.HWND
+				if h.a.flights != nil {
+					if l := h.a.flights.layers[h.d.mon.Device]; l != nil {
+						layer = l.hwnd
+					}
 				}
+				var order []string
+				winapi.EnumWindows(func(hwnd winapi.HWND) bool {
+					order = append(order, fmt.Sprintf("%x:%08x:%q", hwnd, winapi.ExStyle(hwnd), winapi.Title(hwnd)))
+					return len(order) < 16
+				})
+				debugf("stage park deferred foreground hwnd=%x focus=%x exstyle=%08x previous=%x previous_exstyle=%08x layer=%x layer_previous=%x zorder_top=%v",
+					w.HWND, h.focus, winapi.ExStyle(w.HWND), winapi.PreviousWindow(w.HWND),
+					winapi.ExStyle(winapi.PreviousWindow(w.HWND)), layer, winapi.PreviousWindow(layer), order)
 			}
-			var order []string
-			winapi.EnumWindows(func(hwnd winapi.HWND) bool {
-				order = append(order, fmt.Sprintf("%x:%08x:%q", hwnd, winapi.ExStyle(hwnd), winapi.Title(hwnd)))
-				return len(order) < 16
-			})
-			debugf("stage park deferred foreground hwnd=%x focus=%x exstyle=%08x previous=%x previous_exstyle=%08x layer=%x layer_previous=%x zorder_top=%v",
-				w.HWND, h.focus, winapi.ExStyle(w.HWND), winapi.PreviousWindow(w.HWND),
-				winapi.ExStyle(winapi.PreviousWindow(w.HWND)), layer, winapi.PreviousWindow(layer), order)
 			continue
 		}
-		before := winapi.WindowRect(w.HWND)
-		cursor := winapi.Cursor()
-		foreground := winapi.Foreground()
+		var before winapi.Rect
+		var cursor winapi.Point
+		var foreground winapi.HWND
+		if debugOn {
+			before = winapi.WindowRect(w.HWND)
+			cursor = winapi.Cursor()
+			foreground = winapi.Foreground()
+		}
 		immediate := false
 		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
 			immediate = true
 		}
 		parked := h.a.parkWindow(w.HWND, immediate)
-		taskbarTop, hasTaskbar := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
-		debugf("stage park request hwnd=%x title=%q immediate=%v parked=%v before=%+v after=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
-			w.HWND, w.Title, immediate, parked, before, winapi.WindowRect(w.HWND), cursor, foreground, taskbarTop, hasTaskbar)
+		if debugOn {
+			taskbarTop, hasTaskbar := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
+			debugf("stage park request hwnd=%x title=%q immediate=%v parked=%v before=%+v after=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
+				w.HWND, w.Title, immediate, parked, before, winapi.WindowRect(w.HWND), cursor, foreground, taskbarTop, hasTaskbar)
+		}
 		// Edge parking uses SWP_ASYNCWINDOWPOS. Sample after the target GUI
 		// thread has had time to process it, and correlate any Shell/taskbar
 		// foreground transition with the pointer and the actual parked frame.
@@ -954,7 +965,9 @@ func (a *App) captureStageZOrder(d *display) {
 		}
 		d.zOrder[w.HWND] = w.Z
 		live[w.HWND] = w.Z
-		captured = append(captured, w)
+		if debugOn {
+			captured = append(captured, w)
+		}
 	}
 	refreshCardZOrderFromLive(d, live)
 	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))

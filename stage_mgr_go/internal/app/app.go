@@ -325,7 +325,9 @@ func Start(o Options) *App {
 	// Quitting closes every window, which the strips only allow once
 	// shutdown has begun; it puts every window back first.
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
-		debugf("app lifecycle: OnBeforeQuit")
+		if debugOn {
+			debugf("app lifecycle: OnBeforeQuit")
+		}
 		a.shutdown()
 	})
 	mygo.App.OnQuit(func() {

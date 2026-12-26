@@ -1270,7 +1270,6 @@ func (l *layer) view(c *ui.Context) {
 		d, st := landing.d, landing.d.card(landing.key)
 		if d.strip != nil && d.strip.scale > 0 && st.box.W > 0 && st.box.H > 0 {
 			if landing.started.IsZero() {
-				logWindowDragState("flight/first-overlay-frame", landing.hwnd, c.Now(), nil)
 				// The native move loop keeps moving the real HWND while the
 				// window-specific screenshot is captured. Sample its frame
 				// only when the first overlay frame is actually built; using
@@ -1364,7 +1363,6 @@ func (l *layer) view(c *ui.Context) {
 								}
 								return
 							}
-							logWindowDragState("flight/handoff-committed", landing.hwnd, time.Now(), nil)
 							// Start the 720 ms shrink only after the real HWND is
 							// safely parked and the handoff callback has completed.
 							landing.started = time.Now()
@@ -1383,7 +1381,6 @@ func (l *layer) view(c *ui.Context) {
 			} else if st.externalLayer {
 				// Reveal the real card and request its next frame. It will
 				// acknowledge from post() after building that visible frame.
-				logWindowDragState("flight/reveal-real-card", landing.hwnd, time.Now(), nil)
 				st.externalLayer = false
 				st.externalPresented = false
 				d.strip.win.Invalidate()

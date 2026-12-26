@@ -314,29 +314,28 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 	a.captureStageZOrder(d)
 	debugf("%q prepared for legacy ordinary-window card handoff", w.Title)
 	handoff := func(done func(bool)) {
-		if a.handoffHidden == nil {
-			a.handoffHidden = make(map[winapi.HWND]time.Time)
+		// Keep the native HWND continuously visible to DWM. SW_HIDE/SW_SHOW
+		// around the drag-loop cancellation can invalidate the compositor's
+		// cached surface; Task View and Alt+Tab may then show a white preview
+		// for this parked window. The flight layer already covers the source
+		// before this callback runs, so cancel and park without hiding it.
+		liveWindow := winapi.WindowRect(w.HWND)
+		if cancelMove := a.drag != nil && a.drag.h == w.HWND; cancelMove {
+			if !winapi.CancelMoveSize(w.HWND) {
+				debugf("drag into card: could not end native move loop for %v; leaving real window untouched", w.HWND)
+				done(false)
+				return
+			}
+			if !liveWindow.Empty() {
+				if now := winapi.WindowRect(w.HWND); now != liveWindow {
+					winapi.Position(w.HWND, 0, liveWindow.Left, liveWindow.Top, 0, 0,
+						winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
+				}
+			}
 		}
-		a.handoffHidden[w.HWND] = time.Now().Add(2 * time.Second)
-		winapi.Hide(w.HWND)
-		if winapi.IsWindowVisible(w.HWND) {
-			winapi.Position(w.HWND, 0, 0, 0, 0, 0,
-				winapi.SwpHideWindow|winapi.SwpNoMove|winapi.SwpNoSize|winapi.SwpNoZOrder|winapi.SwpNoActivate)
-		}
-		if winapi.IsWindowVisible(w.HWND) {
-			winapi.ShowNoActivate(w.HWND)
-			debugf("drag into card: could not hide real window %v; aborting legacy handoff", w.HWND)
-			done(false)
-			return
-		}
-		winapi.DwmFlush()
 		parkFrom := winapi.WindowRect(w.HWND)
-		if !winapi.CancelMoveSize(w.HWND) {
-			winapi.ShowNoActivate(w.HWND)
-			winapi.DwmFlush()
-			debugf("drag into card: could not end native move loop for %v; restored real window", w.HWND)
-			done(false)
-			return
+		if parkFrom.Empty() {
+			parkFrom = liveWindow
 		}
 		parked := false
 		if a.settings.HideInactive {
@@ -351,8 +350,6 @@ func (a *App) sendDraggedToStripLegacy(d *display, w catalog.Window, next []stri
 		} else {
 			a.parkCardGroupSiblings(d, w)
 		}
-		winapi.ShowNoActivate(w.HWND)
-		winapi.DwmFlush()
 		if a.settings.HideInactive && !parked {
 			debugf("drag into card: could not park real window %v; restored it at its home", w.HWND)
 		}

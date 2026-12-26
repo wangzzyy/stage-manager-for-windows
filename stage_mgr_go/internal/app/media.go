@@ -202,7 +202,6 @@ func (m *media) captureActive(hs []winapi.HWND, full, preserveCard bool, timeout
 // captureAtHeight captures the full pre-drag frame at the snapshot's height,
 // even if Windows has already normalized the live HWND for its native drag.
 func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration) {
-	logWindowDragState(fmt.Sprintf("capture/pre-drag-request height=%d timeout=%s", height, timeout), h, time.Now(), nil)
 	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, height, winapi.Rect{})
 }
 
@@ -211,7 +210,6 @@ func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration
 // near-identical sampled pixels; transitional drag-restored frames and
 // actively repainting content are rejected rather than replacing a good still.
 func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout time.Duration, done func()) {
-	logWindowDragState(fmt.Sprintf("capture/maximized-request frame=%+v timeout=%s", frame, timeout), h, time.Now(), nil)
 	m.captureInternal([]winapi.HWND{h}, true, true, timeout, done, true, int(frame.H()), frame)
 }
 
@@ -350,7 +348,6 @@ func captureStableMaximizedFrame(h winapi.HWND, expected winapi.Rect, maxHeight 
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	logWindowDragState("capture/maximized-rejected-unstable", h, time.Now(), nil)
 	return nil
 }
 
@@ -374,7 +371,6 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		}
 		delete(m.pending, s.h)
 		if s.img == nil {
-			logWindowDragState("capture/result=nil", s.h, time.Now(), nil)
 			m.notifyReady(s.h)
 			continue
 		}

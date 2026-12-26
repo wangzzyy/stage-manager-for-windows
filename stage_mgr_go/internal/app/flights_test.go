@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo/ui"
 )
@@ -126,5 +127,49 @@ func TestFlightRefreshesLateStill(t *testing.T) {
 	}
 	if !fl.stillAt.Equal(later) || fl.still != laterBitmap {
 		t.Fatalf("late still binding = (%v, %p), want (%v, %p)", fl.stillAt, fl.still, later, laterBitmap)
+	}
+}
+
+func TestLayerHoldsCardHandoffOnlyForReturningFlightAfterLanding(t *testing.T) {
+	const hwnd = winapi.HWND(0x1234)
+	g := &set{windows: []catalog.Window{{HWND: hwnd}}}
+	l := &layer{trip: &trip{phase: tripFlying}, list: []flight{{hwnd: hwnd}}}
+	if l.holdsCardHandoff(g) {
+		t.Fatal("an in-flight card was treated as being in the landing overlap")
+	}
+	l.trip.phase = tripLanded
+	if !l.holdsCardHandoff(g) {
+		t.Fatal("a returning flight did not hold its card through the landing overlap")
+	}
+	if l.holdsCardHandoff(&set{windows: []catalog.Window{{HWND: hwnd + 1}}}) {
+		t.Fatal("a different card was held by this flight")
+	}
+	l.list[0].lands = true
+	if l.holdsCardHandoff(g) {
+		t.Fatal("a flight arriving on the stage held a strip card")
+	}
+	if (*layer)(nil).holdsCardHandoff(g) {
+		t.Fatal("a missing flight layer held a card")
+	}
+}
+
+func TestSwitchFlightCaptureHandlesRefreshesBothDirections(t *testing.T) {
+	departing := []catalog.Window{{HWND: 1}, {HWND: 2}}
+	arriving := []catalog.Window{{HWND: 3}, {HWND: 4}}
+	got := switchFlightCaptureHandles(departing, arriving, nil)
+	want := []winapi.HWND{1, 2, 3, 4}
+	if !slices.Equal(got, want) {
+		t.Fatalf("capture handles = %v, want %v", got, want)
+	}
+}
+
+func TestSwitchFlightCaptureHandlesKeepsAirborneBitmap(t *testing.T) {
+	departing := []catalog.Window{{HWND: 1}, {HWND: 2}}
+	arriving := []catalog.Window{{HWND: 2}, {HWND: 3}}
+	air := map[winapi.HWND]aloft{2: {}}
+	got := switchFlightCaptureHandles(departing, arriving, air)
+	want := []winapi.HWND{1, 3}
+	if !slices.Equal(got, want) {
+		t.Fatalf("capture handles = %v, want %v", got, want)
 	}
 }

@@ -627,6 +627,29 @@ func (o *ownShadow) release() {
 	}
 }
 
+// holdsCardHandoff reports whether a returning stage flight is still
+// covering this card during the brief landed-frame overlap. The strip must
+// keep the card at its resting pose until that overlay is retired; otherwise
+// a stationary pointer starts a second tilt animation underneath the flight.
+func (l *layer) holdsCardHandoff(g *set) bool {
+	if l == nil || l.trip == nil || l.trip.phase != tripLanded || g == nil {
+		return false
+	}
+	for _, fl := range l.list {
+		// lands marks flights arriving on the stage, not flights returning
+		// from the stage to their cards.
+		if fl.lands {
+			continue
+		}
+		for _, w := range g.windows {
+			if fl.hwnd == w.HWND {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // cardPoses returns where the given windows show in a display's strip, as
 // it is laid out now. Live poses are the cards as last drawn, turned and
 // lifted by the pointer over them; otherwise the cards at rest.

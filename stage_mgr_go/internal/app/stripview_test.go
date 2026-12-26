@@ -584,6 +584,27 @@ func TestCardDrawOrderKeepsHeldAndHoveredCardsOnTop(t *testing.T) {
 }
 
 
+func TestCardDrawOrderKeepsExternalLandingAnimationAboveNeighbours(t *testing.T) {
+	s, _, _ := testStrip(t)
+	s.d.cards["mail"].visualBox = ui.Rect{Y: 300, W: 100, H: 100}
+	s.d.cards["notes"].visualBox = ui.Rect{Y: 100, W: 100, H: 100}
+	s.d.cards["mail"].externalAnimating = true
+	s.d.cards["notes"].over = true
+
+	got := s.cardDrawOrder([]int{0, 1})
+	if !slices.Equal(got, []int{1, 0}) {
+		t.Fatalf("landing animation draw order = %v, want animated card last", got)
+	}
+
+	// Once the shrink has finished, ordinary visual-position and hover
+	// ordering resumes without leaving a permanent topmost card.
+	s.d.cards["mail"].externalAnimating = false
+	got = s.cardDrawOrder([]int{0, 1})
+	if !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("post-landing draw order = %v, want visual/hover order [0 1]", got)
+	}
+}
+
 func TestCardIconOverlayKeysAreUniquePerWindow(t *testing.T) {
 	first := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0x230af4)
 	second := cardIconOverlayKey("window:230af4", `E:\PROGRAM FILES\GPSOFTWARE\DIRECTORY OPUS\DOPUS.EXE`, 0xe0578)
@@ -626,3 +647,26 @@ func TestSplitWindowCard(t *testing.T) {
 	}
 }
 
+
+func TestCollectVisibleCardIconOverlaysReusesAndClearsMap(t *testing.T) {
+	visible := map[string]bool{"stale-card": true}
+	overlays := []cardIconOverlay{
+		{cardKey: "mail"},
+		{cardKey: "notes"},
+		{cardKey: "mail"},
+	}
+	got := collectVisibleCardIconOverlays(overlays, visible)
+	if len(got) != 2 || !got["mail"] || !got["notes"] {
+		t.Fatalf("visible overlay cards = %v, want mail and notes only", got)
+	}
+	if _, ok := got["stale-card"]; ok {
+		t.Fatalf("stale card survived map reuse: %v", got)
+	}
+	got = collectVisibleCardIconOverlays([]cardIconOverlay{{cardKey: "calendar"}}, got)
+	if len(got) != 1 || !got["calendar"] {
+		t.Fatalf("second frame membership = %v, want calendar only", got)
+	}
+	if _, ok := got["mail"]; ok {
+		t.Fatalf("previous frame membership survived: %v", got)
+	}
+}

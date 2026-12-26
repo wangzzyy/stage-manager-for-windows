@@ -19,3 +19,15 @@ func TestPreferExistingFlight(t *testing.T) {
 		t.Fatal("a missing incoming image must not trigger preservation")
 	}
 }
+
+func TestSwitchCaptureReplacesPreservedMaximizedFlight(t *testing.T) {
+	if keepExistingMaximizedFlight(true, true, 1920, 1042, 1169, 640) {
+		t.Fatal("an explicit switch capture must replace the old higher-resolution image")
+	}
+	if !keepExistingMaximizedFlight(true, false, 1920, 1042, 1169, 640) {
+		t.Fatal("a maintenance capture must retain the higher-resolution flight image")
+	}
+	if keepExistingMaximizedFlight(false, false, 1920, 1042, 1169, 640) {
+		t.Fatal("a non-maximized window must not use the maximized preservation rule")
+	}
+}

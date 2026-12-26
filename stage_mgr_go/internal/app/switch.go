@@ -227,55 +227,14 @@ func (a *App) start(r *switchRequest) {
 		d.mon.Device, next, hwnds(departing), hwnds(arriving), focus, activate, followed)
 	r.focus = focus
 	a.running = r
-	// Stills taken as the pointer came to the strip are fresh enough, and
-	// the windows in the air have theirs; the rest make do with what they
-	// have rather than hold the flights still, unless they have no still.
-	var hs []winapi.HWND
-	for _, w := range departing {
-		// An interrupted flight already owns the still it is showing.
-		// Keep it for the next flight rather than recapturing mid-animation.
-		if _, aloft := air[w.HWND]; aloft {
-			continue
-		}
-		if a.settings.DWMContinuousCorrection {
-			// Match the incoming-flight path: refresh every valid departing
-			// window before its still is used to fly into its card.
-			if winapi.IsWindow(w.HWND) {
-				// This is an explicit switch capture, not a background refresh:
-				// supersede any hover preview so the leaving flight uses the
-				// newest frame requested for the transition.
-				hs = append(hs, w.HWND)
-			}
-			continue
-		}
-		// Preserve the existing capture policy when continuous correction
-		// is disabled.
-		if st := a.media.still(w.HWND); st == nil || len(air) == 0 && (time.Since(st.at) > 2*time.Second || a.media.pending[w.HWND]) {
-			hs = append(hs, w.HWND)
-		}
-	}
+	// Capture every window that is about to fly, in either direction.
+	// A still taken on hover can be stale by the time the user clicks, and
+	// cards without a live preview may not have been captured recently at all.
+	// An interrupted flight is the exception: its currently presented bitmap
+	// is already the visual source, and recapturing it would break continuity.
+	hs := switchFlightCaptureHandles(departing, arriving, air)
 	sw.lap("sort")
 	sw.report("switch: starting")
-	// A card may have stayed under the pointer long enough to show a live
-	// DWM preview while its still remains deliberately preserved underneath.
-	// When that card is picked, refresh its still before cardPoses builds the
-	// incoming flight, so the animation starts from the image just captured,
-	// not the one from before the live preview appeared.
-	if a.settings.DWMContinuousCorrection {
-		for _, w := range arriving {
-			// An interrupted flight already owns the still it is showing.
-			// Keep using that image when the next switch takes over rather
-			// than recapturing it in the middle of the animation.
-			if _, aloft := air[w.HWND]; aloft {
-				continue
-			}
-			if winapi.IsWindow(w.HWND) {
-				// Supersede a still hover-preview capture if it is still
-				// pending; the newest capture must be the one used to fly.
-				hs = append(hs, w.HWND)
-			}
-		}
-	}
 	// A live-preview card needs its click-time still before the flight
 	// starts. Keep the bounded wait short: while a click-time capture is
 	// pending, every interrupted flight holds its last presented frame.
@@ -283,7 +242,7 @@ func (a *App) start(r *switchRequest) {
 	captureWait := 150 * time.Millisecond
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
-	a.media.capture(hs, false, false, captureWait, func() {
+	a.media.captureForSwitch(hs, captureWait, func() {
 		debugf("switch: captured %d in %v", len(hs), time.Since(t0))
 		sw := newStopwatch()
 		defer sw.report("switch: setting the flights off")
@@ -341,6 +300,27 @@ func (a *App) start(r *switchRequest) {
 		a.flights.runWithAir(d, departing, arriving, from, air, followed, below, hole, h.takeOff, h.land, h.stop, h.done)
 		sw.lap("flights")
 	})
+}
+
+// switchFlightCaptureHandles returns the unique HWNDs whose next flight
+// needs a fresh still. Airborne windows keep the exact bitmap already on
+// screen so an interrupted animation can reverse without changing images.
+func switchFlightCaptureHandles(departing, arriving []catalog.Window, air map[winapi.HWND]aloft) []winapi.HWND {
+	out := make([]winapi.HWND, 0, len(departing)+len(arriving))
+	seen := make(map[winapi.HWND]bool, cap(out))
+	for _, windows := range [][]catalog.Window{departing, arriving} {
+		for _, w := range windows {
+			if w.HWND == 0 || seen[w.HWND] {
+				continue
+			}
+			if _, airborne := air[w.HWND]; airborne {
+				continue
+			}
+			seen[w.HWND] = true
+			out = append(out, w.HWND)
+		}
+	}
+	return out
 }
 
 func hwnds(ws []catalog.Window) []string {
@@ -1310,9 +1290,10 @@ func (a *App) arrange(d *display, groups []*group, now time.Time) {
 			apps[i] = by[app]
 		}
 		s := newSet(apps)
-		// newSet's fallback sort uses catalog Z values. Replace that order
-		// with the stable live snapshot while these HWNDs are parked.
-		sortWindowsByCapturedZOrder(s.windows, d.zOrder)
+		// newSet's fallback sort uses catalog Z values. Reapply the
+		// card-local saved order after combining groups; the live snapshot
+		// may predate the merge and must not override its source-first order.
+		applyCardWindowOrder(s.windows, d.zOrder, d.cardZOrder)
 		// A strip that lists every stage has the stage's own set in it.
 		s.staged = d.model.OnStage(names[0])
 		d.sets = append(d.sets, s)

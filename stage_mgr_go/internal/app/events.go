@@ -110,13 +110,21 @@ func (t *minimizeTarget) observe(iconic bool) (restore, done bool) {
 func (a *App) onMinimizeStart(h winapi.HWND) {
 	// WH_CBT has already allowed Shift+minimize through. Suppress the
 	// asynchronous WinEvent path as well, or it would park the window anyway.
-	if a.cbtHook != nil && a.cbtHook.ConsumeNativeMinimize(catalog.RootOwner(h)) {
-		debugf("minimize %x: Shift held, keep native minimization", h)
-		return
+	var root winapi.HWND
+	hasRoot := false
+	if a.cbtHook != nil {
+		root = catalog.RootOwner(h)
+		hasRoot = true
+		if a.cbtHook.ConsumeNativeMinimize(root) {
+			debugf("minimize %x: Shift held, keep native minimization", h)
+			return
+		}
 	}
 	mode:=a.minimizeMode()
 	if !a.ready || mode==minimizeOff || a.park.IsParked(h) || a.minimizing[h]!=nil { return }
-	root:=catalog.RootOwner(h)
+	if !hasRoot {
+		root = catalog.RootOwner(h)
+	}
 	for _,w:=range a.windows {
 		if w.HWND!=root { continue }
 		if d:=a.stagedOn(w);d!=nil {
@@ -578,14 +586,18 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		a.startDrag(h)
 		return
 	case winapi.EventObjectCreate:
-		if winapi.Root(h) == h && winapi.IsWindow(h) {
+		// Root ownership is stable for this synchronous notification. Reuse
+		// the result for both top-level-window checks in this event.
+		root := winapi.Root(h)
+		if root == h {
+			// rememberZoomedWindow performs its own HWND validity check.
 			a.rememberZoomedWindow(h)
 		}
 		if winapi.ClassName(h) == peekClass {
 			a.peekStart(h)
 			return
 		}
-		if winapi.Root(h) == h && a.settings.DWMContinuousCorrection {
+		if root == h && a.settings.DWMContinuousCorrection {
 			a.parkingLayoutDirty = true
 			a.refreshSoon()
 		}
@@ -638,9 +650,25 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 			a.refreshStripZOrderForWindow(h)
 		}
 	case winapi.EventObjectLocationChange:
+		// Root ownership is stable for this synchronous notification. Reuse
+		// the result for both the Snap Assist branch and the floating-strip
+		// coverage branch below.
+		root := winapi.Root(h)
+		// Some location-change paths need the same live rectangle for both
+		// Snap Assist detection and parking-layout invalidation. Sample it
+		// lazily so unrelated notifications do not pay for an extra query.
+		var locationRect winapi.Rect
+		hasLocationRect := false
+		currentRect := func() winapi.Rect {
+			if !hasLocationRect {
+				locationRect = winapi.WindowRect(h)
+				hasLocationRect = true
+			}
+			return locationRect
+		}
 		if a.drag != nil && h == a.drag.h {
 			a.dragOver()
-		} else if winapi.Root(h) == h {
+		} else if root == h {
 			// Snap Assist's second window stays in its own stage/card. Its
 			// location events are debounced because the Shell can report an
 			// intermediate rectangle before the complementary snap cell lands.
@@ -651,7 +679,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 				// otherwise a parked card can leave a capture debounce pending
 				// and make the next explicit card pick wait for it.
 				if home, ok := a.park.Home(h); ok {
-					current := winapi.WindowRect(h)
+					current := currentRect()
 					changed := snapAssistGeometryChanged(current, home)
 					debugf("Snap Assist location candidate hwnd=%x current=%+v saved_home=%+v escaped=%v changed=%v", h, current, home, !a.park.IsParked(h), changed)
 					if changed {
@@ -674,9 +702,10 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 							// a later unrelated user snap from being mistaken
 							// for the original Snap Assist selection.
 							delete(a.snapAssistCandidates, h)
+							candidateRect := currentRect()
 							if a.dragHints[h].mode == windowDragSnapped &&
-								snapAssistCandidateMatches(candidate, winapi.WindowRect(h), now) {
-								debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, winapi.WindowRect(h), candidate.home)
+								snapAssistCandidateMatches(candidate, candidateRect, now) {
+								debugf("Snap Assist candidate confirmed hwnd=%x current=%+v saved_home=%+v", h, candidateRect, candidate.home)
 								a.scheduleSnapAssistHint(h)
 								scheduled = true
 							}
@@ -696,7 +725,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// A size change affects the title-bar stack; position-only moves do not.
 		if a.settings.DWMContinuousCorrection {
 			_, snapAssistPending := a.snapAssistTimers[h]
-			sizeChanged := a.parkingSizeChanged(h)
+			sizeChanged := a.parkingSizeChanged(h, currentRect)
 			displayChanged := (a.drag == nil || a.drag.h != h) && a.parkingDisplayChanged(h)
 			if !snapAssistPending && (sizeChanged || displayChanged) {
 				a.parkingLayoutDirty = true
@@ -709,7 +738,7 @@ func (a *App) onWinEvent(event uint32, h winapi.HWND) {
 		// Parked HWNDs are moved by the app itself and cannot cover the
 		// floating strip. Keep them out of the hot coverage/Snap path, as
 		// in the original location-change handling.
-		if a.settings.Mode == settings.Floating && winapi.Root(h) == h && !a.park.IsParked(h) {
+		if a.settings.Mode == settings.Floating && root == h && !a.park.IsParked(h) {
 			if changed, frame := a.snappedStateChanged(h); changed {
 				// Reuse the frame already read by snappedStateChanged.
 				a.refreshStripZOrderForWindowAt(h, frame)
@@ -887,7 +916,11 @@ func (a *App) onForeground(h winapi.HWND) {
 	// the debounce timer. Waiting until settleForeground is too late: another
 	// queued foreground/refresh event can otherwise act on the intermediate
 	// foreground and disturb the stage.
-	if a.excludedHandle(h) {
+	rootOwner := winapi.HWND(0)
+	if h != 0 {
+		rootOwner = catalog.RootOwner(h)
+	}
+	if a.excludedHandleWithRootOwner(h, rootOwner) {
 		// An excluded foreground window must also invalidate any older
 		// foreground event still waiting in the debounce timer. Otherwise
 		// settleForeground may follow that stale event after the user has
@@ -897,7 +930,7 @@ func (a *App) onForeground(h winapi.HWND) {
 			a.fg.timer = nil
 		}
 		a.fg.h, a.fg.tries = 0, 0
-		a.fg.prev = catalog.RootOwner(h)
+		a.fg.prev = rootOwner
 		debugf("foreground %x ignored: excluded; pending switch cancelled", h)
 		return
 	}
@@ -911,12 +944,12 @@ func (a *App) onForeground(h winapi.HWND) {
 			a.media.capture([]winapi.HWND{prev}, false, false, time.Second, a.redraw)
 		}
 	}
-	a.fg.prev = catalog.RootOwner(h)
+	a.fg.prev = rootOwner
 	if a.settings.StageList {
 		// The list of the stage's windows rings the one the user is in.
 		a.redraw()
 	}
-	debugf("foreground %x %q at %v iconic=%v parked=%v", h, winapi.ClassName(h), winapi.WindowRect(h), winapi.IsIconic(h), a.park.IsParked(catalog.RootOwner(h)))
+	debugf("foreground %x %q at %v iconic=%v parked=%v", h, winapi.ClassName(h), winapi.WindowRect(h), winapi.IsIconic(h), a.park.IsParked(rootOwner))
 	if catalog.IsDesktop(h) {
 		// Clicking the wallpaper sends the stage to the strip, as on macOS.
 		// The button check keeps Win+D and the like out of it.
@@ -942,12 +975,20 @@ func (a *App) excludedHandle(h winapi.HWND) bool {
 	if h == 0 {
 		return false
 	}
+	return a.excludedHandleWithRootOwner(h, catalog.RootOwner(h))
+}
+
+// excludedHandleWithRootOwner checks exclusions using the owner-chain result
+// already sampled by the foreground event handler.
+func (a *App) excludedHandleWithRootOwner(h, owner winapi.HWND) bool {
+	if h == 0 {
+		return false
+	}
 	// Foreground notifications may identify an owned popup rather than the
 	// top-level window listed by Catalog. Check the event HWND, its root,
 	// and its visible owner separately: RootOwner alone can resolve a popup
 	// to a different executable and hide the excluded process identity.
 	root := winapi.Root(h)
-	owner := catalog.RootOwner(h)
 	for _, candidate := range []winapi.HWND{h, root, owner} {
 		if candidate != 0 && a.excludedWindows[candidate] {
 			return true
@@ -1006,8 +1047,9 @@ func (a *App) settleForeground() {
 	a.windows = a.cat.Windows()
 	// The system foreground may have changed while the debounce timer was
 	// pending. Re-check against the fresh catalog, not just the event HWND
-	// that originally scheduled this callback.
-	if a.excludedHandle(h) {
+	// that originally scheduled this callback. The root-owner result above
+	// is still the same sample for this synchronous settle callback.
+	if a.excludedHandleWithRootOwner(h, root) {
 		debugf("foreground %x (root %x) ignored at settle: excluded", h, root)
 		a.fg.h, a.fg.tries = 0, 0
 		return

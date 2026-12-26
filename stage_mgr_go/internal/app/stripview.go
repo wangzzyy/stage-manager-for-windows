@@ -88,6 +88,19 @@ func cardIconOverlayKey(cardKey, app string, hwnd winapi.HWND) string {
 	return fmt.Sprintf("%s:%s:%x", cardKey, app, hwnd)
 }
 
+// collectVisibleCardIconOverlays reuses the strip's membership map across frames.
+func collectVisibleCardIconOverlays(overlays []cardIconOverlay, visible map[string]bool) map[string]bool {
+	if visible == nil {
+		visible = make(map[string]bool, len(overlays))
+	} else {
+		clear(visible)
+	}
+	for _, item := range overlays {
+		visible[item.cardKey] = true
+	}
+	return visible
+}
+
 // thumbView draws only app icons in a transparent sibling window. DWM keeps
 // rendering live thumbnails on the strip HWND; this view is layered above it.
 func (s *strip) thumbView(c *ui.Context) {
@@ -276,11 +289,19 @@ func mergeLayoutSlotCount(sets []*set, stage []string, cards map[string]*cardSta
 
 // cardLayout is the strip's resting card layout, including logical slots
 // retained by in-flight merges but excluding cards that are not live.
-func (s *strip) cardLayout(w,h float32) stripLayout {
-	d:=s.d
-	count:=len(d.sets)+mergeLayoutSlotCount(d.sets,d.model.Stage(),d.cards)
-	l:=layoutStrip(count,w,h,d.scroll,float32(s.a.settings.Spacing),s.a.panel(),s.lineupFor(w,h).extent,float32(s.a.settings.CardsAt),s.right())
-	if len(l.cards)>len(d.sets){l.cards=l.cards[:len(d.sets)]}
+func (s *strip) cardLayout(w, h float32) stripLayout {
+	return s.cardLayoutWithLineupExtent(w, h, s.lineupFor(w, h).extent)
+}
+
+// cardLayoutWithLineupExtent lays out the cards using the lineup height
+// already calculated for this view, without rebuilding the stage-window list.
+func (s *strip) cardLayoutWithLineupExtent(w, h, lineupExtent float32) stripLayout {
+	d := s.d
+	count := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
+	l := layoutStrip(count, w, h, d.scroll, float32(s.a.settings.Spacing), s.a.panel(), lineupExtent, float32(s.a.settings.CardsAt), s.right())
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	return l
 }
 
@@ -305,11 +326,11 @@ func (s *strip) view(c *ui.Context) {
 	gap, p, at := float32(a.settings.Spacing), a.panel(), float32(a.settings.CardsAt)
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
-	line := s.lineupFor(w,h)
-	l := s.cardLayout(w,h)
+	line := layoutLineup(len(staged), w, h, right)
+	l := s.cardLayoutWithLineupExtent(w, h, line.extent)
 	if d.scroll > l.maxScroll(h) {
 		d.scroll = l.maxScroll(h)
-		l = s.cardLayout(w,h)
+		l = s.cardLayoutWithLineupExtent(w, h, line.extent)
 	}
 	d.layout = l
 	slots, n, order := s.room()
@@ -392,10 +413,8 @@ func (s *strip) view(c *ui.Context) {
 		list = s.lineupView(c, line, staged, x)
 	})
 	s.hits, s.hitKeys, s.footerHit, s.lineupHit = hits, hitKeys, footer, list
-	visibleOverlayCards := make(map[string]bool)
-	for _, item := range s.iconOverlays {
-		visibleOverlayCards[item.cardKey] = true
-	}
+	s.visibleIconOverlayCards = collectVisibleCardIconOverlays(s.iconOverlays, s.visibleIconOverlayCards)
+	visibleOverlayCards := s.visibleIconOverlayCards
 	for key := range s.iconOverlayPresented {
 		if !visibleOverlayCards[key] {
 			delete(s.iconOverlayPresented, key)
@@ -632,12 +651,19 @@ func (s *strip) cardDrawOrder(order []int) []int {
 	}
 
 	s.drawOrder = s.drawOrder[:0]
-	hoverIndex, heldIndex := -1, -1
+	hoverIndex, heldIndex, animatingIndex := -1, -1, -1
 	for _, i := range order {
 		if i < 0 || i >= len(s.d.sets) {
 			continue
 		}
 		key := s.d.sets[i].key
+		if st := s.d.cards[key]; st != nil && st.externalAnimating {
+			// A window being shrunk into this card can extend well beyond its
+			// slot. Keep the whole animation above neighbouring cards instead
+			// of letting their independently animated layers interleave it.
+			animatingIndex = i
+			continue
+		}
 		if key == hoverKey {
 			hoverIndex = i
 			continue
@@ -679,6 +705,12 @@ func (s *strip) cardDrawOrder(order []int) []int {
 	}
 	if heldIndex >= 0 && heldIndex != hoverIndex {
 		s.drawOrder = append(s.drawOrder, heldIndex)
+	}
+	// The external window-to-card shrink is a temporary foreground layer.
+	// It takes precedence over ordinary hover/held-card ordering until its
+	// final animation frame has been presented.
+	if animatingIndex >= 0 {
+		s.drawOrder = append(s.drawOrder, animatingIndex)
 	}
 	return s.drawOrder
 }
@@ -888,7 +920,15 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// No switch follows a click on the stage's own card, so the pointer over
 	// it neither turns nor lifts it, nor takes the pictures of its windows,
 	// which the user is in; held and moved, it is a card like the others.
-	live := hovered && (!g.staged || st.dragging)
+	// The flight layer retains its final image briefly after landing so
+	// the real windows can take over without a flash. Keep the returning
+	// card at rest during that overlap; otherwise a stationary pointer
+	// starts its hover tilt underneath the still, showing two card poses.
+	flightHandoff := false
+	if a.flights != nil {
+		flightHandoff = a.flights.layers[d.mon.Device].holdsCardHandoff(g)
+	}
+	live := hovered && (!g.staged || st.dragging) && !flightHandoff
 	previewing := live && !st.dragging && !g.staged
 	if previewing {
 		// A switch may follow: take the pictures its flights need now, at
@@ -1323,7 +1363,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
 				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
-					key: cardIconOverlayKey(g.key, app, g.apps[i].front().HWND), cardKey: g.key,
+					key: cardIconOverlayKey(g.key, app, w.HWND), cardKey: g.key,
 					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
 					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
 				})

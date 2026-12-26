@@ -156,3 +156,63 @@ func TestReusedHandleCannotAcceptForgottenCapture(t *testing.T) {
 		t.Fatalf("new capture token = %d, want 2", got)
 	}
 }
+
+func TestPreviewDeduplicatesWindowBatch(t *testing.T) {
+	m := newMedia()
+	const h = winapi.HWND(0x7ffffff0)
+	started := make(chan winapi.HWND, 2)
+	release := make(chan struct{})
+	defer close(release)
+	m.shoot = func(h winapi.HWND, _ int) *image.RGBA {
+		started <- h
+		<-release
+		return nil
+	}
+
+	m.preview([]catalog.Window{{HWND: h}, {HWND: h}})
+
+	if got := m.captureSeq[h]; got != 1 {
+		t.Fatalf("duplicate HWND started %d capture generations, want 1", got)
+	}
+	select {
+	case got := <-started:
+		if got != h {
+			t.Fatalf("preview captured HWND %x, want %x", got, h)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("preview capture did not start")
+	}
+	select {
+	case got := <-started:
+		t.Fatalf("preview started a second capture for duplicate HWND %x", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestTrimEvictsOldestFlightStillsUntilWithinBudget(t *testing.T) {
+	m := newMedia()
+	base := time.Unix(100, 0)
+	oldest := &still{flyBytes: 6, at: base}
+	middle := &still{flyBytes: 5, at: base.Add(time.Second)}
+	newest := &still{flyBytes: 4, at: base.Add(2 * time.Second)}
+	m.stills = map[winapi.HWND]*still{
+		1: oldest,
+		2: middle,
+		3: newest,
+	}
+	m.flyBytes = 15
+	m.budget = 10
+
+	m.trim()
+
+	if oldest.flyBytes != 0 {
+		t.Fatalf("oldest still retained %d flight bytes, want eviction", oldest.flyBytes)
+	}
+	if middle.flyBytes != 5 || newest.flyBytes != 4 {
+		t.Fatalf("newer stills changed: middle=%d newest=%d, want 5 and 4", middle.flyBytes, newest.flyBytes)
+	}
+	if m.flyBytes != 9 {
+		t.Fatalf("total flight bytes = %d, want 9", m.flyBytes)
+	}
+}
+

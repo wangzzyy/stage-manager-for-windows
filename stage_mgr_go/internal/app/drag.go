@@ -180,7 +180,8 @@ func (a *App) dragOverLegacyOrdinary() {
 	if !a.ready || g == nil || g.legacyConverted || a.excludedHandle(g.h) {
 		return
 	}
-	d := a.displayByHandle(winapi.MonitorFromRect(winapi.FrameBounds(g.h)))
+	frame := winapi.FrameBounds(g.h)
+	d := a.displayByHandle(winapi.MonitorFromRect(frame))
 	if d != g.at {
 		g.at, g.since = d, time.Now()
 	}
@@ -189,14 +190,14 @@ func (a *App) dragOverLegacyOrdinary() {
 			w := a.windows[i]
 			key := a.groupKey(w)
 			if target == g.home && slices.Contains(a.heading(target), key) {
-				origin := winapi.FrameBounds(g.h)
+				origin := frame
 				g.legacyConverted = true
 				a.beginWindowCardDrag(target, key)
 				a.sendDraggedToStripLegacy(target, w, slices.DeleteFunc(a.heading(target), func(app string) bool { return app == key }), g.from, origin)
 				return
 			}
 			if target != g.home && a.settings.HideInactive {
-				origin := winapi.FrameBounds(g.h)
+				origin := frame
 				stage := g.stage
 				if target != g.over {
 					stage = a.heading(target)

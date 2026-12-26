@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/e1roy/stage_manager_for_windows/internal/catalog"
 	"github.com/e1roy/stage_manager_for_windows/internal/settings"
 	"github.com/e1roy/stage_manager_for_windows/internal/winapi"
 	"github.com/egoist/mygo"
@@ -28,6 +29,7 @@ type strip struct {
 	thumbWin *mygo.Window // transparent icon overlay above the strip and its DWM thumbnails
 	thumbHWND winapi.HWND
 	iconOverlays []cardIconOverlay
+	visibleIconOverlayCards map[string]bool // reused membership set for per-frame overlay cleanup
 	iconOverlayPresented map[string]bool // cards whose first icon frame reached the sibling HWND
 	iconOverlayPending map[string]bool // cards waiting for that first frame before DWM is shown
 	bar  winapi.AppBar
@@ -78,7 +80,8 @@ type strip struct {
 	zOrderKnown    bool
 	zOrderTopmost  bool
 	lastBar      time.Time
-	lastTaskbarCheck time.Time // throttle fallback checks for taskbar geometry changes
+	lastTaskbarCheck time.Time
+	lastCardThumbnailPrune time.Time // throttle dead-HWND checks for hidden card thumbnail registrations // throttle fallback checks for taskbar geometry changes
 	taskbarLayoutTimer *time.Timer // debounce repeated taskbar location notifications
 	taskbarMoveTimer *time.Timer
 	taskbarMovePending bool // taskbar repositioning waits until stage flights finish
@@ -923,6 +926,28 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// Observe external file drags from any foreground application without
 	// participating in the drag session or changing native/UI input handling.
 	s.pollExternalDrag(cur, now)
+	// Coverage membership is stable for this synchronous poll. Reuse one
+	// display-filtered window list across hit testing and full-coverage checks.
+	var pollCoverage []catalog.Window
+	coverageReady := false
+	coverageWindows := func() []catalog.Window {
+		if !coverageReady {
+			pollCoverage = s.a.coverageWindows(s.d)
+			coverageReady = true
+		}
+		return pollCoverage
+	}
+	// Both exposure checks use this poll's same cursor point and window
+	// snapshot. Evaluate the native geometry test at most once when needed.
+	coveredAtReady := false
+	coveredAt := false
+	isCoveredAtCursor := func() bool {
+		if !coveredAtReady {
+			coveredAt = s.coveredAtWithWindows(cur, coverageWindows())
+			coveredAtReady = true
+		}
+		return coveredAt
+	}
 	inside := !s.slideOutLocked && s.visible && !s.d.inOverview && s.rect.Contains(cur) && s.over(cur)
 	// The list of the stage's windows takes the pointer as the cards do,
 	// but brings no switch: its windows are on the stage already, and are
@@ -997,7 +1022,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		// animation, without conflating its resting visibility with z-order.
 		fullyCovered := false
 		if s.d.covered && !s.a.settings.HideWhenCovered {
-			fullyCovered = s.cachedFullyCovered(now)
+			fullyCovered = s.cachedFullyCoveredUsing(now, coverageWindows)
 		}
 		// The temporary lock belongs only to the fully-covered stage.
 		// Once a transition lands on a stage that is not fully covered,
@@ -1023,9 +1048,8 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 		}
 		s.wasFullyCovered = fullyCovered
 		if edgeWake {
-			debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v taskbarTop=%d",
-				s.d.mon.Device, cur.X, cur.Y, s.hardEdge(cur), pointerFast, winapi.Foreground(), s.switching,
-				func() int32 { top, _ := winapi.BottomTaskbarTop(winapi.MonitorInfo(s.d.mon.Handle)); return top }())
+			debugf("strip %s edge wake cursor={%d,%d} hard=%v fast=%v foreground=%x switching=%v",
+				s.d.mon.Device, cur.X, cur.Y, s.hardEdge(cur), pointerFast, winapi.Foreground(), s.switching)
 			s.revealFast = pointerFast
 			// Reaching the screen edge is an explicit request to reveal the
 			// sidebar again after an overview has lowered it.
@@ -1137,7 +1161,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// While the overview shows, it takes nothing, as the cards it shows do
 	// not: the overview's window is what the pointer is on.
 	band := s.visible && s.shown && !s.d.inOverview && s.rect.Contains(cur)
-	if s.overviewLowered && band && !s.coveredAt(cur) {
+	if s.overviewLowered && band && !isCoveredAtCursor() {
 		// An uncovered part of the sidebar is an intentional reveal. Keep
 		// covered portions below the stage, even while the pointer passes by.
 		s.overviewLowered = false
@@ -1151,7 +1175,7 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 	// latch that state for the whole time it remains inside the strip.
 	// Rechecking window coverage after raising would see the window behind
 	// the strip and lower it again, causing a z-order oscillation.
-	exposedStrip := eligibleExposedStrip && (s.pointerOnExposedStrip || s.edgeRaise || wasTopmost || !s.coveredAt(cur))
+	exposedStrip := eligibleExposedStrip && (s.pointerOnExposedStrip || s.edgeRaise || wasTopmost || !isCoveredAtCursor())
 	s.setPointerOnExposedStrip(exposedStrip)
 	// The renderer marks away only after the last slide-out frame. Recheck
 	// here so a full-screen window is raised only after that frame completes.
@@ -1166,8 +1190,14 @@ func (s *strip) poll(cur winapi.Point, now time.Time) {
 // updateCovered, while the short TTL also catches layout changes without
 // requiring every layout path to know about this cache.
 func (s *strip) cachedFullyCovered(now time.Time) bool {
+	return s.cachedFullyCoveredUsing(now, func() []catalog.Window {
+		return s.a.coverageWindows(s.d)
+	})
+}
+
+func (s *strip) cachedFullyCoveredUsing(now time.Time, windows func() []catalog.Window) bool {
 	if s.fullyCoveredAt.IsZero() || now.Sub(s.fullyCoveredAt) >= 50*time.Millisecond {
-		s.fullyCoveredCache = s.fullyCovered()
+		s.fullyCoveredCache = s.fullyCoveredWithWindows(windows())
 		s.fullyCoveredAt = now
 	}
 	return s.fullyCoveredCache
@@ -1177,6 +1207,10 @@ func (s *strip) cachedFullyCovered(now time.Time) bool {
 // card band. d.covered only means that at least one window overlaps it; using
 // that weaker test here would hide the exposed part of a partly covered strip.
 func (s *strip) fullyCovered() bool {
+	return s.fullyCoveredWithWindows(s.a.coverageWindows(s.d))
+}
+
+func (s *strip) fullyCoveredWithWindows(candidates []catalog.Window) bool {
 	band := s.cardBand()
 	if band.Empty() {
 		return false
@@ -1184,7 +1218,7 @@ func (s *strip) fullyCovered() bool {
 	type interval struct{ top, bottom int32 }
 	var windows []winapi.Rect
 	xs := []int32{band.Left, band.Right}
-	for _, w := range s.a.coverageWindows(s.d) {
+	for _, w := range candidates {
 		if s.a.hidden(w) || !winapi.IsWindow(w.HWND) || winapi.IsIconic(w.HWND) {
 			continue
 		}
@@ -1200,12 +1234,13 @@ func (s *strip) fullyCovered() bool {
 		xs = append(xs, r.Left, r.Right)
 	}
 	sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })
+	xs = compactSortedInt32(xs)
+	// Reuse the interval buffer for each horizontal band instead of
+	// allocating a new slice for every adjacent pair of x coordinates.
+	spans := make([]interval, 0, len(windows))
 	for i := 0; i+1 < len(xs); i++ {
 		left, right := xs[i], xs[i+1]
-		if left == right {
-			continue
-		}
-		var spans []interval
+		spans = spans[:0]
 		for _, r := range windows {
 			if r.Left <= left && r.Right >= right {
 				spans = append(spans, interval{r.Top, r.Bottom})
@@ -1231,14 +1266,34 @@ func (s *strip) fullyCovered() bool {
 	return true
 }
 
+// compactSortedInt32 removes adjacent duplicates from a sorted slice in place.
+func compactSortedInt32(values []int32) []int32 {
+	if len(values) < 2 {
+		return values
+	}
+	write := 1
+	for read := 1; read < len(values); read++ {
+		if values[read] == values[write-1] {
+			continue
+		}
+		values[write] = values[read]
+		write++
+	}
+	return values[:write]
+}
+
 // coveredAt reports which visible top-level window is foremost at p.
 // EnumWindows walks windows in z-order, so windows behind the strip must not
 // count as covering it. Desktop wallpaper and shell surfaces are ignored.
 func (s *strip) coveredAt(p winapi.Point) bool {
+	return s.coveredAtWithWindows(p, s.a.coverageWindows(s.d))
+}
+
+func (s *strip) coveredAtWithWindows(p winapi.Point, windows []catalog.Window) bool {
 	// Check the stage windows that make this display "covered". Enumerating
 	// every top-level HWND can pick the layered sidebar or unrelated shell
 	// surfaces first, causing an exposed point to be misclassified.
-	for _, w := range s.a.coverageWindows(s.d) {
+	for _, w := range windows {
 		if s.a.hidden(w) || !winapi.IsWindow(w.HWND) || winapi.IsIconic(w.HWND) {
 			continue
 		}

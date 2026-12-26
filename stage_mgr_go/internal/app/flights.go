@@ -841,12 +841,12 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	// The layer draws flights in order, last on top. Put arriving flights
 	// first and departing flights last so shrinking stays above growing.
 	list = append(arrivingFlights, list...)
-	for i, fl := range list {
-		stillW, stillH := 0, 0
-		if fl.still != nil {
-			stillW, stillH = fl.still.Size()
-		}
-		if debugOn {
+	if debugOn {
+		for i, fl := range list {
+			stillW, stillH := 0, 0
+			if fl.still != nil {
+				stillW, stillH = fl.still.Size()
+			}
 			debugf("flight plan index=%d hwnd=%x still=%v still_size=%dx%d from=%+v to=%+v from_op=%.3f to_op=%.3f fade_out=%v fade_in=%v holds_shadow=%v casts=%v lands=%v", i, fl.hwnd, fl.still != nil, stillW, stillH, fl.from, fl.to, fl.fromOp, fl.toOp, fl.fadeOut, fl.fadeIn, fl.holdsShadow, fl.casts, fl.lands)
 		}
 	}
@@ -878,30 +878,30 @@ func (f *flights) runWithAir(d *display, departing, arriving []catalog.Window, f
 	// Record the actual desktop Z order after the layer and strip have been
 	// positioned. In particular, a deferred foreground HWND must be below
 	// the flight layer or its real surface can hide its still.
-	tracked := map[winapi.HWND]string{l.hwnd: "flight-layer", l.uhwnd: "flight-under"}
-	for _, fl := range list {
-		tracked[fl.hwnd] = fmt.Sprintf("flight-%x", fl.hwnd)
-	}
-	if fg := winapi.Foreground(); fg != 0 {
-		tracked[fg] = "foreground"
-	}
-	var desktopOrder []winapi.HWND
-	winapi.EnumWindows(func(hwnd winapi.HWND) bool {
-		desktopOrder = append(desktopOrder, hwnd)
-		return true
-	})
-	var zorder []string
-	for i, hwnd := range desktopOrder {
-		if _, ok := tracked[hwnd]; !ok {
-			continue
-		}
-		lo, hi := max(0, i-1), min(len(desktopOrder), i+2)
-		for j := lo; j < hi; j++ {
-			h := desktopOrder[j]
-			zorder = append(zorder, fmt.Sprintf("%d:%x:%s:%08x:%q", j, h, tracked[h], winapi.ExStyle(h), winapi.Title(h)))
-		}
-	}
 	if debugOn {
+		tracked := map[winapi.HWND]string{l.hwnd: "flight-layer", l.uhwnd: "flight-under"}
+		for _, fl := range list {
+			tracked[fl.hwnd] = fmt.Sprintf("flight-%x", fl.hwnd)
+		}
+		if fg := winapi.Foreground(); fg != 0 {
+			tracked[fg] = "foreground"
+		}
+		var desktopOrder []winapi.HWND
+		winapi.EnumWindows(func(hwnd winapi.HWND) bool {
+			desktopOrder = append(desktopOrder, hwnd)
+			return true
+		})
+		var zorder []string
+		for i, hwnd := range desktopOrder {
+			if _, ok := tracked[hwnd]; !ok {
+				continue
+			}
+			lo, hi := max(0, i-1), min(len(desktopOrder), i+2)
+			for j := lo; j < hi; j++ {
+				h := desktopOrder[j]
+				zorder = append(zorder, fmt.Sprintf("%d:%x:%s:%08x:%q", j, h, tracked[h], winapi.ExStyle(h), winapi.Title(h)))
+			}
+		}
 		debugf("flight z-order foreground=%x layer=%x under=%x windows=%v", winapi.Foreground(), l.hwnd, l.uhwnd, zorder)
 	}
 	l.release()

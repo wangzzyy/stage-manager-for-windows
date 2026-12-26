@@ -574,7 +574,11 @@ func reachable(r winapi.Rect) winapi.Point {
 // gets there (Chase).
 func (s *Service) sendHome(h winapi.HWND, p winapi.Point) {
 	if s.Logf != nil { s.logf("home %x %q from %v to %v", h, winapi.Title(h), at(h), p) }
-	if !place(h, p) { if s.Logf != nil { s.logf("home %x %q: move deferred; will retry", h, winapi.Title(h)) } }
+	if !place(h, p) {
+		if s.Logf != nil {
+			s.logf("home %x %q: move deferred; will retry", h, winapi.Title(h))
+		}
+	}
 	s.homing[h] = homing{to: p, at: time.Now()}
 }
 

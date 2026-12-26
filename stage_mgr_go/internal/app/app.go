@@ -312,7 +312,9 @@ func Start(o Options) *App {
 	a.media.apply(a.settings)
 	// Windows a crashed run left off the desktop come back first.
 	logToFile(o.DataDir)
-	a.park.Logf = debugf
+	if debugOn {
+		a.park.Logf = debugf
+	}
 	a.park.Recover()
 	watchMainThread(o.DataDir)
 	a.setUpTray()

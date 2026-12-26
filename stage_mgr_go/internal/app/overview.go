@@ -341,7 +341,9 @@ func (a *App) openOverviews(ds []*display, asked time.Time) {
 		return
 	}
 	a.windows = a.cat.Windows()
-	debugf("overviews open on %d displays", len(want))
+	if debugOn {
+		debugf("overviews open on %d displays", len(want))
+	}
 	for _, d := range want {
 		a.openOverviewOn(d)
 	}
@@ -366,7 +368,9 @@ func (a *App) openOverviewOn(d *display) {
 		}
 	}
 	if len(ws) == 0 {
-		debugf("overview %s: no windows", d.mon.Device)
+		if debugOn {
+			debugf("overview %s: no windows", d.mon.Device)
+		}
 		return
 	}
 	o := a.overviewOf(d)
@@ -503,7 +507,9 @@ func (o *overview) begin(ws []catalog.Window) {
 	}
 	o.start = time.Time{}
 	o.spreadFrom, o.spreadTo, o.badges = 0, 1, nil
-	debugf("overview %s: %d windows over %v", d.mon.Device, len(o.tiles), area)
+	if debugOn {
+		debugf("overview %s: %d windows over %v", d.mon.Device, len(o.tiles), area)
+	}
 	place := func() {
 		winapi.SetWindowPos(o.hwnd, winapi.HwndTopmost, area.Left, area.Top, area.W(), area.H(), winapi.SwpNoActivate)
 		winapi.SetWindowPos(o.thumbHWND, o.hwnd, area.Left, area.Top, area.W(), area.H(), winapi.SwpNoActivate)
@@ -524,7 +530,9 @@ func (o *overview) begin(ws []catalog.Window) {
 		// It never drew: rather than leave an invisible window over the
 		// desktop, it gives up.
 		if o.gen == gen && o.phase == ovShowing {
-			debugf("overview: timed out showing")
+			if debugOn {
+				debugf("overview: timed out showing")
+			}
 			o.abort()
 		}
 	})
@@ -608,7 +616,9 @@ func (o *overview) close(pick *ovTile) {
 		// Back to where the user was, unless they went elsewhere meanwhile.
 		o.focus = o.prev
 	}
-	debugf("overview %s closes, pick %v, stage %v", d.mon.Device, pick != nil, d.model.Stage())
+	if debugOn {
+		debugf("overview %s closes, pick %v, stage %v", d.mon.Device, pick != nil, d.model.Stage())
+	}
 	var into []catalog.Window
 	for i := range o.tiles {
 		t := &o.tiles[i]
@@ -692,7 +702,9 @@ func (o *overview) close(pick *ovTile) {
 	gen := o.gen
 	after(overviewTime+overviewTimeout, func() {
 		if o.gen == gen && o.phase == ovClosing {
-			debugf("overview: timed out closing")
+			if debugOn {
+				debugf("overview: timed out closing")
+			}
 			o.phase.to(ovLanding)
 			o.land()
 		}
@@ -744,7 +756,9 @@ func (o *overview) land() {
 	}
 	if focus != 0 && winapi.IsWindow(focus) && !a.park.IsParked(focus) {
 		ok := winapi.Activate(focus)
-		debugf("overview: activate %x ok=%v", focus, ok)
+		if debugOn {
+			debugf("overview: activate %x ok=%v", focus, ok)
+		}
 	}
 	a.livenLater(came)
 	gen := o.gen
@@ -1113,7 +1127,9 @@ func (o *overview) closeWindow(t *ovTile) {
 	if o.phase != ovOpening && o.phase != ovOpen || t.closing {
 		return
 	}
-	debugf("overview: close %x %q", t.w.HWND, t.w.Title)
+	if debugOn {
+		debugf("overview: close %x %q", t.w.HWND, t.w.Title)
+	}
 	t.closing = true
 	winapi.Close(t.w.HWND)
 	o.win.Invalidate()

@@ -1479,8 +1479,11 @@ func (s *strip) acknowledgeCardLanding(g *set, landing bool) {
 			}
 		}
 		if changed {
+			// This is a one-shot removal, not another animation frame. The
+			// invalidation already schedules the layer to clear its old pixels;
+			// asking the pacer as well would enqueue a second full-display paint
+			// after DwmFlush, competing with the card's hover animation.
 			l.win.Invalidate()
-			l.pace.frame(l.win)
 		}
 	})
 }

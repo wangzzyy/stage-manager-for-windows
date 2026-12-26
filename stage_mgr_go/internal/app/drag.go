@@ -98,7 +98,6 @@ func (a *App) clearWindowHandoff(h winapi.HWND, token time.Time) {
 // startDrag follows window h, which the user began to move.
 func (a *App) startDrag(h winapi.HWND) {
 	started := time.Now()
-	logWindowDragState("movesize-start/event-entry", h, started, nil)
 	// Excluded windows are outside Stage Manager's drag model too. Do not
 	// let their move/size events make another display's stage yield.
 	if a.excludedHandle(h) {
@@ -126,7 +125,6 @@ func (a *App) startDrag(h winapi.HWND) {
 		a.drag.dwell.Stop()
 	}
 	snapshot := captureWindowDragSnapshot(h)
-	logWindowDragState("movesize-start/snapshot-captured", h, started, &snapshot)
 	if hint, ok := a.dragHints[h]; ok {
 		// Prefer the stable snapshot captured before the native caption loop.
 		// The first MOVE-SIZE-START notification can arrive after Windows has
@@ -167,7 +165,6 @@ func (a *App) startDrag(h winapi.HWND) {
 	}
 	a.drag = &drag{h: h, started: started, from: from, home: home, at: home, state: &snapshot,
 		legacyOrdinary: usesLegacyOrdinaryDrag(&snapshot, a.settings.DWMContinuousCorrection)}
-	logWindowDragState("movesize-start/session-owned", h, started, &snapshot)
 }
 
 // usesLegacyOrdinaryDrag isolates the exact pre-rewrite ordinary-window
@@ -433,7 +430,6 @@ func (a *App) dragOver() {
 	// as the pointer reaches a visible strip. The flight covers the live HWND
 	// before its handoff callback ends the native move loop and parks it.
 	if strip := a.stripUnder(winapi.Cursor()); strip != nil && !g.toStrip {
-		logWindowDragState("strip-hit/before-flight", g.h, g.started, g.state)
 		if g.state != nil && g.state.mode == windowDragFullscreen && !g.fullscreenRestarted {
 			a.restartFullscreenDrag(g)
 			return
@@ -486,7 +482,6 @@ func (a *App) windowMoved(h winapi.HWND) {
 		a.windowMovedLegacyOrdinary(h)
 		return
 	}
-	if g != nil && g.h == h { logWindowDragState("movesize-end/event-entry", h, g.started, g.state) } else { logWindowDragState("movesize-end/untracked", h, time.Now(), nil) }
 	moved := g != nil && g.h == h
 	if moved && g.handoffPending {
 		g.nativeEnded = true
@@ -826,7 +821,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 	}
 	started := time.Now()
 	if session != nil && !session.started.IsZero() { started = session.started }
-	logWindowDragState("handoff/prepared", w.HWND, started, state)
 	if a.activeWindowHandoffs == nil {
 		a.activeWindowHandoffs = make(map[winapi.HWND]time.Time)
 	}
@@ -849,7 +843,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				done(false)
 				return
 			}
-			logWindowDragState("handoff/cancel-complete-before-park", w.HWND, started, state)
 			// WM_CANCELMODE may restore the drag-start rectangle. Put the
 			// HWND back under the already-present flight layer before parking.
 			if cancelMove && !liveWindow.Empty() {
@@ -872,7 +865,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					}
 				}
 			}
-			logWindowDragState("handoff/before-park", w.HWND, started, state)
 			parked := false
 			if a.settings.HideInactive {
 				// This is a visual handoff barrier: an async SetWindowPos can return
@@ -921,7 +913,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 						debugf("drag into card: could not uncloak HWND %v after parking", w.HWND)
 					}
 				} else {
-					logWindowDragState("handoff/uncloaked-after-park", w.HWND, started, state)
 				}
 			}
 			// Do not poll for a card thumbnail here. The landing flight still
@@ -929,7 +920,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 			// until the strip presents the real card. showCardThumbnails reads
 			// WindowRect and FrameBounds at that point, after parking, and thus
 			// registers the correct post-handoff source rectangle on first use.
-			logWindowDragState("handoff/after-park", w.HWND, started, state)
 			if state != nil && state.stateful() {
 				if a.dragRestore == nil {
 					a.dragRestore = make(map[winapi.HWND]windowDragSnapshot)
@@ -949,7 +939,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 					a.drag = nil
 				}
 			}
-			logWindowDragState("handoff/committed", w.HWND, started, state)
 			done(true)
 		}
 		liveWindow := winapi.WindowRect(w.HWND)
@@ -987,13 +976,11 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				return
 			}
 			cloakedForHandoff = true
-			logWindowDragState(phase, w.HWND, started, state)
 		}
 		if cancelMove {
 			// The flight has already drawn over the source HWND. Suppress the
 			// live surface before asking Windows to unwind its modal move loop.
 			suppressLiveWindow("handoff/cloaked-before-cancel")
-			logWindowDragState("handoff/cancel-request", w.HWND, started, state)
 			// CancelMoveSize polls the owning GUI thread for up to 700 ms.
 			// Keep that wait off the UI thread; the flight holds its final
 			// frame until this worker returns and the HWND is safely parked.
@@ -1006,7 +993,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 						})
 						return
 					}
-					logWindowDragState("handoff/cancel-failed", w.HWND, started, state)
 					post(func() {
 						// Recheck on the UI thread: the window can be destroyed
 						// after the worker's check but before this callback runs.
@@ -1041,7 +1027,6 @@ func (a *App) sendDraggedToStrip(d *display, w catalog.Window, next []string, ho
 				// Unlike SW_HIDE, DWM cloak is not reversed by the move loop and
 				// does not generate EVENT_OBJECT_HIDE.
 				if cloakedForHandoff {
-					logWindowDragState("handoff/cancel-complete-cloaked", w.HWND, started, state)
 				}
 				post(func() { finish(liveWindow, liveFrame) })
 			}()

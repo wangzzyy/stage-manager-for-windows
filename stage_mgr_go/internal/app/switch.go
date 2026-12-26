@@ -42,7 +42,7 @@ func (a *App) start(r *switchRequest) {
 			if debugOn {
 				debugf("switch request begin id=%p display=%s next=%v focus=%x activate=%v followed=%v restore_handles=%v current_stage=%v heading=%v busy=%v running_id=%p running_next=%v previous_queued=%v",
 				r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
-				d.model.Stage(), a.busy, a.running, runningNext, previousQueued)
+				d.model.Stage(), a.heading(d), a.busy, a.running, runningNext, previousQueued)
 			}
 		}
 	}

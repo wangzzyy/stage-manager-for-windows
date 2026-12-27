@@ -72,6 +72,8 @@ type cardState struct {
 	// True while this card has an actually visible live DWM preview.
 	// A hover-exit refreshes the still even if the DWM fade-in was not complete.
 	thumbPreviewVisible bool
+	// Cache hover geometry while its inputs are unchanged; animated poses invalidate naturally as they move.
+	restHoverBoundsCache, animatedHoverBoundsCache cardHoverBoundsCache
 	// Keep live DWM thumbnails off both cards through merge release and reflow.
 	dwmSuppressedUntil time.Time
 }
@@ -786,6 +788,26 @@ func remainingUntil(until, now time.Time) time.Duration {
 // cardHoverMargin is the edge allowance used by both projected and flat hover bounds.
 const cardHoverMargin = float32(2)
 
+type cardHoverBoundsCache struct {
+	w, h, tilt, lift, originX, originY, perspective float32
+	right bool
+	valid bool
+	bounds ui.Rect
+}
+
+func cachedCardHoverBounds(cache *cardHoverBoundsCache, w, h, tilt, lift, originX, originY, perspective float32, right bool) ui.Rect {
+	if cache.valid && cache.w == w && cache.h == h && cache.tilt == tilt && cache.lift == lift &&
+		cache.originX == originX && cache.originY == originY && cache.perspective == perspective && cache.right == right {
+		return cache.bounds
+	}
+	bounds := cardHoverBounds(w, h, tilt, lift, originX, originY, perspective, right)
+	*cache = cardHoverBoundsCache{
+		w: w, h: h, tilt: tilt, lift: lift, originX: originX, originY: originY,
+		perspective: perspective, right: right, valid: true, bounds: bounds,
+	}
+	return bounds
+}
+
 func cardHoverBounds(w, h, tilt, lift, originX, originY, perspective float32, right bool) ui.Rect {
 	if w <= 0 || h <= 0 {
 		return ui.Rect{}
@@ -965,7 +987,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	restTilt, hoverTilt := cardTilts(a.settings.Tilt)
 	originX := (1 - sign) / 2
 	originY, perspective := s.cardViewpoint(box, restTilt, a.settings.Tilt)
-	restHoverBounds := cardHoverBounds(box.W, box.H, restTilt, 1, originX, originY, perspective, right)
+	restHoverBounds := cachedCardHoverBounds(&st.restHoverBoundsCache, box.W, box.H, restTilt, 1, originX, originY, perspective, right)
 	// At zero tilt and unit lift, the horizontal projection is the
 	// untransformed card width regardless of perspective or transform origin.
 	// Keep the same 2-DIP edge margin as cardHoverBounds without projecting
@@ -976,7 +998,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if animatedLift <= 0 {
 		animatedTilt, animatedLift = restTilt, 1
 	}
-	animatedHoverBounds := cardHoverBounds(box.W, box.H, animatedTilt, animatedLift, originX, originY, perspective, right)
+	animatedHoverBounds := cachedCardHoverBounds(&st.animatedHoverBoundsCache, box.W, box.H, animatedTilt, animatedLift, originX, originY, perspective, right)
 	pointerX, pointerY := s.pointerX, s.pointerY
 	frameBox := st.visualBox
 	if frameBox.W <= 0 || frameBox.H <= 0 {

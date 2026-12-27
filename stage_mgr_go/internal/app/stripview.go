@@ -781,6 +781,9 @@ func remainingUntil(until, now time.Time) time.Duration {
 // perspective turn and lift. It is deliberately a conservative rectangle:
 // the pointer must not fall out of the hit region merely because the visible
 // card narrows while it turns.
+// cardHoverMargin is the edge allowance used by both projected and flat hover bounds.
+const cardHoverMargin = float32(2)
+
 func cardHoverBounds(w, h, tilt, lift, originX, originY, perspective float32, right bool) ui.Rect {
 	if w <= 0 || h <= 0 {
 		return ui.Rect{}
@@ -947,9 +950,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	restTilt, hoverTilt := cardTilts(a.settings.Tilt)
 	originX := (1 - sign) / 2
 	originY, perspective := s.cardViewpoint(box, restTilt, a.settings.Tilt)
-// Keep the hover-bound rounding margin shared by the projected and flat bounds.
-const cardHoverMargin = float32(2)
-
 	restHoverBounds := cardHoverBounds(box.W, box.H, restTilt, 1, originX, originY, perspective, right)
 	// At zero tilt and unit lift, the horizontal projection is the
 	// untransformed card width regardless of perspective or transform origin.

@@ -790,14 +790,29 @@ func cardHoverBounds(w, h, tilt, lift, originX, originY, perspective float32, ri
 	}
 	verticalCompensation := (0.5 - originY) * h * (lift - 1)
 	points := [4][2]float32{{0, 0}, {w, 0}, {0, h}, {w, h}}
+	sin, cos := math.Sincos(math.Abs(float64(tilt)) * math.Pi / 180)
 	minX, minY := float32(math.MaxFloat32), float32(math.MaxFloat32)
 	maxX, maxY := -float32(math.MaxFloat32), -float32(math.MaxFloat32)
 	for _, point := range points {
+		// Match the actual element transform: scale around TransformOrigin,
+		// then rotate in perspective around the card's outer edge. In
+		// particular, perspective scales Y around originY, not h/2; those
+		// differ for cards near the top or bottom of the display.
 		x := originX*w + (point[0]-originX*w)*lift
-		y := -verticalCompensation + originY*h + (point[1]-originY*h)*lift
-		x, y = turnedPoint(x, y, w, h, tilt, perspective, right)
-		minX, minY = min(minX, x), min(minY, y)
-		maxX, maxY = max(maxX, x), max(maxY, y)
+		u := x
+		if right {
+			u = w - x
+		}
+		k := perspective / (perspective + u*float32(sin))
+		projectedX := u * float32(cos) * k
+		if right {
+			projectedX = w - projectedX
+		}
+		originYInElement := originY * h
+		projectedY := -verticalCompensation + originYInElement +
+			(point[1]-originYInElement)*lift*k
+		minX, minY = min(minX, projectedX), min(minY, projectedY)
+		maxX, maxY = max(maxX, projectedX), max(maxY, projectedY)
 	}
 	// A small margin absorbs fractional-DIP rounding at the card edges.
 	const margin = float32(2)

@@ -39,6 +39,9 @@ type cardState struct {
 	// tilt and lift are how the card's windows showed in the last frame,
 	// for windows flying out of it to start from.
 	tilt, lift float32
+	// closeHover freezes the card pose while its transformed close button is under the pointer.
+	closeHover bool
+	closeTilt, closeLift float32
 	// arrive is where, on the screen, a card dragged in from another
 	// display's strip was let go, for it to settle into its slot from
 	// there rather than come in from the edge.
@@ -894,7 +897,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// notice of the pointer passing over them as they make room: they
 	// would lift, and capture their windows at full size for a switch that
 	// will not come, holding the main thread up mid-drag.
-	hovered := (st.dragging || (el.Hovered() || s.externalDragHoverKey == g.key) && a.cardDrag == nil) && !landing && !mergeFrame
+	hovered := (st.closeHover || st.dragging || (el.Hovered() || s.externalDragHoverKey == g.key) && a.cardDrag == nil) && !landing && !mergeFrame
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
 	// would ask. The shake moves the card from under the pointer and back, so
@@ -925,7 +928,12 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	}
 	tiltAnimation := ui.Smooth
 	tiltAnimation.Spring.Duration = time.Duration(float64(tiltAnimation.Spring.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
-	if !mergeFrame {
+	if st.closeHover {
+		// The close button is transformed with the windows. Hold the exact
+		// pose at which it was entered so its hit rectangle cannot move away
+		// from a stationary pointer as hover tilt animates.
+		tilt = st.closeTilt
+	} else if !mergeFrame {
 		tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
 	}
 	lift := float32(1)
@@ -944,7 +952,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if drag := a.cardDrag; drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == g.key {
 		lift = 1.12
 	}
-	if mergeFrame {
+	if st.closeHover {
+		lift = st.closeLift
+	} else if mergeFrame {
 		lift = 1
 	} else {
 		lift = el.AnimateTo("lift", lift, ui.Snappy)
@@ -1309,6 +1319,14 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 						label = a.tr().CloseWindows
 					}
 					b := closeButton(c, cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
+					if b.Hovered() {
+						if !st.closeHover {
+							st.closeTilt, st.closeLift = tilt, lift
+						}
+						st.closeHover = true
+					} else {
+						st.closeHover = false
+					}
 					buttonX := f.X + f.W - cardCloseSize/2
 					if right {
 						// On a right-side card, put the close button at

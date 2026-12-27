@@ -39,9 +39,9 @@ type cardState struct {
 	// tilt and lift are how the card's windows showed in the last frame,
 	// for windows flying out of it to start from.
 	tilt, lift float32
-	// closeHover freezes the card pose while its transformed close button is under the pointer.
+	// closeHover keeps the card hovered while its transformed close button
+	// settles under the pointer, without interrupting the card animation.
 	closeHover bool
-	closeTilt, closeLift float32
 	// arrive is where, on the screen, a card dragged in from another
 	// display's strip was let go, for it to settle into its slot from
 	// there rather than come in from the edge.
@@ -928,12 +928,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	}
 	tiltAnimation := ui.Smooth
 	tiltAnimation.Spring.Duration = time.Duration(float64(tiltAnimation.Spring.Duration) / max(a.settings.TiltSpeed, settings.MinTiltSpeed))
-	if st.closeHover {
-		// The close button is transformed with the windows. Hold the exact
-		// pose at which it was entered so its hit rectangle cannot move away
-		// from a stationary pointer as hover tilt animates.
-		tilt = st.closeTilt
-	} else if !mergeFrame {
+	if !mergeFrame {
 		tilt = el.AnimateTo("tilt", tilt, tiltAnimation)
 	}
 	lift := float32(1)
@@ -952,9 +947,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if drag := a.cardDrag; drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == g.key {
 		lift = 1.12
 	}
-	if st.closeHover {
-		lift = st.closeLift
-	} else if mergeFrame {
+	if mergeFrame {
 		lift = 1
 	} else {
 		lift = el.AnimateTo("lift", lift, ui.Snappy)
@@ -1319,14 +1312,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 						label = a.tr().CloseWindows
 					}
 					b := closeButton(c, cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
-					if b.Hovered() {
-						if !st.closeHover {
-							st.closeTilt, st.closeLift = tilt, lift
-						}
-						st.closeHover = true
-					} else {
-						st.closeHover = false
-					}
+					// Keep the card hovered while its close button moves
+					// toward the pointer's final hover pose. The card itself
+					// can keep animating; no pose is frozen here.
+					st.closeHover = b.Hovered() || (st.closeHover && el.Hovered())
 					buttonX := f.X + f.W - cardCloseSize/2
 					if right {
 						// On a right-side card, put the close button at

@@ -1352,9 +1352,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				})
 			}
 		}
-		// The overlay spans the card, above the windows: it lets the
-		// pointer through to them, or the button that closes them would
-		// not know it is under the pointer, nor take its click.
+		// These decorative layers and all their children must let input through.
+		// PassThrough on the parent alone leaves child images and labels in the
+		// hit list, where they can intercept the close button underneath.
 		// The stage's card wears a green check, which is what makes the ghost
 		// read as the one that is open, and is not faded with its windows. It
 		// sits where the card's corner shows once the card is turned
@@ -1366,7 +1366,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// ghost comes. Built for every card, so that the ones after it keep
 		// their place in the tree as the stage comes and goes.
 		badge := ui.Box(c).Absolute().Left(0).Top(-verticalCompensation).Size(box.W, box.H).
-			TransformOrigin(originX, originY).Scale(lift, lift).Perspective(perspective).Opacity(shown * ghost).PassThrough()
+			TransformOrigin(originX, originY).Scale(lift, lift).Perspective(perspective).Opacity(shown * ghost).IgnoreInput(true)
 		badge.Children(func() {
 			// Anchor the stage mark to the card itself, not to the most
 			// recently active window in the group. The mark stays at the
@@ -1376,7 +1376,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			x, y := turnedPoint(b.X+b.W/2, b.Y+b.H/2, box.W, box.H, tilt, perspective, right)
 			stageBadge(c, ui.Rect{X: x - b.W/2, Y: y - b.H/2, W: b.W, H: b.H}, 0.5+0.5*ghost, badgeTurn*tilt*sign)
 		})
-		overlay := ui.Box(c).Absolute().Left(0).Top(-verticalCompensation).Size(box.W, box.H).TransformOrigin(originX, originY).Scale(lift, lift).Perspective(perspective).Opacity(iconOp).PassThrough()
+		overlay := ui.Box(c).Absolute().Left(0).Top(-verticalCompensation).Size(box.W, box.H).TransformOrigin(originX, originY).Scale(lift, lift).Perspective(perspective).Opacity(iconOp).IgnoreInput(true)
 		overlay.Children(func() {
 			for i := len(row) - 1; i >= 0; i-- {
 				w := g.apps[i].front()

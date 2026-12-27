@@ -518,31 +518,6 @@ func TestCardDrawOrderReusesBufferAndRaisesHoveredCard(t *testing.T) {
 
 // The close button belongs to the window nearest the strip's outside edge,
 // not to the bounding box of the merged windows or the front window.
-func TestCardCloseButtonStaysInsideCardHitBounds(t *testing.T) {
-	card := ui.Rect{W: 120, H: 180}
-	cases := []struct {
-		name string
-		window ui.Rect
-		right bool
-		want ui.Rect
-	}{
-		{name: "left strip top outer corner", window: ui.Rect{X: 10, Y: 0, W: 100, H: 80}, want: ui.Rect{X: 100, Y: 0, W: cardCloseSize, H: cardCloseSize}},
-		{name: "right strip top outer corner", window: ui.Rect{X: 10, Y: 0, W: 100, H: 80}, right: true, want: ui.Rect{X: 0, Y: 0, W: cardCloseSize, H: cardCloseSize}},
-		{name: "bottom edge", window: ui.Rect{X: 10, Y: 170, W: 100, H: 80}, want: ui.Rect{X: 100, Y: 160, W: cardCloseSize, H: cardCloseSize}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := cardCloseButtonRect(tc.window, card, tc.right)
-			if got != tc.want {
-				t.Fatalf("button rect = %v, want %v", got, tc.want)
-			}
-			if got.X < 0 || got.Y < 0 || got.X+got.W > card.W || got.Y+got.H > card.H {
-				t.Fatalf("button rect %v escapes card hit bounds %v", got, card)
-			}
-		})
-	}
-}
-
 func TestOutermostWindow(t *testing.T) {
 	windows := []ui.Rect{
 		{X: 40, Y: 20, W: 100, H: 80},

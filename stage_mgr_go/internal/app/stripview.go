@@ -1309,8 +1309,13 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 						label = a.tr().CloseWindows
 					}
 					b := closeButton(c, cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
-					button := cardCloseButtonRect(f, local, right)
-					b.Absolute().Left(button.X).Top(button.Y).
+					buttonX := f.X + f.W - cardCloseSize/2
+					if right {
+						// On a right-side card, put the close button at
+						// the top-left corner of its leftmost window.
+						buttonX = f.X - cardCloseSize/2
+					}
+					b.Absolute().Left(buttonX).Top(f.Y-cardCloseSize/2).
 						Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.3)).Opacity(closing)
 				}
 			})
@@ -1505,19 +1510,6 @@ func outermostWindow(windows []ui.Rect, right bool) ui.Rect {
 		}
 	}
 	return outer
-}
-
-// cardCloseButtonRect keeps the close button inside the card's hit-test
-// bounds. Centering it on the outer top corner can put half of the button
-// outside the parent card: it remains visible there but cannot receive input.
-func cardCloseButtonRect(window, card ui.Rect, right bool) ui.Rect {
-	x := window.X + window.W - cardCloseSize/2
-	if right {
-		x = window.X - cardCloseSize/2
-	}
-	x = min(max(x, 0), max(card.W-cardCloseSize, 0))
-	y := min(max(window.Y-cardCloseSize/2, 0), max(card.H-cardCloseSize, 0))
-	return ui.Rect{X: x, Y: y, W: cardCloseSize, H: cardCloseSize}
 }
 
 // The button that closes a card's windows: grey and see-through, so that

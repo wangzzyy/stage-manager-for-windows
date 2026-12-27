@@ -949,6 +949,12 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	originX := (1 - sign) / 2
 	originY, perspective := s.cardViewpoint(box, restTilt, a.settings.Tilt)
 	restHoverBounds := cardHoverBounds(box.W, box.H, restTilt, 1, originX, originY, perspective, right)
+	// Keep the resting recognition zone as wide as the card's zero-tilt
+	// projection. The visible card narrows with perspective, but the hover
+	// target should not shrink horizontally and make edge hovering unstable.
+	flatHoverBounds := cardHoverBounds(box.W, box.H, 0, 1, originX, originY, perspective, right)
+	restHoverBounds.X = flatHoverBounds.X
+	restHoverBounds.W = flatHoverBounds.W
 	animatedTilt, animatedLift := st.tilt, st.lift
 	if animatedLift <= 0 {
 		animatedTilt, animatedLift = restTilt, 1

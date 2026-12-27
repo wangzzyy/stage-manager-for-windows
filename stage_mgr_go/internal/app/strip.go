@@ -121,6 +121,7 @@ type strip struct {
 	near float32
 	viewOffsetX float32 // current horizontal slide of the strip's root, in DIPs
 	pointerX, pointerY float32 // cursor position sampled once for this view frame, in strip-local DIPs
+	pointerCardKey string // card under the pointer in the previous frame's actual hit bounds
 	pointerValid bool
 	// joined is whether the corner button below the strip joins its
 	// panel into one button (corner.go), and footHover and footPress

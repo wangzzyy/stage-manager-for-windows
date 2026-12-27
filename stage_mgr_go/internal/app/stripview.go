@@ -381,8 +381,10 @@ func (s *strip) view(c *ui.Context) {
 	root.Translate(x, 0)
 	s.viewOffsetX = x
 	s.pointerValid = s.scale > 0
+	s.pointerCardKey = ""
 	if s.pointerValid {
 		s.pointerX, s.pointerY = s.toLocal(winapi.Cursor())
+		s.pointerCardKey = cardAtPointer(s.hits, s.hitKeys, s.pointerX, s.pointerY)
 	}
 	s.away = !s.shown && !stopped && root.Settled("reveal")
 	root.HandleInput(func(ev ui.InputEvent) bool {
@@ -825,6 +827,19 @@ func cardHoverContains(r ui.Rect, x, y float32) bool {
 	return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
 }
 
+// cardAtPointer returns the topmost card whose actual rendered bounds contain
+// the pointer. The hit list is kept in draw order, so later entries are above
+// earlier ones. This prevents a neighbouring card's broad resting hover zone
+// from stealing a pointer that is already over another visible card.
+func cardAtPointer(hits []ui.Rect, keys []string, x, y float32) string {
+	for i := min(len(hits), len(keys)) - 1; i >= 0; i-- {
+		if cardHoverContains(hits[i], x, y) {
+			return keys[i]
+		}
+	}
+	return ""
+}
+
 func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	a, d := s.a, s.d
 	st := d.card(g.key)
@@ -975,8 +990,9 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		localPointerX = (pointerX-frameBox.X)/frameBox.W*box.W
 		localPointerY = (pointerY-frameBox.Y)/frameBox.H*box.H
 	}
-	inRecognitionZone := s.pointerValid && (cardHoverContains(restHoverBounds, localPointerX, localPointerY) ||
-		cardHoverContains(animatedHoverBounds, localPointerX, localPointerY))
+	inRecognitionZone := s.pointerValid && (s.pointerCardKey == "" || s.pointerCardKey == g.key) &&
+		(cardHoverContains(restHoverBounds, localPointerX, localPointerY) ||
+			cardHoverContains(animatedHoverBounds, localPointerX, localPointerY))
 	// A card being landed in holds still for its flights, but takes clicks:
 	// one turns them back. While a card is dragged, the others take no
 	// notice of the pointer passing over them as they make room: they

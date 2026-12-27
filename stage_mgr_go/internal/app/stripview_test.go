@@ -649,3 +649,23 @@ func TestCollectVisibleCardIconOverlaysReusesAndClearsMap(t *testing.T) {
 		t.Fatalf("previous frame membership survived: %v", got)
 	}
 }
+
+func TestCardAtPointerPrefersTopmostActualCard(t *testing.T) {
+	hits := []ui.Rect{
+		{X: 0, Y: 0, W: 100, H: 100},
+		{X: 40, Y: 0, W: 100, H: 100},
+	}
+	keys := []string{"mail", "notes"}
+	if got := cardAtPointer(hits, keys, 50, 50); got != "notes" {
+		t.Fatalf("overlapping hit bounds selected %q, want topmost notes", got)
+	}
+	if got := cardAtPointer(hits, keys, 20, 50); got != "mail" {
+		t.Fatalf("single hit selected %q, want mail", got)
+	}
+	if got := cardAtPointer(hits, keys, 160, 50); got != "" {
+		t.Fatalf("outside pointer selected %q, want none", got)
+	}
+	if got := cardAtPointer(hits, keys[:1], 50, 50); got != "mail" {
+		t.Fatalf("mismatched hit/key lengths selected %q, want mail", got)
+	}
+}

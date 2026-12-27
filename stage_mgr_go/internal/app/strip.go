@@ -120,6 +120,8 @@ type strip struct {
 	// where the strip lets the pointer through and so hears nothing of it.
 	near float32
 	viewOffsetX float32 // current horizontal slide of the strip's root, in DIPs
+	pointerX, pointerY float32 // cursor position sampled once for this view frame, in strip-local DIPs
+	pointerValid bool
 	// joined is whether the corner button below the strip joins its
 	// panel into one button (corner.go), and footHover and footPress
 	// whether the pointer is over the panel and its button down on it,

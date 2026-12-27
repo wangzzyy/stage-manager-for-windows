@@ -380,6 +380,10 @@ func (s *strip) view(c *ui.Context) {
 	}
 	root.Translate(x, 0)
 	s.viewOffsetX = x
+	s.pointerValid = s.scale > 0
+	if s.pointerValid {
+		s.pointerX, s.pointerY = s.toLocal(winapi.Cursor())
+	}
 	s.away = !s.shown && !stopped && root.Settled("reveal")
 	root.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind != ui.InputScroll {
@@ -935,7 +939,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		animatedTilt, animatedLift = restTilt, 1
 	}
 	animatedHoverBounds := cardHoverBounds(box.W, box.H, animatedTilt, animatedLift, originX, originY, perspective, right)
-	pointerX, pointerY := s.toLocal(winapi.Cursor())
+	pointerX, pointerY := s.pointerX, s.pointerY
 	frameBox := st.visualBox
 	if frameBox.W <= 0 || frameBox.H <= 0 {
 		frameBox = st.box
@@ -948,8 +952,8 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		localPointerX = (pointerX-frameBox.X)/frameBox.W*box.W
 		localPointerY = (pointerY-frameBox.Y)/frameBox.H*box.H
 	}
-	inRecognitionZone := cardHoverContains(restHoverBounds, localPointerX, localPointerY) ||
-		cardHoverContains(animatedHoverBounds, localPointerX, localPointerY)
+	inRecognitionZone := s.pointerValid && (cardHoverContains(restHoverBounds, localPointerX, localPointerY) ||
+		cardHoverContains(animatedHoverBounds, localPointerX, localPointerY))
 	// A card being landed in holds still for its flights, but takes clicks:
 	// one turns them back. While a card is dragged, the others take no
 	// notice of the pointer passing over them as they make room: they

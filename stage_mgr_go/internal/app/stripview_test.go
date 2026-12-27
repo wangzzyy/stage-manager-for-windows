@@ -650,6 +650,22 @@ func TestCollectVisibleCardIconOverlaysReusesAndClearsMap(t *testing.T) {
 	}
 }
 
+func TestCachedCardHoverBoundsReusesStableInputsAndInvalidatesChanges(t *testing.T) {
+	var cache cardHoverBoundsCache
+	first := cachedCardHoverBounds(&cache, 180, 100, 12, 1.04, 0, 0.5, 160, false)
+	second := cachedCardHoverBounds(&cache, 180, 100, 12, 1.04, 0, 0.5, 160, false)
+	if first != second {
+		t.Fatalf("cached bounds changed: first=%+v second=%+v", first, second)
+	}
+	if !cache.valid || cache.bounds != first {
+		t.Fatalf("cache was not populated: %+v", cache)
+	}
+	changed := cachedCardHoverBounds(&cache, 180, 100, 20, 1.04, 0, 0.5, 160, false)
+	if changed == first || cache.tilt != 20 {
+		t.Fatalf("changed pose did not invalidate cache: old=%+v new=%+v cache=%+v", first, changed, cache)
+	}
+}
+
 func TestCardAtPointerPrefersTopmostActualCard(t *testing.T) {
 	hits := []ui.Rect{
 		{X: 0, Y: 0, W: 100, H: 100},

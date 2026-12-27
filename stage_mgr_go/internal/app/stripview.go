@@ -1299,26 +1299,29 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 					preserveAspect := landingLayer != nil && landingLayer.landing != nil && landingLayer.landing.hwnd == h
 					s.windowStill(c, g, i, stack[i], gray, preserveAspect)
 				}
-				// Put the close button on the window furthest toward the
-				// display's outer edge, regardless of which window is in front.
-				closing := el.AnimateTo("close", b2f(live && !st.dragging), fadeQuick)
-				if closing > 0 {
-					f := outermostWindow(stack, right)
-					label := a.tr().CloseWindow
-					if len(g.windows) > 1 {
-						label = a.tr().CloseWindows
-					}
-					b := closeButton(c, cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
-					buttonX := f.X + f.W - cardCloseSize/2
-					if right {
-						// On a right-side card, put the close button at
-						// the top-left corner of its leftmost window.
-						buttonX = f.X - cardCloseSize/2
-					}
-					b.Absolute().Left(buttonX).Top(f.Y-cardCloseSize/2).
-						Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.3)).Opacity(closing)
-				}
+
 			})
+			// Keep the close button in the card shell, outside the windows'
+			// hover scale/rotation/perspective. Otherwise the hover animation
+			// can move its hit rectangle between pointer-down and pointer-up.
+			// It still follows the card itself and the shell's vertical offset.
+			closing := el.AnimateTo("close", b2f(live && !st.dragging), fadeQuick)
+			if closing > 0 {
+				f := outermostWindow(stack, right)
+				label := a.tr().CloseWindow
+				if len(g.windows) > 1 {
+					label = a.tr().CloseWindows
+				}
+				b := closeButton(c, cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
+				buttonX := f.X + f.W - cardCloseSize/2
+				if right {
+					// On a right-side card, put the close button at
+					// the top-left corner of its leftmost window.
+					buttonX = f.X - cardCloseSize/2
+				}
+				b.Absolute().Left(buttonX).Top(f.Y-verticalCompensation-cardCloseSize/2).
+					Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.3)).Opacity(closing)
+			}
 		})
 		// The icons of a set's apps overlap a little, the first on top.
 		// For a window combination, anchor them to the card's lower corner,

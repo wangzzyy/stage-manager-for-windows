@@ -815,8 +815,7 @@ func cardHoverBounds(w, h, tilt, lift, originX, originY, perspective float32, ri
 		maxX, maxY = max(maxX, projectedX), max(maxY, projectedY)
 	}
 	// A small margin absorbs fractional-DIP rounding at the card edges.
-	const margin = float32(2)
-	return ui.Rect{X: minX - margin, Y: minY - margin, W: maxX - minX + 2*margin, H: maxY - minY + 2*margin}
+	return ui.Rect{X: minX - cardHoverMargin, Y: minY - cardHoverMargin, W: maxX - minX + 2*cardHoverMargin, H: maxY - minY + 2*cardHoverMargin}
 }
 
 func cardHoverContains(r ui.Rect, x, y float32) bool {
@@ -948,13 +947,16 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	restTilt, hoverTilt := cardTilts(a.settings.Tilt)
 	originX := (1 - sign) / 2
 	originY, perspective := s.cardViewpoint(box, restTilt, a.settings.Tilt)
+// Keep the hover-bound rounding margin shared by the projected and flat bounds.
+const cardHoverMargin = float32(2)
+
 	restHoverBounds := cardHoverBounds(box.W, box.H, restTilt, 1, originX, originY, perspective, right)
 	// At zero tilt and unit lift, the horizontal projection is the
 	// untransformed card width regardless of perspective or transform origin.
 	// Keep the same 2-DIP edge margin as cardHoverBounds without projecting
 	// four corners and evaluating trigonometry a second time.
-	restHoverBounds.X = -2
-	restHoverBounds.W = box.W + 4
+	restHoverBounds.X = -cardHoverMargin
+	restHoverBounds.W = box.W + 2*cardHoverMargin
 	animatedTilt, animatedLift := st.tilt, st.lift
 	if animatedLift <= 0 {
 		animatedTilt, animatedLift = restTilt, 1

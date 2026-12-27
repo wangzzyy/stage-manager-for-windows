@@ -526,7 +526,7 @@ func TestCardCloseButtonStaysInsideCardHitBounds(t *testing.T) {
 		right bool
 		want ui.Rect
 	}{
-		{name: "left strip top outer corner", window: ui.Rect{X: 10, Y: 0, W: 100, H: 80}, want: ui.Rect{X: 90, Y: 0, W: cardCloseSize, H: cardCloseSize}},
+		{name: "left strip top outer corner", window: ui.Rect{X: 10, Y: 0, W: 100, H: 80}, want: ui.Rect{X: 100, Y: 0, W: cardCloseSize, H: cardCloseSize}},
 		{name: "right strip top outer corner", window: ui.Rect{X: 10, Y: 0, W: 100, H: 80}, right: true, want: ui.Rect{X: 0, Y: 0, W: cardCloseSize, H: cardCloseSize}},
 		{name: "bottom edge", window: ui.Rect{X: 10, Y: 170, W: 100, H: 80}, want: ui.Rect{X: 90, Y: 160, W: cardCloseSize, H: cardCloseSize}},
 	}

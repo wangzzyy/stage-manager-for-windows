@@ -214,6 +214,8 @@ func TestFitIn(t *testing.T) {
 func testLineup(t *testing.T) (*strip, *[]request, *ui.Tester) {
 	t.Helper()
 	s, got, _ := testStrip(t)
+	// These interaction tests exercise the lineup feature explicitly; it is off by default now.
+	s.a.settings.StageList = true
 	win := func(h int, app string, z int) catalog.Window {
 		return catalog.Window{HWND: winapi.HWND(h), Title: app + " window", App: app, Z: z, Frame: winapi.Rect{Right: 1600, Bottom: 1000}}
 	}

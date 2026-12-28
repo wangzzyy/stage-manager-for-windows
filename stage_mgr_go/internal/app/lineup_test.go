@@ -155,6 +155,7 @@ func TestCardsAt(t *testing.T) {
 // jump.
 func TestCardsSlideForLineup(t *testing.T) {
 	s, _, tt := testStrip(t)
+	s.a.settings.StageList = true
 	// The lowest row the last card covers, down its middle.
 	bottom := func() int {
 		img := tt.Image()
@@ -214,6 +215,7 @@ func TestFitIn(t *testing.T) {
 func testLineup(t *testing.T) (*strip, *[]request, *ui.Tester) {
 	t.Helper()
 	s, got, _ := testStrip(t)
+	s.a.settings.SeparateWindows = false
 	// These interaction tests exercise the lineup feature explicitly; it is off by default now.
 	s.a.settings.StageList = true
 	win := func(h int, app string, z int) catalog.Window {

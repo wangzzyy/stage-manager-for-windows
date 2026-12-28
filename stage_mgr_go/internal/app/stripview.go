@@ -164,6 +164,15 @@ const (
 // none the card had.
 var catchUp = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Velocity: 1e-6}}
 
+// hoverCardLift keeps tilted cards at their resting size. Flat cards retain
+// the established 1.1x hover enlargement.
+func hoverCardLift(tilt int) float32 {
+	if tilt == 0 {
+		return 1.1
+	}
+	return 1
+}
+
 func (d *display) card(key string) *cardState {
 	st := d.cards[key]
 	if st == nil {
@@ -1063,7 +1072,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			lift = 0.86
 		}
 	case live:
-		lift = 1.045
+		lift = hoverCardLift(a.settings.Tilt)
 	}
 	// Make the card being merged into visibly receive the dragged card.
 	if drag := a.cardDrag; drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == g.key {
@@ -1072,7 +1081,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if mergeFrame {
 		lift = 1
 	} else {
-		lift = el.AnimateTo("lift", lift, ui.Snappy)
+		lift = el.AnimateTo("lift", lift, tiltAnimation)
 	}
 	st.tilt, st.lift = tilt, lift
 	var ox, oy float32

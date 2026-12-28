@@ -47,7 +47,9 @@ func (a *App) peekStart(h winapi.HWND) {
 				return // over already
 			}
 			b, ok := buttonAt(buttons, tb.at)
-			debugf("peek at %q (%s), err=%v", b.Name, b.AppID, err)
+			if debugOn {
+				debugf("peek at %q (%s), err=%v", b.Name, b.AppID, err)
+			}
 			if !ok {
 				return
 			}
@@ -65,7 +67,9 @@ func (a *App) peekStart(h winapi.HWND) {
 // picked from its thumbnail is activated, and comes onto the stage as
 // Alt+Tab brings it.
 func (a *App) peekEnd() {
-	debugf("peek ends")
+	if debugOn {
+		debugf("peek ends")
+	}
 	a.peek = 0
 	a.park.Lower()
 	a.refreshSoon()

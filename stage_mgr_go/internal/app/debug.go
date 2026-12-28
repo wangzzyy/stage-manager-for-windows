@@ -165,13 +165,16 @@ type stopwatch struct {
 }
 
 func newStopwatch() *stopwatch {
+	if !debugOn {
+		return nil
+	}
 	now := time.Now()
 	return &stopwatch{start: now, last: now}
 }
 
 // lap ends a step named name.
 func (s *stopwatch) lap(name string) {
-	if !debugOn {
+	if !debugOn || s == nil {
 		return
 	}
 	now := time.Now()
@@ -181,7 +184,10 @@ func (s *stopwatch) lap(name string) {
 
 // report logs the steps as what, if they took longer than slowTask.
 func (s *stopwatch) report(what string) {
-	if el := time.Since(s.start); debugOn && el > slowTask {
+	if !debugOn || s == nil {
+		return
+	}
+	if el := time.Since(s.start); el > slowTask {
 		debugf("%s took %v: %s", what, el.Round(100*time.Microsecond), strings.Join(s.laps, ", "))
 	}
 }
@@ -205,7 +211,10 @@ func timed(fn func()) func() {
 // tookLong logs a task on the main thread begun at start, named by what,
 // should it have held the thread up for longer than slowTask.
 func tookLong(start time.Time, what func() string) {
-	if el := time.Since(start); debugOn && el > slowTask {
+	if !debugOn {
+		return
+	}
+	if el := time.Since(start); el > slowTask {
 		debugf("main thread: %s took %v", what(), el.Round(100*time.Microsecond))
 	}
 }

@@ -28,6 +28,9 @@ type lineup struct {
 	order []winapi.HWND
 	// known are the windows already listed, which new ones fade in among.
 	known  map[winapi.HWND]bool
+	knownScratch map[winapi.HWND]bool // next-frame membership, built without discarding the previous frame
+	wantScratch map[winapi.HWND]thumbAt // thumbnail placements reused between view frames
+	namesScratch map[string]string // app captions reused between view frames
 	thumbs map[winapi.HWND]*lineThumb
 	// Card overlays are separate from the stage-window lineup thumbnails.
 	cards map[string]map[winapi.HWND]*lineThumb
@@ -148,7 +151,13 @@ var (
 // pointer, empty where it does not show.
 func (s *strip) lineupView(c *ui.Context, l lineupLayout, ws []catalog.Window, dx float32) ui.Rect {
 	a, d := s.a, s.d
-	want := map[winapi.HWND]thumbAt{}
+	want := s.line.wantScratch
+	if want == nil {
+		want = make(map[winapi.HWND]thumbAt)
+		s.line.wantScratch = want
+	} else {
+		clear(want)
+	}
 	defer func() { s.placeThumbs(want, dx) }()
 	if l.box.W <= 0 || d.inOverview {
 		s.line.shown = false
@@ -162,7 +171,13 @@ func (s *strip) lineupView(c *ui.Context, l lineupLayout, ws []catalog.Window, d
 	s.line.shown = true
 	accent, _ := a.accent()
 	active := s.activeOf(ws)
-	names := map[string]string{}
+	names := s.line.namesScratch
+	if names == nil {
+		names = make(map[string]string, len(d.onStage))
+		s.line.namesScratch = names
+	} else {
+		clear(names)
+	}
 	for _, g := range d.onStage {
 		names[g.app] = g.name
 	}
@@ -174,11 +189,18 @@ func (s *strip) lineupView(c *ui.Context, l lineupLayout, ws []catalog.Window, d
 	if l.more.W > 0 {
 		s.lineMore(c, l.more, len(ws)-len(l.tiles))
 	}
-	listed := map[winapi.HWND]bool{}
+	listed := s.line.knownScratch
+	if listed == nil {
+		listed = make(map[winapi.HWND]bool, len(ws))
+	} else {
+		clear(listed)
+	}
 	for _, w := range ws {
 		listed[w.HWND] = true
 	}
-	s.line.known = listed
+	// Keep the previous frame's map alive until lineTile has finished
+	// consulting it; recycle it as scratch on the following frame.
+	s.line.knownScratch, s.line.known = s.line.known, listed
 	if !s.shown {
 		return ui.Rect{}
 	}
@@ -239,7 +261,9 @@ func (s *strip) lineTile(c *ui.Context, w catalog.Window, name string, i, n int,
 		return newSet([]*group{{app: a.groupKey(w), windows: []catalog.Window{w}}})
 	}
 	if el.Clicked() {
-		debugf("lineup: %x %q clicked", w.HWND, title)
+		if debugOn {
+			debugf("lineup: %x %q clicked", w.HWND, title)
+		}
 		a.request(actFront, d, one())
 	}
 	el.ContextMenu(func(m *ui.Menu) {
@@ -384,7 +408,9 @@ func (s *strip) placeThumbs(want map[winapi.HWND]thumbAt, dx float32) {
 			}
 			t, ok := winapi.RegisterThumbnail(s.hwnd, h)
 			if !ok {
-				debugf("lineup: no thumbnail of %x", h)
+				if debugOn {
+					debugf("lineup: no thumbnail of %x", h)
+				}
 				s.line.failed[h] = true
 				continue
 			}
@@ -506,7 +532,9 @@ func (s *strip) sampleTints() {
 				}
 			}
 			if changed {
-				debugf("lineup %s: tints %d", s.d.mon.Device, len(s.line.tints))
+				if debugOn {
+					debugf("lineup %s: tints %d", s.d.mon.Device, len(s.line.tints))
+				}
 			}
 			// Again, for those due, or the wake for the next.
 			s.win.Invalidate()

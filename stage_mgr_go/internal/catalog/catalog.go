@@ -17,6 +17,8 @@ import (
 type Window struct {
 	HWND  winapi.HWND
 	Title string
+	// ToolWindow records the extended-style bit already sampled during inspect().
+	ToolWindow bool
 	// App is the grouping identity used by the stage model.
 	App string
 	// Program is the underlying executable/application identity, shared by
@@ -114,9 +116,12 @@ func (c *Catalog) Windows() []Window {
 	for _, w := range out {
 		listed[w.HWND] = true
 	}
+	// Dialogs can share an owner chain. Read each HWND's direct owner at
+	// most once during this enumeration instead of walking shared links again.
+	owners := make(map[winapi.HWND]winapi.HWND)
 	kept := out[:0]
 	for _, w := range out {
-		if !ownedByListed(w.HWND, listed) {
+		if !ownedByListed(w.HWND, listed, owners) {
 			w.Z = len(kept)
 			kept = append(kept, w)
 		}
@@ -139,13 +144,21 @@ func (c *Catalog) Movable() []winapi.HWND {
 	return out
 }
 
-func ownedByListed(h winapi.HWND, listed map[winapi.HWND]bool) bool {
-	o := winapi.Owner(h)
+func ownedByListed(h winapi.HWND, listed map[winapi.HWND]bool, owners map[winapi.HWND]winapi.HWND) bool {
+	owner := func(h winapi.HWND) winapi.HWND {
+		if o, ok := owners[h]; ok {
+			return o
+		}
+		o := winapi.Owner(h)
+		owners[h] = o
+		return o
+	}
+	o := owner(h)
 	for i := 0; o != 0 && i < 16; i++ {
 		if listed[o] {
 			return true
 		}
-		o = winapi.Owner(o)
+		o = owner(o)
 	}
 	return false
 }
@@ -190,12 +203,13 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 	if title == "" {
 		return Window{}, false
 	}
-	w := Window{HWND: h, Title: title, Foreground: h == fg}
-	w.Rect, w.Frame = winapi.WindowRect(h), winapi.FrameBounds(h)
+	w := Window{HWND: h, Title: title, Foreground: h == fg, ToolWindow: ex&winapi.WsExToolWindow != 0}
+	w.Rect = winapi.WindowRect(h)
+	w.Frame = winapi.FrameBoundsOr(h, w.Rect)
 	if w.Frame.W() < 40 || w.Frame.H() < 30 {
 		return Window{}, false
 	}
-	id := c.resolve(h, class, pid)
+	id := c.resolve(h, class, pid, title)
 	if c.filter != nil && !c.filter[settings.ExeName(id.exe)] {
 		return Window{}, false
 	}
@@ -206,7 +220,7 @@ func (c *Catalog) inspect(h, fg winapi.HWND, floating bool) (Window, bool) {
 // resolve finds the app of a window. UWP windows are hosted by
 // ApplicationFrameHost, and the app is the process of the CoreWindow
 // inside; a suspended app has detached it and stays apart.
-func (c *Catalog) resolve(h winapi.HWND, class string, pid uint32) identity {
+func (c *Catalog) resolve(h winapi.HWND, class string, pid uint32, title string) identity {
 	if class == applicationFrameClass {
 		hosted := uint32(0)
 		winapi.EnumChildWindows(h, func(child winapi.HWND) bool {
@@ -220,7 +234,7 @@ func (c *Catalog) resolve(h winapi.HWND, class string, pid uint32) identity {
 			return true
 		})
 		if hosted == 0 {
-			return identity{key: "frame:" + strings.ToUpper(winapi.Title(h)), pid: pid}
+			return identity{key: "frame:" + strings.ToUpper(title), pid: pid}
 		}
 		pid = hosted
 	}
@@ -265,22 +279,39 @@ func (c *Catalog) Name(w Window) string {
 
 // OwnedWindows lists the visible windows whose owner chain leads to owner.
 func OwnedWindows(owner winapi.HWND) []winapi.HWND {
+	out, _ := ownedWindows(owner)
+	return out
+}
+
+// ownedWindows returns each visible descendant and its sampled direct owner.
+// The owner map is local to this enumeration so shared owner-chain links are
+// queried only once without retaining window relationships across refreshes.
+func ownedWindows(owner winapi.HWND) ([]winapi.HWND, map[winapi.HWND]winapi.HWND) {
 	var out []winapi.HWND
+	owners := make(map[winapi.HWND]winapi.HWND)
+	ownerOf := func(h winapi.HWND) winapi.HWND {
+		if o, ok := owners[h]; ok {
+			return o
+		}
+		o := winapi.Owner(h)
+		owners[h] = o
+		return o
+	}
 	winapi.EnumWindows(func(h winapi.HWND) bool {
 		if h == owner || !winapi.IsWindowVisible(h) {
 			return true
 		}
-		o := winapi.Owner(h)
+		o := ownerOf(h)
 		for i := 0; o != 0 && i < 16; i++ {
 			if o == owner {
 				out = append(out, h)
 				break
 			}
-			o = winapi.Owner(o)
+			o = ownerOf(o)
 		}
 		return true
 	})
-	return out
+	return out, owners
 }
 
 // ShadowWindow finds the window an app draws owner's shadow in, as apps that
@@ -290,8 +321,9 @@ func OwnedWindows(owner winapi.HWND) []winapi.HWND {
 func ShadowWindow(owner winapi.HWND) (h winapi.HWND, insets winapi.Rect, ok bool) {
 	const reach = 128
 	frame := winapi.FrameBounds(owner)
-	for _, w := range OwnedWindows(owner) {
-		if winapi.Owner(w) != owner || winapi.ExStyle(w)&winapi.WsExLayered == 0 {
+	owned, owners := ownedWindows(owner)
+	for _, w := range owned {
+		if owners[w] != owner || winapi.ExStyle(w)&winapi.WsExLayered == 0 {
 			continue
 		}
 		r := winapi.WindowRect(w)

@@ -39,6 +39,9 @@ type cardState struct {
 	// tilt and lift are how the card's windows showed in the last frame,
 	// for windows flying out of it to start from.
 	tilt, lift float32
+	// closeHover keeps the card hovered while its transformed close button
+	// settles under the pointer, without interrupting the card animation.
+	closeHover bool
 	// arrive is where, on the screen, a card dragged in from another
 	// display's strip was let go, for it to settle into its slot from
 	// there rather than come in from the edge.
@@ -69,6 +72,8 @@ type cardState struct {
 	// True while this card has an actually visible live DWM preview.
 	// A hover-exit refreshes the still even if the DWM fade-in was not complete.
 	thumbPreviewVisible bool
+	// Cache hover geometry while its inputs are unchanged; animated poses invalidate naturally as they move.
+	restHoverBoundsCache, animatedHoverBoundsCache cardHoverBoundsCache
 	// Keep live DWM thumbnails off both cards through merge release and reflow.
 	dwmSuppressedUntil time.Time
 }
@@ -86,6 +91,19 @@ type cardIconOverlay struct {
 // window. A merged card may contain multiple groups backed by the same EXE.
 func cardIconOverlayKey(cardKey, app string, hwnd winapi.HWND) string {
 	return fmt.Sprintf("%s:%s:%x", cardKey, app, hwnd)
+}
+
+// collectVisibleCardIconOverlays reuses the strip's membership map across frames.
+func collectVisibleCardIconOverlays(overlays []cardIconOverlay, visible map[string]bool) map[string]bool {
+	if visible == nil {
+		visible = make(map[string]bool, len(overlays))
+	} else {
+		clear(visible)
+	}
+	for _, item := range overlays {
+		visible[item.cardKey] = true
+	}
+	return visible
 }
 
 // thumbView draws only app icons in a transparent sibling window. DWM keeps
@@ -145,6 +163,15 @@ const (
 // gap starts from rest: what velocity Jump would make of it, jumping, is
 // none the card had.
 var catchUp = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Velocity: 1e-6}}
+
+// hoverCardLift keeps tilted cards at their resting size. Flat cards retain
+// the established 1.1x hover enlargement.
+func hoverCardLift(tilt int) float32 {
+	if tilt == 0 {
+		return 1.06
+	}
+	return 1
+}
 
 func (d *display) card(key string) *cardState {
 	st := d.cards[key]
@@ -276,11 +303,19 @@ func mergeLayoutSlotCount(sets []*set, stage []string, cards map[string]*cardSta
 
 // cardLayout is the strip's resting card layout, including logical slots
 // retained by in-flight merges but excluding cards that are not live.
-func (s *strip) cardLayout(w,h float32) stripLayout {
-	d:=s.d
-	count:=len(d.sets)+mergeLayoutSlotCount(d.sets,d.model.Stage(),d.cards)
-	l:=layoutStrip(count,w,h,d.scroll,float32(s.a.settings.Spacing),s.a.panel(),s.lineupFor(w,h).extent,float32(s.a.settings.CardsAt),s.right())
-	if len(l.cards)>len(d.sets){l.cards=l.cards[:len(d.sets)]}
+func (s *strip) cardLayout(w, h float32) stripLayout {
+	return s.cardLayoutWithLineupExtent(w, h, s.lineupFor(w, h).extent)
+}
+
+// cardLayoutWithLineupExtent lays out the cards using the lineup height
+// already calculated for this view, without rebuilding the stage-window list.
+func (s *strip) cardLayoutWithLineupExtent(w, h, lineupExtent float32) stripLayout {
+	d := s.d
+	count := len(d.sets) + mergeLayoutSlotCount(d.sets, d.model.Stage(), d.cards)
+	l := layoutStrip(count, w, h, d.scroll, float32(s.a.settings.Spacing), s.a.panel(), lineupExtent, float32(s.a.settings.CardsAt), s.right())
+	if len(l.cards) > len(d.sets) {
+		l.cards = l.cards[:len(d.sets)]
+	}
 	return l
 }
 
@@ -305,11 +340,11 @@ func (s *strip) view(c *ui.Context) {
 	gap, p, at := float32(a.settings.Spacing), a.panel(), float32(a.settings.CardsAt)
 	// The cards keep below the list of the stage's windows.
 	staged := s.stageWindows()
-	line := s.lineupFor(w,h)
-	l := s.cardLayout(w,h)
+	line := layoutLineup(len(staged), w, h, right)
+	l := s.cardLayoutWithLineupExtent(w, h, line.extent)
 	if d.scroll > l.maxScroll(h) {
 		d.scroll = l.maxScroll(h)
-		l = s.cardLayout(w,h)
+		l = s.cardLayoutWithLineupExtent(w, h, line.extent)
 	}
 	d.layout = l
 	slots, n, order := s.room()
@@ -356,6 +391,12 @@ func (s *strip) view(c *ui.Context) {
 	}
 	root.Translate(x, 0)
 	s.viewOffsetX = x
+	s.pointerValid = s.scale > 0
+	s.pointerCardKey = ""
+	if s.pointerValid {
+		s.pointerX, s.pointerY = s.toLocal(winapi.Cursor())
+		s.pointerCardKey = cardAtPointer(s.hits, s.hitKeys, s.pointerX, s.pointerY)
+	}
 	s.away = !s.shown && !stopped && root.Settled("reveal")
 	root.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind != ui.InputScroll {
@@ -392,10 +433,8 @@ func (s *strip) view(c *ui.Context) {
 		list = s.lineupView(c, line, staged, x)
 	})
 	s.hits, s.hitKeys, s.footerHit, s.lineupHit = hits, hitKeys, footer, list
-	visibleOverlayCards := make(map[string]bool)
-	for _, item := range s.iconOverlays {
-		visibleOverlayCards[item.cardKey] = true
-	}
+	s.visibleIconOverlayCards = collectVisibleCardIconOverlays(s.iconOverlays, s.visibleIconOverlayCards)
+	visibleOverlayCards := s.visibleIconOverlayCards
 	for key := range s.iconOverlayPresented {
 		if !visibleOverlayCards[key] {
 			delete(s.iconOverlayPresented, key)
@@ -440,7 +479,9 @@ func (s *strip) footer(c *ui.Context, w, h float32) ui.Rect {
 	// A click lights the panel up and lets it go with a little pop, so it
 	// is seen to take the click in the moment before the overview opens.
 	if el.Clicked() {
-		debugf("overview panel clicked on %s", d.mon.Device)
+		if debugOn {
+			debugf("overview panel clicked on %s", d.mon.Device)
+		}
 		a.requestOverview(d)
 		d.flashAt = now
 		if hint := s.joint(); hint != nil {
@@ -749,6 +790,87 @@ func remainingUntil(until, now time.Time) time.Duration {
 
 // card draws the card of a set of apps and handles its input. It returns
 // where the card showed, in DIPs of the window, for hit testing.
+// cardHoverBounds returns the axis-aligned hit region of a card after its
+// perspective turn and lift. It is deliberately a conservative rectangle:
+// the pointer must not fall out of the hit region merely because the visible
+// card narrows while it turns.
+// cardHoverMargin is the edge allowance used by both projected and flat hover bounds.
+const cardHoverMargin = float32(2)
+
+type cardHoverBoundsCache struct {
+	w, h, tilt, lift, originX, originY, perspective float32
+	right bool
+	valid bool
+	bounds ui.Rect
+}
+
+func cachedCardHoverBounds(cache *cardHoverBoundsCache, w, h, tilt, lift, originX, originY, perspective float32, right bool) ui.Rect {
+	if cache.valid && cache.w == w && cache.h == h && cache.tilt == tilt && cache.lift == lift &&
+		cache.originX == originX && cache.originY == originY && cache.perspective == perspective && cache.right == right {
+		return cache.bounds
+	}
+	bounds := cardHoverBounds(w, h, tilt, lift, originX, originY, perspective, right)
+	*cache = cardHoverBoundsCache{
+		w: w, h: h, tilt: tilt, lift: lift, originX: originX, originY: originY,
+		perspective: perspective, right: right, valid: true, bounds: bounds,
+	}
+	return bounds
+}
+
+func cardHoverBounds(w, h, tilt, lift, originX, originY, perspective float32, right bool) ui.Rect {
+	if w <= 0 || h <= 0 {
+		return ui.Rect{}
+	}
+	if lift <= 0 {
+		lift = 1
+	}
+	verticalCompensation := (0.5 - originY) * h * (lift - 1)
+	points := [4][2]float32{{0, 0}, {w, 0}, {0, h}, {w, h}}
+	sin, cos := math.Sincos(math.Abs(float64(tilt)) * math.Pi / 180)
+	minX, minY := float32(math.MaxFloat32), float32(math.MaxFloat32)
+	maxX, maxY := -float32(math.MaxFloat32), -float32(math.MaxFloat32)
+	for _, point := range points {
+		// Match the actual element transform: scale around TransformOrigin,
+		// then rotate in perspective around the card's outer edge. In
+		// particular, perspective scales Y around originY, not h/2; those
+		// differ for cards near the top or bottom of the display.
+		x := originX*w + (point[0]-originX*w)*lift
+		u := x
+		if right {
+			u = w - x
+		}
+		k := perspective / (perspective + u*float32(sin))
+		projectedX := u * float32(cos) * k
+		if right {
+			projectedX = w - projectedX
+		}
+		originYInElement := originY * h
+		projectedY := -verticalCompensation + originYInElement +
+			(point[1]-originYInElement)*lift*k
+		minX, minY = min(minX, projectedX), min(minY, projectedY)
+		maxX, maxY = max(maxX, projectedX), max(maxY, projectedY)
+	}
+	// A small margin absorbs fractional-DIP rounding at the card edges.
+	return ui.Rect{X: minX - cardHoverMargin, Y: minY - cardHoverMargin, W: maxX - minX + 2*cardHoverMargin, H: maxY - minY + 2*cardHoverMargin}
+}
+
+func cardHoverContains(r ui.Rect, x, y float32) bool {
+	return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
+}
+
+// cardAtPointer returns the topmost card whose actual rendered bounds contain
+// the pointer. The hit list is kept in draw order, so later entries are above
+// earlier ones. This prevents a neighbouring card's broad resting hover zone
+// from stealing a pointer that is already over another visible card.
+func cardAtPointer(hits []ui.Rect, keys []string, x, y float32) string {
+	for i := min(len(hits), len(keys)) - 1; i >= 0; i-- {
+		if cardHoverContains(hits[i], x, y) {
+			return keys[i]
+		}
+	}
+	return ""
+}
+
 func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	a, d := s.a, s.d
 	st := d.card(g.key)
@@ -833,21 +955,23 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// by this frame's hit test. During merge reflow, layoutBox, box and
 		// visualBox can differ; that distinction is essential when diagnosing
 		// a rapid click that appears to select the neighbouring card.
-		queued := a.queued[d]
-		var queuedNext []string
-		if queued != nil {
-			queuedNext = slices.Clone(queued.next)
+		if debugOn {
+			queued := a.queued[d]
+			var queuedNext []string
+			if queued != nil {
+				queuedNext = slices.Clone(queued.next)
+			}
+			var runningNext []string
+			if a.running != nil && a.running.d == d {
+				runningNext = slices.Clone(a.running.next)
+			}
+			debugf("card click hit display=%s key=%q title=%q apps=%v hwnds=%v staged=%v modifiers=%v moved=%v held=%v hovered=%v merge_frame=%v merge_animating=%v merge_age=%v merge_remaining=%v merge_from=%v merge_to=%v merge_target_remaining=%v layout_box=%v hit_box=%v visual_box_prev=%v stage=%v heading=%v busy=%v running_next=%v queued_next=%v",
+				d.mon.Device, g.key, g.title(), g.names(), hwnds(g.windows), g.staged,
+				el.ClickModifiers(), st.moved, held, el.Hovered(), mergeFrame,
+				st.mergeAnimating, mergeAge(st.mergeStarted, c.Now()), mergeRemaining(st.mergeStarted, c.Now()),
+				st.mergeFrom, st.mergeTo, remainingUntil(st.mergeTargetUntil, c.Now()),
+				layoutBox, box, st.visualBox, d.model.Stage(), a.heading(d), a.busy, runningNext, queuedNext)
 		}
-		var runningNext []string
-		if a.running != nil && a.running.d == d {
-			runningNext = slices.Clone(a.running.next)
-		}
-		debugf("card click hit display=%s key=%q title=%q apps=%v hwnds=%v staged=%v modifiers=%v moved=%v held=%v hovered=%v merge_frame=%v merge_animating=%v merge_age=%v merge_remaining=%v merge_from=%v merge_to=%v merge_target_remaining=%v layout_box=%v hit_box=%v visual_box_prev=%v stage=%v heading=%v busy=%v running_next=%v queued_next=%v",
-			d.mon.Device, g.key, g.title(), g.names(), hwnds(g.windows), g.staged,
-			el.ClickModifiers(), st.moved, held, el.Hovered(), mergeFrame,
-			st.mergeAnimating, mergeAge(st.mergeStarted, c.Now()), mergeRemaining(st.mergeStarted, c.Now()),
-			st.mergeFrom, st.mergeTo, remainingUntil(st.mergeTargetUntil, c.Now()),
-			layoutBox, box, st.visualBox, d.model.Stage(), a.heading(d), a.busy, runningNext, queuedNext)
 		switch {
 		case g.staged:
 			// Nothing to switch to, and a click that does nothing looks like
@@ -866,12 +990,46 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		st.moved = false
 	}
 
+	// The card's idle pose and its last rendered animation pose both remain
+	// valid hover targets. Using their union prevents the pointer from
+	// repeatedly leaving a card as its perspective width changes at the edge.
+	restTilt, hoverTilt := cardTilts(a.settings.Tilt)
+	originX := (1 - sign) / 2
+	originY, perspective := s.cardViewpoint(box, restTilt, a.settings.Tilt)
+	restHoverBounds := cachedCardHoverBounds(&st.restHoverBoundsCache, box.W, box.H, restTilt, 1, originX, originY, perspective, right)
+	// At zero tilt and unit lift, the horizontal projection is the
+	// untransformed card width regardless of perspective or transform origin.
+	// Keep the same 2-DIP edge margin as cardHoverBounds without projecting
+	// four corners and evaluating trigonometry a second time.
+	restHoverBounds.X = -cardHoverMargin
+	restHoverBounds.W = box.W + 2*cardHoverMargin
+	animatedTilt, animatedLift := st.tilt, st.lift
+	if animatedLift <= 0 {
+		animatedTilt, animatedLift = restTilt, 1
+	}
+	animatedHoverBounds := cachedCardHoverBounds(&st.animatedHoverBoundsCache, box.W, box.H, animatedTilt, animatedLift, originX, originY, perspective, right)
+	pointerX, pointerY := s.pointerX, s.pointerY
+	frameBox := st.visualBox
+	if frameBox.W <= 0 || frameBox.H <= 0 {
+		frameBox = st.box
+	}
+	if frameBox.W <= 0 || frameBox.H <= 0 {
+		frameBox = box
+	}
+	localPointerX, localPointerY := pointerX, pointerY
+	if frameBox.W > 0 && frameBox.H > 0 {
+		localPointerX = (pointerX-frameBox.X)/frameBox.W*box.W
+		localPointerY = (pointerY-frameBox.Y)/frameBox.H*box.H
+	}
+	inRecognitionZone := s.pointerValid && (s.pointerCardKey == "" || s.pointerCardKey == g.key) &&
+		(cardHoverContains(restHoverBounds, localPointerX, localPointerY) ||
+			cardHoverContains(animatedHoverBounds, localPointerX, localPointerY))
 	// A card being landed in holds still for its flights, but takes clicks:
 	// one turns them back. While a card is dragged, the others take no
 	// notice of the pointer passing over them as they make room: they
 	// would lift, and capture their windows at full size for a switch that
 	// will not come, holding the main thread up mid-drag.
-	hovered := (st.dragging || (el.Hovered() || s.externalDragHoverKey == g.key) && a.cardDrag == nil) && !landing && !mergeFrame
+	hovered := (st.closeHover || st.dragging || (el.Hovered() || inRecognitionZone || s.externalDragHoverKey == g.key) && a.cardDrag == nil) && !landing && !mergeFrame
 	// The pointer coming onto the stage's card shakes it too, as a click
 	// does: it has nothing to bring, and it says so before the click that
 	// would ask. The shake moves the card from under the pointer and back, so
@@ -895,7 +1053,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 		// the size the card cannot show.
 		a.media.preview(g.windows)
 	}
-	restTilt, hoverTilt := cardTilts(a.settings.Tilt)
 	tilt := restTilt
 	if live {
 		tilt = hoverTilt
@@ -915,7 +1072,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 			lift = 0.86
 		}
 	case live:
-		lift = 1.045
+		lift = hoverCardLift(a.settings.Tilt)
 	}
 	// Make the card being merged into visibly receive the dragged card.
 	if drag := a.cardDrag; drag != nil && drag.from == d && drag.aim == aimMerge && drag.target == g.key {
@@ -924,7 +1081,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if mergeFrame {
 		lift = 1
 	} else {
-		lift = el.AnimateTo("lift", lift, ui.Snappy)
+		lift = el.AnimateTo("lift", lift, tiltAnimation)
 	}
 	st.tilt, st.lift = tilt, lift
 	var ox, oy float32
@@ -1111,11 +1268,6 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	// display's edge.
 	local := ui.Rect{W: box.W, H: box.H}
 	stack := a.stack(g, local, right)
-	originX := (1 - sign) / 2
-	// Keep the perspective fixed at the resting angle while the card
-	// turns toward the user. Recomputing it from the animated angle would
-	// drive it toward zero, then abruptly fall back to cardPerspective.
-	originY, perspective := s.cardViewpoint(box, restTilt, a.settings.Tilt)
 	// Scaling about the screen's vertical midpoint moves cards above and
 	// below it in opposite directions. Counter that scale-only displacement
 	// so hovering enlarges a card in place instead of pulling it toward the
@@ -1286,6 +1438,10 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 						label = a.tr().CloseWindows
 					}
 					b := closeButton(c, cardCloseSize, cardCloseRest, label, func() { a.request(actClose, d, g) })
+					// Keep the card hovered while its close button moves
+					// toward the pointer's final hover pose. The card itself
+					// can keep animating; no pose is frozen here.
+					st.closeHover = b.Hovered() || (st.closeHover && el.Hovered())
 					buttonX := f.X + f.W - cardCloseSize/2
 					if right {
 						// On a right-side card, put the close button at
@@ -1296,6 +1452,16 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 						Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.3)).Opacity(closing)
 				}
 			})
+			if debugOn {
+				// Red outlines show the resting and previous-frame animated
+				// recognition zones used by the hover union above.
+				ui.Box(c.Key("card-hover-rest-debug:"+g.key)).Absolute().
+					Left(restHoverBounds.X).Top(restHoverBounds.Y).Size(restHoverBounds.W, restHoverBounds.H).
+					Border(1, ui.RGB(255, 0, 0)).PassThrough()
+				ui.Box(c.Key("card-hover-animated-debug:"+g.key)).Absolute().
+					Left(animatedHoverBounds.X).Top(animatedHoverBounds.Y).Size(animatedHoverBounds.W, animatedHoverBounds.H).
+					Border(1, ui.RGB(255, 0, 0)).PassThrough()
+			}
 		})
 		// The icons of a set's apps overlap a little, the first on top.
 		// For a window combination, anchor them to the card's lower corner,
@@ -1323,7 +1489,7 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 				}
 				bounds := cardThumbnailBounds(overlayCard, r, originX, overlayOriginY, overlayVertical, lift, 0, 0, 1)
 				s.iconOverlays = append(s.iconOverlays, cardIconOverlay{
-					key: cardIconOverlayKey(g.key, app, g.apps[i].front().HWND), cardKey: g.key,
+					key: cardIconOverlayKey(g.key, app, w.HWND), cardKey: g.key,
 					rect: ui.Rect{X: float32(bounds.Left), Y: float32(bounds.Top), W: float32(bounds.W()), H: float32(bounds.H())},
 					icon: icon, shadow: a.media.iconShadows[app], opacity: iconOpacity,
 				})
@@ -1410,7 +1576,63 @@ func (s *strip) card(c *ui.Context, g *set, box ui.Rect) ui.Rect {
 	if !s.shown {
 		return ui.Rect{}
 	}
+	s.acknowledgeCardLanding(g, landing)
 	return visualBox
+}
+
+// acknowledgeCardLanding lets the flight layer retire each departing image
+// only after this strip frame has built the corresponding real card. This
+// prevents the final, resting flight pose from lingering underneath a card
+// that has already begun its pointer-hover tilt animation.
+func (s *strip) acknowledgeCardLanding(g *set, landing bool) {
+	if landing || g == nil || s.a.flights == nil {
+		return
+	}
+	l := s.a.flights.layers[s.d.mon.Device]
+	if l == nil || l.trip == nil {
+		return
+	}
+	t := l.trip
+	if t.phase != tripLanded || t.handoff != nil {
+		return
+	}
+	var presented []winapi.HWND
+	for _, fl := range l.list {
+		if fl.lands || t.cardPresented[fl.hwnd] {
+			continue
+		}
+		for _, w := range g.windows {
+			if w.HWND == fl.hwnd {
+				presented = append(presented, fl.hwnd)
+				break
+			}
+		}
+	}
+	if len(presented) == 0 {
+		return
+	}
+	post(func() {
+		if l.trip != t || t.phase != tripLanded || t.handoff != nil {
+			return
+		}
+		if t.cardPresented == nil {
+			t.cardPresented = make(map[winapi.HWND]bool)
+		}
+		changed := false
+		for _, hwnd := range presented {
+			if !t.cardPresented[hwnd] {
+				t.cardPresented[hwnd] = true
+				changed = true
+			}
+		}
+		if changed {
+			// This is a one-shot removal, not another animation frame. The
+			// invalidation already schedules the layer to clear its old pixels;
+			// asking the pacer as well would enqueue a second full-display paint
+			// after DwmFlush, competing with the card's hover animation.
+			l.win.Invalidate()
+		}
+	})
 }
 
 

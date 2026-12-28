@@ -18,8 +18,10 @@ import (
 // it, rather than fly over it, and their cards slide into the strip.
 func (a *App) switchStage(d *display, next []string, focus winapi.HWND, activate, followed bool) {
 	if d != nil {
-		debugf("switchStage call display=%s requested_next=%v focus=%x activate=%v followed=%v current_stage=%v heading=%v busy=%v",
+		if debugOn {
+			debugf("switchStage call display=%s requested_next=%v focus=%x activate=%v followed=%v current_stage=%v heading=%v busy=%v",
 			d.mon.Device, slices.Clone(next), focus, activate, followed, d.model.Stage(), a.heading(d), a.busy)
+		}
 	}
 	a.start(&switchRequest{d: d, next: next, focus: focus, activate: activate, followed: followed})
 }
@@ -29,19 +31,25 @@ func (a *App) switchStage(d *display, next []string, focus winapi.HWND, activate
 func (a *App) start(r *switchRequest) {
 	d, next, focus, activate, followed := r.d, r.next, r.focus, r.activate, r.followed
 	if d != nil {
-		var runningNext, previousQueued []string
-		if a.running != nil && a.running.d == d {
-			runningNext = slices.Clone(a.running.next)
+		if debugOn {
+			var runningNext, previousQueued []string
+			if a.running != nil && a.running.d == d {
+				runningNext = slices.Clone(a.running.next)
+			}
+			if previous := a.queued[d]; previous != nil {
+				previousQueued = slices.Clone(previous.next)
+			}
+			if debugOn {
+				debugf("switch request begin id=%p display=%s next=%v focus=%x activate=%v followed=%v restore_handles=%v current_stage=%v heading=%v busy=%v running_id=%p running_next=%v previous_queued=%v",
+				r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
+				d.model.Stage(), a.heading(d), a.busy, a.running, runningNext, previousQueued)
+			}
 		}
-		if previous := a.queued[d]; previous != nil {
-			previousQueued = slices.Clone(previous.next)
-		}
-		debugf("switch request begin id=%p display=%s next=%v focus=%x activate=%v followed=%v restore_handles=%v current_stage=%v heading=%v busy=%v running_id=%p running_next=%v previous_queued=%v",
-			r, d.mon.Device, slices.Clone(next), focus, activate, followed, r.restoreHandles,
-			d.model.Stage(), a.heading(d), a.busy, a.running, runningNext, previousQueued)
 	}
 	if !a.live(d) {
-		debugf("switch request ignored id=%p: display is not managed", r)
+		if debugOn {
+			debugf("switch request ignored id=%p: display is not managed", r)
+		}
 		return
 	}
 	// A fresh request supersedes any older request that was merely waiting
@@ -54,7 +62,9 @@ func (a *App) start(r *switchRequest) {
 			}
 			delete(a.deferredSwitches, d)
 			delete(a.deferredSwitchTimers, d)
-			debugf("switch deferred request superseded display=%s old_id=%p new_id=%p", d.mon.Device, pending, r)
+			if debugOn {
+				debugf("switch deferred request superseded display=%s old_id=%p new_id=%p", d.mon.Device, pending, r)
+			}
 		} else {
 			delete(a.deferredSwitches, d)
 			delete(a.deferredSwitchTimers, d)
@@ -64,9 +74,11 @@ func (a *App) start(r *switchRequest) {
 		// Keep only the latest request and immediately hand the in-air
 		// windows to it. Card picks must remain interruptible during flight.
 		previous := a.queued[d]
-		debugf("switch request queued id=%p display=%s replacing_queued_id=%p replacing_next=%v running_id=%p running_next=%v requested_next=%v interrupt=true",
+		if debugOn {
+			debugf("switch request queued id=%p display=%s replacing_queued_id=%p replacing_next=%v running_id=%p running_next=%v requested_next=%v interrupt=true",
 			r, d.mon.Device, previous, func() []string { if previous != nil { return slices.Clone(previous.next) }; return nil }(),
 			a.running, func() []string { if a.running != nil { return slices.Clone(a.running.next) }; return nil }(), slices.Clone(next))
+		}
 		a.queued[d] = r
 		a.flights.interrupt(d)
 		return
@@ -88,11 +100,15 @@ func (a *App) start(r *switchRequest) {
 		// retry would commit the second window as a standalone stage, and the
 		// later join callback would see only that already-replaced stage.
 		if merged := snapAssistFollowedStageApps(a.heading(d), app, followed); len(merged) > 0 {
-			debugf("switch includes Snap Assist HWND=%x app=%q in stage=%v", w.HWND, app, merged)
+			if debugOn {
+				debugf("switch includes Snap Assist HWND=%x app=%q in stage=%v", w.HWND, app, merged)
+			}
 			r.next = merged
 			next = merged
 		}
-		debugf("switch waits for Snap Assist HWND=%x app=%q", w.HWND, app)
+		if debugOn {
+			debugf("switch waits for Snap Assist HWND=%x app=%q", w.HWND, app)
+		}
 		var timer *time.Timer
 		timer = after(170*time.Millisecond, func() {
 			if a.deferredSwitches[d] != r || a.deferredSwitchTimers[d] != timer {
@@ -223,8 +239,10 @@ func (a *App) start(r *switchRequest) {
 		return
 	}
 	a.busy = true
-	debugf("switch %s to %v: departing %v arriving %v focus %x activate=%v followed=%v",
+	if debugOn {
+		debugf("switch %s to %v: departing %v arriving %v focus %x activate=%v followed=%v",
 		d.mon.Device, next, hwnds(departing), hwnds(arriving), focus, activate, followed)
+	}
 	r.focus = focus
 	a.running = r
 	// Stills taken as the pointer came to the strip are fresh enough, and
@@ -284,7 +302,9 @@ func (a *App) start(r *switchRequest) {
 	// Each leaving window gets a fresh still to fly into its card with.
 	t0 := time.Now()
 	a.media.capture(hs, false, false, captureWait, func() {
-		debugf("switch: captured %d in %v", len(hs), time.Since(t0))
+		if debugOn {
+			debugf("switch: captured %d in %v", len(hs), time.Since(t0))
+		}
 		sw := newStopwatch()
 		defer sw.report("switch: setting the flights off")
 		// The arriving windows grow out of the cards as they show now,
@@ -409,47 +429,62 @@ func (h *handover) takeOff() {
 		if h.activate && h.focus != 0 && w.HWND == foregroundRoot {
 			h.deferredPark = append(h.deferredPark, w)
 			h.suppressDeferredForeground(w.HWND)
-			var layer winapi.HWND
-			if h.a.flights != nil {
-				if l := h.a.flights.layers[h.d.mon.Device]; l != nil {
-					layer = l.hwnd
+			if debugOn {
+				var layer winapi.HWND
+				if h.a.flights != nil {
+					if l := h.a.flights.layers[h.d.mon.Device]; l != nil {
+						layer = l.hwnd
+					}
+				}
+				var order []string
+				winapi.EnumWindows(func(hwnd winapi.HWND) bool {
+					order = append(order, fmt.Sprintf("%x:%08x:%q", hwnd, winapi.ExStyle(hwnd), winapi.Title(hwnd)))
+					return len(order) < 16
+				})
+				if debugOn {
+					debugf("stage park deferred foreground hwnd=%x focus=%x exstyle=%08x previous=%x previous_exstyle=%08x layer=%x layer_previous=%x zorder_top=%v",
+					w.HWND, h.focus, winapi.ExStyle(w.HWND), winapi.PreviousWindow(w.HWND),
+					winapi.ExStyle(winapi.PreviousWindow(w.HWND)), layer, winapi.PreviousWindow(layer), order)
 				}
 			}
-			var order []string
-			winapi.EnumWindows(func(hwnd winapi.HWND) bool {
-				order = append(order, fmt.Sprintf("%x:%08x:%q", hwnd, winapi.ExStyle(hwnd), winapi.Title(hwnd)))
-				return len(order) < 16
-			})
-			debugf("stage park deferred foreground hwnd=%x focus=%x exstyle=%08x previous=%x previous_exstyle=%08x layer=%x layer_previous=%x zorder_top=%v",
-				w.HWND, h.focus, winapi.ExStyle(w.HWND), winapi.PreviousWindow(w.HWND),
-				winapi.ExStyle(winapi.PreviousWindow(w.HWND)), layer, winapi.PreviousWindow(layer), order)
 			continue
 		}
-		before := winapi.WindowRect(w.HWND)
-		cursor := winapi.Cursor()
-		foreground := winapi.Foreground()
+		var before winapi.Rect
+		var cursor winapi.Point
+		var foreground winapi.HWND
+		if debugOn {
+			before = winapi.WindowRect(w.HWND)
+			cursor = winapi.Cursor()
+			foreground = winapi.Foreground()
+		}
 		immediate := false
 		if _, draggedHome := h.a.dropHomes[w.HWND]; draggedHome {
 			immediate = true
 		}
 		parked := h.a.parkWindow(w.HWND, immediate)
-		taskbarTop, hasTaskbar := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
-		debugf("stage park request hwnd=%x title=%q immediate=%v parked=%v before=%+v after=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
-			w.HWND, w.Title, immediate, parked, before, winapi.WindowRect(w.HWND), cursor, foreground, taskbarTop, hasTaskbar)
+		if debugOn {
+			taskbarTop, hasTaskbar := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
+			if debugOn {
+				debugf("stage park request hwnd=%x title=%q immediate=%v parked=%v before=%+v after=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
+				w.HWND, w.Title, immediate, parked, before, winapi.WindowRect(w.HWND), cursor, foreground, taskbarTop, hasTaskbar)
+			}
+		}
 		// Edge parking uses SWP_ASYNCWINDOWPOS. Sample after the target GUI
 		// thread has had time to process it, and correlate any Shell/taskbar
 		// foreground transition with the pointer and the actual parked frame.
-		for _, delay := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, 1500 * time.Millisecond, 4 * time.Second} {
-			delay := delay
-			hwnd := w.HWND
-			title := w.Title
-			after(delay, func() {
-				cur := winapi.Cursor()
-				fg := winapi.Foreground()
-				top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
-				debugf("stage park sample hwnd=%x title=%q delay=%s valid=%v rect=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
-					hwnd, title, delay, winapi.IsWindow(hwnd), winapi.WindowRect(hwnd), cur, fg, top, known)
-			})
+		if debugOn {
+			for _, delay := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, 1500 * time.Millisecond, 4 * time.Second} {
+				delay := delay
+				hwnd := w.HWND
+				title := w.Title
+				after(delay, func() {
+					cur := winapi.Cursor()
+					fg := winapi.Foreground()
+					top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
+					debugf("stage park sample hwnd=%x title=%q delay=%s valid=%v rect=%+v cursor=%+v foreground=%x taskbar_top=%d taskbar_known=%v",
+						hwnd, title, delay, winapi.IsWindow(hwnd), winapi.WindowRect(hwnd), cur, fg, top, known)
+				})
+			}
 		}
 		// A window dragged into the strip comes back where the drag began.
 		if r, ok := h.a.dropHomes[w.HWND]; ok {
@@ -462,9 +497,11 @@ func (h *handover) takeOff() {
 		// The late activation in land() runs after UnparkUnder has restored
 		// its native frame. This also avoids asking Explorer to reveal the
 		// auto-hidden taskbar for an off-screen foreground window.
-		top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
-		debugf("activate deferred %x rect=%+v fg=%x taskbar_top=%d taskbar_known=%v",
-			h.focus, winapi.WindowRect(h.focus), winapi.Foreground(), top, known)
+		if debugOn {
+			top, known := winapi.BottomTaskbarTop(winapi.MonitorInfo(h.d.mon.Handle))
+			debugf("activate deferred %x rect=%+v fg=%x taskbar_top=%d taskbar_known=%v",
+				h.focus, winapi.WindowRect(h.focus), winapi.Foreground(), top, known)
+		}
 	}
 }
 
@@ -554,15 +591,19 @@ func (h *handover) suppressDeferredForeground(hwnd winapi.HWND) {
 		// back safely. The fallback is only for a window we can layer anew.
 		visual.alpha = true
 	} else {
-		debugf("stage park deferred foreground visual suppression unavailable hwnd=%x", hwnd)
+		if debugOn {
+			debugf("stage park deferred foreground visual suppression unavailable hwnd=%x", hwnd)
+		}
 		return
 	}
 	h.deferredVisuals = append(h.deferredVisuals, visual)
 	// The first flight frame is already covering the HWND. Wait for DWM to
 	// apply suppression before the transparent layer starts shrinking.
 	winapi.DwmFlush()
-	debugf("stage park deferred foreground visually suppressed hwnd=%x cloak=%v alpha=%v",
+	if debugOn {
+		debugf("stage park deferred foreground visually suppressed hwnd=%x cloak=%v alpha=%v",
 		hwnd, visual.cloaked, visual.alpha)
+	}
 }
 
 // cloakDeferredForegroundForRestore converts an inherited temporary-alpha
@@ -581,7 +622,9 @@ func (h *handover) cloakDeferredForegroundForRestore(hwnd winapi.HWND) {
 			visual.cloaked = true
 			h.deferredVisuals[i] = visual
 			winapi.DwmFlush()
-			debugf("stage park deferred foreground suppression converted hwnd=%x alpha=false cloak=true", hwnd)
+			if debugOn {
+				debugf("stage park deferred foreground suppression converted hwnd=%x alpha=false cloak=true", hwnd)
+			}
 			return
 		}
 		// Leave the HWND non-layered so restoreWindowState can make its
@@ -589,7 +632,9 @@ func (h *handover) cloakDeferredForegroundForRestore(hwnd winapi.HWND) {
 		// No DWM flush occurs between removing our alpha style and that attempt.
 		visual.alpha = false
 		h.deferredVisuals[i] = visual
-		debugf("stage park deferred foreground suppression conversion unavailable hwnd=%x; native restore will retry suppression", hwnd)
+		if debugOn {
+			debugf("stage park deferred foreground suppression conversion unavailable hwnd=%x; native restore will retry suppression", hwnd)
+		}
 		return
 	}
 }
@@ -601,7 +646,9 @@ func (h *handover) restoreDeferredForegroundVisual(hwnd winapi.HWND) bool {
 		}
 		if winapi.IsWindow(hwnd) {
 			if visual.cloaked && !winapi.SetCloaked(hwnd, false) {
-				debugf("stage park deferred foreground uncloak failed hwnd=%x", hwnd)
+				if debugOn {
+					debugf("stage park deferred foreground uncloak failed hwnd=%x", hwnd)
+				}
 				return false
 			}
 			if visual.alpha {
@@ -630,7 +677,9 @@ func (h *handover) releaseDeferredForegroundVisual(hwnd winapi.HWND, attempt int
 		return
 	}
 	if frame.Intersects(winapi.MonitorInfo(h.d.mon.Handle).Monitor) {
-		debugf("stage park deferred foreground remained on display hwnd=%x frame=%+v; restoring visual state", hwnd, frame)
+		if debugOn {
+			debugf("stage park deferred foreground remained on display hwnd=%x frame=%+v; restoring visual state", hwnd, frame)
+		}
 	}
 	if !h.restoreDeferredForegroundVisual(hwnd) && attempt < 20 {
 		after(25*time.Millisecond, func() { h.releaseDeferredForegroundVisual(hwnd, attempt+1) })
@@ -653,8 +702,10 @@ func (h *handover) parkDeferredForeground(attempt int) {
 			after(25*time.Millisecond, func() { h.parkDeferredForeground(attempt + 1) })
 			return
 		}
-		debugf("stage park deferred foreground abandoned focus=%x foreground=%x windows=%v",
+		if debugOn {
+			debugf("stage park deferred foreground abandoned focus=%x foreground=%x windows=%v",
 			h.focus, foreground, hwnds(h.deferredPark))
+		}
 		h.restoreDeferredForegroundVisuals()
 		h.deferredPark = nil
 		return
@@ -678,8 +729,10 @@ func (h *handover) parkDeferredForeground(attempt int) {
 			h.a.park.Rehome(w.HWND, r)
 			delete(h.a.dropHomes, w.HWND)
 		}
-		debugf("stage park deferred foreground hwnd=%x parked=%v rect=%+v foreground=%x",
+		if debugOn {
+			debugf("stage park deferred foreground hwnd=%x parked=%v rect=%+v foreground=%x",
 			w.HWND, parked, winapi.WindowRect(w.HWND), foreground)
+		}
 		if parked {
 			hwnd := w.HWND
 			after(25*time.Millisecond, func() { h.releaseDeferredForegroundVisual(hwnd, 0) })
@@ -706,7 +759,9 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 	if a.drag != nil && a.drag.h == h {
 		return
 	}
-	debugf("card restore: attempt hwnd=%x mode=%d attempt=%d already_restored=%v", h, state.mode, attempt+1, alreadyRestored)
+	if debugOn {
+		debugf("card restore: attempt hwnd=%x mode=%d attempt=%d already_restored=%v", h, state.mode, attempt+1, alreadyRestored)
+	}
 	// If the original display disappeared while the card was parked, adapt
 	// the saved normal placement and visible mode to the nearest live monitor.
 	target := winapi.MonitorInfo(winapi.MonitorFromRect(state.home))
@@ -726,7 +781,9 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 			a.dragHints = make(map[winapi.HWND]windowDragSnapshot)
 		}
 		a.dragHints[h] = state
-		debugf("card restore: native mode %d restored for %x", state.mode, h)
+		if debugOn {
+			debugf("card restore: native mode %d restored for %x", state.mode, h)
+		}
 		return
 	}
 
@@ -736,7 +793,9 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 		a.park.RememberRestoreState(h, state.home, state.parkingState())
 	}
 	if attempt < 3 {
-		debugf("card restore: retry scheduled hwnd=%x mode=%d next_attempt=%d delay=90ms", h, state.mode, attempt+2)
+		if debugOn {
+			debugf("card restore: retry scheduled hwnd=%x mode=%d next_attempt=%d delay=90ms", h, state.mode, attempt+2)
+		}
 		after(90*time.Millisecond, func() {
 			current, ok := a.dragRestore[h]
 			if !ok || current.mode != state.mode || current.home != state.home {
@@ -746,7 +805,9 @@ func (a *App) restoreCardWindowMode(h winapi.HWND, state windowDragSnapshot, alr
 		})
 		return
 	}
-	debugf("card restore: native mode %d remains pending for %x after retries", state.mode, h)
+	if debugOn {
+		debugf("card restore: native mode %d remains pending for %x after retries", state.mode, h)
+	}
 }
 
 // stop hands the switch over to the one asked for meanwhile, mid-flight:
@@ -902,7 +963,9 @@ const (
 // request carries out what a card asks for once the frame is built. Tests
 // set App.act to see the requests instead.
 func (a *App) request(act action, d *display, s *set) {
-	debugf("card request %d for %q", act, s.title())
+	if debugOn {
+		debugf("card request %d for %q", act, s.title())
+	}
 	if a.act != nil {
 		a.act(act, d, s)
 		return
@@ -954,10 +1017,16 @@ func (a *App) captureStageZOrder(d *display) {
 		}
 		d.zOrder[w.HWND] = w.Z
 		live[w.HWND] = w.Z
-		captured = append(captured, w)
+		if debugOn {
+			if debugOn {
+			captured = append(captured, w)
+		}
+		}
 	}
 	refreshCardZOrderFromLive(d, live)
-	debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
+	if debugOn {
+		debugf("stage z-order snapshot %s front-to-back=%v", d.mon.Device, hwnds(captured))
+	}
 }
 
 // refreshCardZOrderFromLive updates a card only when every member has a
@@ -1312,7 +1381,7 @@ func (a *App) arrange(d *display, groups []*group, now time.Time) {
 		s := newSet(apps)
 		// newSet's fallback sort uses catalog Z values. Replace that order
 		// with the stable live snapshot while these HWNDs are parked.
-		sortWindowsByCapturedZOrder(s.windows, d.zOrder)
+		sortWindowsByCardZOrder(s.windows, d.zOrder, d.cardZOrder)
 		// A strip that lists every stage has the stage's own set in it.
 		s.staged = d.model.OnStage(names[0])
 		d.sets = append(d.sets, s)

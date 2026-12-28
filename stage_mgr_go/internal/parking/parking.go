@@ -268,7 +268,7 @@ func (s *Service) ParkImmediateFromOnEdge(h winapi.HWND, from, display winapi.Re
 		return false
 	}
 	s.parked[h] = parked{Home: home, Spot: spot, At: time.Now()}
-	s.logf("park %x %q from %v home %v edge spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
+	if s.Logf != nil { s.logf("park %x %q from %v home %v edge spot %v owner %x", h, winapi.Title(h), from, home, spot, 0) }
 	for _, owned := range catalog.OwnedWindows(h) {
 		if !s.IsParked(owned) {
 			s.parkOneUsing(owned, h, place, moveImmediate)
@@ -294,7 +294,7 @@ func (s *Service) ParkImmediateFrom(h winapi.HWND, from winapi.Rect) bool {
 		return false
 	}
 	s.parked[h] = parked{Home: home, Spot: spot, At: time.Now()}
-	s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), from, home, spot, 0)
+	if s.Logf != nil { s.logf("park %x %q from %v home %v spot %v owner %x", h, winapi.Title(h), from, home, spot, 0) }
 	dx, dy := spot.X-from.Left, spot.Y-from.Top
 	shiftX, shiftY := home.Left-from.Left, home.Top-from.Top
 	along := func(r winapi.Rect) (winapi.Rect, winapi.Point) {
@@ -417,11 +417,11 @@ func (s *Service) unpark(h winapi.HWND) (bool, bool) {
 		homePoint := reachable(homeRect)
 		if p.Restore == nil {
 			before := winapi.WindowRect(w)
-			s.logf("restore-trace phase=ordinary-unpark-before hwnd=%x visible=%v cloaked=%v window=%+v home=%+v",
-				w, winapi.IsWindowVisible(w), winapi.IsCloaked(w), before, homePoint)
+			if s.Logf != nil { s.logf("restore-trace phase=ordinary-unpark-before hwnd=%x visible=%v cloaked=%v window=%+v home=%+v",
+				w, winapi.IsWindowVisible(w), winapi.IsCloaked(w), before, homePoint) }
 			s.sendHome(w, homePoint)
-			s.logf("restore-trace phase=ordinary-unpark-after hwnd=%x visible=%v cloaked=%v window=%+v target=%+v",
-				w, winapi.IsWindowVisible(w), winapi.IsCloaked(w), winapi.WindowRect(w), homePoint)
+			if s.Logf != nil { s.logf("restore-trace phase=ordinary-unpark-after hwnd=%x visible=%v cloaked=%v window=%+v target=%+v",
+				w, winapi.IsWindowVisible(w), winapi.IsCloaked(w), winapi.WindowRect(w), homePoint) }
 			delete(s.restoreOnly, w)
 			continue
 		}
@@ -573,8 +573,12 @@ func reachable(r winapi.Rect) winapi.Point {
 // sendHome moves a window back onto the desktop and follows it until it
 // gets there (Chase).
 func (s *Service) sendHome(h winapi.HWND, p winapi.Point) {
-	s.logf("home %x %q from %v to %v", h, winapi.Title(h), at(h), p)
-	if !place(h, p) { s.logf("home %x %q: move deferred; will retry", h, winapi.Title(h)) }
+	if s.Logf != nil { s.logf("home %x %q from %v to %v", h, winapi.Title(h), at(h), p) }
+	if !place(h, p) {
+		if s.Logf != nil {
+			s.logf("home %x %q: move deferred; will retry", h, winapi.Title(h))
+		}
+	}
 	s.homing[h] = homing{to: p, at: time.Now()}
 }
 
@@ -591,12 +595,12 @@ func (s *Service) Chase() {
 			delete(s.homing, h)
 		case now.Sub(g.at) < chaseAfter:
 		case g.tries < chaseTries:
-			s.logf("chase %x %q at %v, not home at %v yet", h, winapi.Title(h), at(h), g.to)
+			if s.Logf != nil { s.logf("chase %x %q at %v, not home at %v yet", h, winapi.Title(h), at(h), g.to) }
 			place(h, g.to)
 			g.at, g.tries = now, g.tries+1
 			s.homing[h] = g
 		default:
-			s.logf("chase %x %q gave up on %v at %v: fitted on screen", h, winapi.Title(h), g.to, at(h))
+			if s.Logf != nil { s.logf("chase %x %q gave up on %v at %v: fitted on screen", h, winapi.Title(h), g.to, at(h)) }
 			fit(h)
 			delete(s.homing, h)
 		}
@@ -754,7 +758,7 @@ func (s *Service) Rehome(h winapi.HWND, home winapi.Rect) {
 			s.parked[w] = q
 		}
 	}
-	s.logf("rehome %x %q to %v", h, winapi.Title(h), home)
+	if s.Logf != nil { s.logf("rehome %x %q to %v", h, winapi.Title(h), home) }
 	s.save()
 }
 
@@ -916,13 +920,13 @@ func (s *Service) CollectEscaped() []winapi.HWND {
 			// Some apps, QQ Music among them, will not leave the desktop and
 			// stop at its edge. The window is as parked as it gets: where it
 			// stopped is its spot, and its home stays.
-			s.logf("parked %x %q moved itself from %v to %v", h, winapi.Title(h), p.Spot, r)
+			if s.Logf != nil { s.logf("parked %x %q moved itself from %v to %v", h, winapi.Title(h), p.Spot, r) }
 			p.Spot = winapi.Point{X: r.Left, Y: r.Top}
 			s.parked[h] = p
 			changed = true
 			continue
 		}
-		s.logf("parked %x %q escaped to %v; retaining home=%v restore=%s", h, winapi.Title(h), r, p.Home, restoreModeName(func() RestoreMode { if p.Restore != nil { return p.Restore.Mode }; return 0 }()))
+		if s.Logf != nil { s.logf("parked %x %q escaped to %v; retaining home=%v restore=%s", h, winapi.Title(h), r, p.Home, restoreModeName(func() RestoreMode { if p.Restore != nil { return p.Restore.Mode }; return 0 }())) }
 		s.invalidateEdgeZ(h)
 		s.escaped[h] = p
 		delete(s.parked, h)
@@ -1143,14 +1147,17 @@ func snappedOuterForVisibleFrame(target, insets winapi.Rect) winapi.Rect {
 // logRestoreTrace records the native state at a card-return boundary. Keep
 // this compact and phase-oriented so a single HWND can be followed end-to-end.
 func (s *Service) logRestoreTrace(phase string, h winapi.HWND, state RestoreState, result string) {
+	if s.Logf == nil {
+		return
+	}
 	r := winapi.WindowRect(h)
 	frame := winapi.FrameBounds(h)
 	exStyle := winapi.ExStyle(h)
-	s.logf("restore-trace phase=%s hwnd=%x mode=%s result=%s valid=%v visible=%v cloaked=%v zoomed=%v exstyle=%08x layered=%v window=%+v frame=%+v target=%+v normal=%+v show_cmd=%d",
+	if s.Logf != nil { s.logf("restore-trace phase=%s hwnd=%x mode=%s result=%s valid=%v visible=%v cloaked=%v zoomed=%v exstyle=%08x layered=%v window=%+v frame=%+v target=%+v normal=%+v show_cmd=%d",
 		phase, h, restoreModeName(state.Mode), result, winapi.IsWindow(h),
 		winapi.IsWindowVisible(h), winapi.IsCloaked(h), winapi.IsZoomed(h),
 		exStyle, exStyle&winapi.WsExLayered != 0,
-		r, frame, state.Rect, state.Placement.NormalPosition, state.Placement.ShowCmd)
+		r, frame, state.Rect, state.Placement.NormalPosition, state.Placement.ShowCmd) }
 }
 
 func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
@@ -1205,7 +1212,9 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		}()
 		normalPlacement := placement
 		normalPlacement.ShowCmd = 1 // SW_SHOWNORMAL
-		s.logRestoreTrace("maximized-before-placement", h, state, fmt.Sprintf("apply-normal-placement cloak=%v alpha=%v", cloakedByUs || wasCloaked, temporaryAlpha))
+		if s.Logf != nil {
+			s.logRestoreTrace("maximized-before-placement", h, state, fmt.Sprintf("apply-normal-placement cloak=%v alpha=%v", cloakedByUs || wasCloaked, temporaryAlpha))
+		}
 		if !winapi.SetWindowPlacementSnapshot(h, normalPlacement) {
 			s.logRestoreTrace("maximized-normal-placement-failed", h, state, "SetWindowPlacement=false")
 			return false
@@ -1234,7 +1243,7 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 			// Sample every native verification pass. The earlier boundary-only
 			// trace could prove the final geometry but could not show whether
 			// the HWND briefly occupied an intermediate rectangle.
-			if sample == 1 || verified || !time.Now().Before(deadline) {
+			if s.Logf != nil && (sample == 1 || verified || !time.Now().Before(deadline)) {
 				s.logRestoreTrace("maximized-frame-sample", h, state,
 					fmt.Sprintf("sample=%d verified=%v alpha=%v cloak=%v", sample, verified, temporaryAlpha, winapi.IsCloaked(h)))
 			}
@@ -1293,8 +1302,10 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 					temporaryAlpha = winapi.SetTemporaryWindowAlpha(h, 0)
 				}
 			}
-			s.logRestoreTrace("snap-visual-suppression", h, state,
-				fmt.Sprintf("was_cloaked=%v temporary_cloak=%v temporary_alpha=%v", wasCloaked, temporaryCloak, temporaryAlpha))
+			if s.Logf != nil {
+				s.logRestoreTrace("snap-visual-suppression", h, state,
+					fmt.Sprintf("was_cloaked=%v temporary_cloak=%v temporary_alpha=%v", wasCloaked, temporaryCloak, temporaryAlpha))
+			}
 			if !wasCloaked && !temporaryCloak && !temporaryAlpha {
 				s.logRestoreTrace("snap-visual-suppression-unavailable", h, state, "defer-native-placement-to-avoid-visible-intermediate-frame")
 				return false
@@ -1331,9 +1342,13 @@ func (s *Service) restoreWindowState(h winapi.HWND, state RestoreState) bool {
 		}
 		outer := snappedOuterForVisibleFrame(state.Rect, insets)
 		flags := uint32(winapi.SwpNoZOrder | winapi.SwpNoActivate | winapi.SwpShowWindow)
-		s.logRestoreTrace("snap-before-setpos", h, state, fmt.Sprintf("outer=%+v insets=%+v flags=%#x", outer, insets, flags))
+		if s.Logf != nil {
+			s.logRestoreTrace("snap-before-setpos", h, state, fmt.Sprintf("outer=%+v insets=%+v flags=%#x", outer, insets, flags))
+		}
 		if !winapi.SetWindowPos(h, 0, outer.Left, outer.Top, outer.W(), outer.H(), flags) {
-			s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
+			if s.Logf != nil {
+				s.logRestoreTrace("snap-setpos-failed", h, state, fmt.Sprintf("outer=%+v", outer))
+			}
 			if temporaryAlpha {
 				winapi.RestoreTemporaryWindowAlpha(h)
 				winapi.DwmFlush()
@@ -1403,14 +1418,14 @@ func (s *Service) parkOne(h, owner winapi.HWND, place func(r winapi.Rect) (home 
 
 func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (home winapi.Rect, spot winapi.Point), mover func(winapi.HWND, winapi.Point) bool) bool {
 	if !winapi.IsWindow(h) || winapi.IsIconic(h) {
-		s.logf("park %x %q refused: minimized or gone", h, winapi.Title(h))
+		if s.Logf != nil { s.logf("park %x %q refused: minimized or gone", h, winapi.Title(h)) }
 		return false
 	}
 	r := winapi.WindowRect(h)
 	// Parking a window that is already off the desktop would make the
 	// parking spot its home, and it could never come back.
 	if r.Empty() || !winapi.OnAnyMonitor(r) {
-		s.logf("park %x %q refused: off the desktop at %v", h, winapi.Title(h), r)
+		if s.Logf != nil { s.logf("park %x %q refused: off the desktop at %v", h, winapi.Title(h), r) }
 		return false
 	}
 	home, spot := place(r)
@@ -1430,7 +1445,7 @@ func (s *Service) parkOneUsing(h, owner winapi.HWND, place func(r winapi.Rect) (
 	if escaped {
 		delete(s.escaped, h)
 	}
-	s.logf("park %x %q from %v home %v spot %v owner %x preserved_escape=%v restore=%s", h, winapi.Title(h), r, home, spot, owner, escaped, restoreModeName(func() RestoreMode { if p.Restore != nil { return p.Restore.Mode }; return 0 }()))
+	if s.Logf != nil { s.logf("park %x %q from %v home %v spot %v owner %x preserved_escape=%v restore=%s", h, winapi.Title(h), r, home, spot, owner, escaped, restoreModeName(func() RestoreMode { if p.Restore != nil { return p.Restore.Mode }; return 0 }())) }
 	return true
 }
 
@@ -1528,11 +1543,11 @@ func (s *Service) save() {
 		}
 	}
 	data, err := json.Marshal(entries)
-	if err != nil { s.logf("parking journal: encode: %v",err); return }
-	if err := os.MkdirAll(filepath.Dir(s.journal),0o755); err != nil { s.logf("parking journal: mkdir: %v",err); return }
+	if err != nil { if s.Logf != nil { s.logf("parking journal: encode: %v",err) }; return }
+	if err := os.MkdirAll(filepath.Dir(s.journal),0o755); err != nil { if s.Logf != nil { s.logf("parking journal: mkdir: %v",err) }; return }
 	tmp:=s.journal+".tmp"
-	if err:=writeSynced(tmp,data,0o644); err != nil { s.logf("parking journal: write: %v",err); return }
-	if err:=os.Rename(tmp,s.journal); err != nil { s.logf("parking journal: replace: %v",err); _=os.Remove(tmp) }
+	if err:=writeSynced(tmp,data,0o644); err != nil { if s.Logf != nil { s.logf("parking journal: write: %v",err) }; return }
+	if err:=os.Rename(tmp,s.journal); err != nil { if s.Logf != nil { s.logf("parking journal: replace: %v",err) }; _=os.Remove(tmp) }
 }
 
 func writeSynced(path string,data []byte,mode fs.FileMode) error {

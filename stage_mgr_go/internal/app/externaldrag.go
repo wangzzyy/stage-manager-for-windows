@@ -91,7 +91,7 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 
 		key, hit := externalDragEntry(previous, cur,
 			winapi.Point{X: s.rect.Left, Y: s.rect.Top}, s.scale, s.hits, s.hitKeys)
-		if key != "" {
+		if debugOn && key != "" {
 			debugf("External file drag entered card display=%s key=%q cursor={%d,%d} previous={%d,%d} hit=%+v",
 				s.d.mon.Device, key, cur.X, cur.Y, previous.X, previous.Y, hit)
 		}
@@ -112,8 +112,10 @@ func (s *strip) pollExternalDrag(cur winapi.Point, now time.Time) {
 		}
 		s.externalDragHoverTriggered = true
 		if !target.staged {
-			debugf("External file drag dwell switch display=%s key=%q title=%q dwell=%v",
-				s.d.mon.Device, hoverKey, target.title(), now.Sub(s.externalDragHoverSince))
+			if debugOn {
+				debugf("External file drag dwell switch display=%s key=%q title=%q dwell=%v",
+					s.d.mon.Device, hoverKey, target.title(), now.Sub(s.externalDragHoverSince))
+			}
 			s.a.request(actPick, s.d, target)
 		}
 		return

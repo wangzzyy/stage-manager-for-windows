@@ -2,6 +2,7 @@ package app
 import ("testing"; "github.com/e1roy/stage_manager_for_windows/internal/settings")
 func TestRegroupDue(t *testing.T) {
 	s := settings.Default()
+	s.SeparateWindows = false
 	a := &App{settings:s.Clone(), grouping:s.Clone(), queued:map[*display]*switchRequest{}}
 	if a.regroupDue() { t.Fatal("unchanged settings should not regroup") }
 	a.settings.SeparateWindows = true

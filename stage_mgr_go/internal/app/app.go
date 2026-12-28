@@ -312,7 +312,9 @@ func Start(o Options) *App {
 	a.media.apply(a.settings)
 	// Windows a crashed run left off the desktop come back first.
 	logToFile(o.DataDir)
-	a.park.Logf = debugf
+	if debugOn {
+		a.park.Logf = debugf
+	}
 	a.park.Recover()
 	watchMainThread(o.DataDir)
 	a.setUpTray()
@@ -325,11 +327,15 @@ func Start(o Options) *App {
 	// Quitting closes every window, which the strips only allow once
 	// shutdown has begun; it puts every window back first.
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
-		debugf("app lifecycle: OnBeforeQuit")
+		if debugOn {
+			debugf("app lifecycle: OnBeforeQuit")
+		}
 		a.shutdown()
 	})
 	mygo.App.OnQuit(func() {
-		debugf("app lifecycle: OnQuit")
+		if debugOn {
+			debugf("app lifecycle: OnQuit")
+		}
 		a.shutdown()
 	})
 	// Let app bars take their room, and Windows re-maximize windows into
@@ -408,7 +414,10 @@ func (a *App) updateParkingLayout() {
 		if d == nil || !a.managed(d) {
 			continue
 		}
-		r := winapi.WindowRect(w.HWND)
+		// Catalog.Windows already sampled the current rectangle for this
+		// refresh pass. Reuse it for parking dimensions instead of issuing
+		// another GetWindowRect call for the same HWND.
+		r := w.Rect
 		home, parked := a.park.Home(w.HWND)
 		if !parked {
 			home = r
@@ -458,15 +467,15 @@ func (a *App) updateParkingLayout() {
 
 // parkingSizeChanged detects a resize from location-change notifications.
 // Position-only moves do not invalidate the cached layout.
-func (a *App) parkingSizeChanged(h winapi.HWND) bool {
-	if a == nil || h == 0 {
+func (a *App) parkingSizeChanged(h winapi.HWND, currentRect func() winapi.Rect) bool {
+	if a == nil || h == 0 || currentRect == nil {
 		return false
 	}
 	old, ok := a.parkingSizes[h]
 	if !ok {
 		return false
 	}
-	now := winapi.WindowRect(h)
+	now := currentRect()
 	return !now.Empty() && (old.W() != now.W() || old.H() != now.H())
 }
 
@@ -593,16 +602,28 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 	// Snap Assist brings the HWND back before CollectEscaped moves the
 	// record from parked to escaped. Only preserve the cached frame while
 	// the HWND is physically still at its parking spot.
-	physicallyParked := a.park != nil && a.park.IsParked(h) && winapi.MostlyOffscreen(winapi.WindowRect(h))
+	var window winapi.Rect
+	hasWindowRect := false
+	physicallyParked := false
+	if a.park != nil && a.park.IsParked(h) {
+		window = winapi.WindowRect(h)
+		hasWindowRect = true
+		physicallyParked = winapi.MostlyOffscreen(window)
+	}
 	if physicallyParked && hasPrevious && previous.stateful() {
 		return false
 	}
 	frame := winapi.FrameBounds(h)
 	monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
-	if !dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
+	style := winapi.Style(h)
+	maximized := winapi.IsZoomed(h)
+	if !dragHintCandidate(frame, monitor, style, maximized) {
 		return false
 	}
-	snapshot := captureWindowDragSnapshot(h)
+	if !hasWindowRect {
+		window = winapi.WindowRect(h)
+	}
+	snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized, winapi.ExStyle(h)&winapi.WsExToolWindow != 0)
 	if !snapshot.stateful() {
 		return false
 	}
@@ -623,8 +644,10 @@ func (a *App) rememberDragHint(h winapi.HWND) bool {
 			}
 		}
 	}
-	debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parking_home=%v physically_parked=%v",
+	if debugOn {
+		debugf("drag hint captured hwnd=%x mode=%d frame=%+v home=%+v parking_home=%v physically_parked=%v",
 		h, snapshot.mode, snapshot.frame, snapshot.home, hasParkingHome, physicallyParked)
+	}
 	return true
 }
 
@@ -652,14 +675,19 @@ func (a *App) refreshDragHints() {
 		if a.park != nil {
 			parkingHome, hasParkingHome = a.park.Home(h)
 		}
-		physicallyParked := a.park != nil && a.park.IsParked(h) && winapi.MostlyOffscreen(winapi.WindowRect(h))
+		// Catalog.Windows already sampled both rectangles for this HWND in
+		// the current refresh/init pass. Reuse those values rather than asking
+		// DWM and GetWindowRect for the same geometry again.
+		window, frame := w.Rect, w.Frame
+		physicallyParked := a.park != nil && a.park.IsParked(h) && winapi.MostlyOffscreen(window)
 		if physicallyParked && hasPrevious && previous.stateful() {
 			continue
 		}
-		frame := winapi.FrameBounds(h)
 		monitor := winapi.MonitorInfo(winapi.MonitorFromRect(frame))
-		if dragHintCandidate(frame, monitor, winapi.Style(h), winapi.IsZoomed(h)) {
-			if snapshot := captureWindowDragSnapshot(h); snapshot.stateful() {
+		style := winapi.Style(h)
+		maximized := winapi.IsZoomed(h)
+		if dragHintCandidate(frame, monitor, style, maximized) {
+			if snapshot := captureWindowDragSnapshotFromSamples(h, window, frame, monitor, style, maximized, w.ToolWindow); snapshot.stateful() {
 				snapshot = preserveDragOrigin(snapshot, previous, hasPrevious, parkingHome, hasParkingHome)
 				a.dragHints[h] = snapshot
 				a.captureMaximizedDragHint(h, snapshot)
@@ -707,6 +735,17 @@ func (a *App) home(w catalog.Window) winapi.Rect {
 // displayOf returns the display a window belongs to.
 func (a *App) displayOf(w catalog.Window) *display {
 	return a.displayByHandle(winapi.MonitorFromRect(a.home(w)))
+}
+
+// windowsByDisplay samples each window's display once for one refresh pass.
+// Call it only after refresh has finished moving or rehoming windows.
+func (a *App) windowsByDisplay() map[*display][]catalog.Window {
+	byDisplay := make(map[*display][]catalog.Window, len(a.displays))
+	for _, w := range a.windows {
+		d := a.displayOf(w)
+		byDisplay[d] = append(byDisplay[d], w)
+	}
+	return byDisplay
 }
 
 // hidden reports whether a window is off the desktop: parked. Minimized
@@ -767,10 +806,21 @@ func (a *App) groupKey(w catalog.Window) string { return groupKeyFor(a.settings,
 // SeparateWindows is enabled. Owned dialogs are already removed by Catalog
 // and therefore continue to follow their owner.
 func (a *App) groupsOf(d *display) []*group {
+	var windows []catalog.Window
+	for _, w := range a.windows {
+		if a.displayOf(w) == d {
+			windows = append(windows, w)
+		}
+	}
+	return a.groupsOfDisplay(d, windows)
+}
+
+// groupsOfDisplay groups an already display-filtered window snapshot.
+func (a *App) groupsOfDisplay(d *display, windows []catalog.Window) []*group {
 	var out []*group
 	by := map[string]*group{}
-	for _, w := range a.windows {
-		if a.displayOf(w) != d || a.excluded(w) {
+	for _, w := range windows {
+		if a.excluded(w) {
 			continue
 		}
 		key := a.groupKey(w)
@@ -895,6 +945,20 @@ func (a *App) syncDisplays() {
 	if a.settings.DWMContinuousCorrection {
 		a.parkingLayoutDirty = true
 	}
+	// frontApp needs the live catalog only when a managed display is gaining
+	// its strip. Enumerate once and share that snapshot across all such displays.
+	needsFrontApp := false
+	if a.ready {
+		for _, d := range a.displays {
+			if a.managed(d) && d.strip == nil {
+				needsFrontApp = true
+				break
+			}
+		}
+	}
+	if needsFrontApp {
+		a.windows = a.cat.Windows()
+	}
 	for _, d := range a.displays {
 		if a.managed(d) {
 			if d.strip == nil {
@@ -956,7 +1020,6 @@ func (a *App) retireDisplayWork(d *display) {
 }
 
 func (a *App) frontApp(d *display) string {
-	a.windows = a.cat.Windows()
 	for _, g := range a.groupsOf(d) {
 		if showing(a, g) {
 			return g.app
@@ -1024,13 +1087,17 @@ func (a *App) rescueLost(now time.Time) {
 		since, ok := a.lost[h]
 		if !ok {
 			since = now
-			debugf("lost %x %q at %v, unparked", h, w.Title, w.Frame)
+			if debugOn {
+				debugf("lost %x %q at %v, unparked", h, w.Title, w.Frame)
+			}
 		}
 		if now.Sub(since) < lostGrace {
 			lost[h] = since
 			continue
 		}
-		debugf("lost %x %q off every display", h, w.Title)
+		if debugOn {
+			debugf("lost %x %q off every display", h, w.Title)
+		}
 		bringOnScreen(h, w.Frame)
 	}
 	a.lost = lost
@@ -1041,7 +1108,9 @@ func (a *App) rescueLost(now time.Time) {
 // borders around it.
 func bringOnScreen(h winapi.HWND, frame winapi.Rect) bool {
 	to, r := winapi.FitOnScreen(frame), winapi.WindowRect(h)
-	debugf("rescue %x %q from %v to %v", h, winapi.Title(h), frame, to)
+	if debugOn {
+		debugf("rescue %x from %v to %v", h, frame, to)
+	}
 	return winapi.MoveAsync(h, winapi.Point{X:r.Left+to.Left-frame.Left,Y:r.Top+to.Top-frame.Top})
 }
 
@@ -1177,6 +1246,10 @@ func (a *App) refresh() {
 	}
 	a.media.forget(alive)
 	a.rescueLost(now)
+	// Window moves, rescue, drag-state updates, and parking-layout changes
+	// have settled for this pass. Reuse one display assignment across the
+	// excluded-window scan, grouping, and floating-coverage checks below.
+	windowsByDisplay := a.windowsByDisplay()
 	var want []winapi.HWND
 	if a.drag != nil && !winapi.IsWindow(a.drag.h) {
 		// Closed mid-drag, with no end of the move to tell.
@@ -1191,12 +1264,12 @@ func (a *App) refresh() {
 		// An excluded app is deliberately outside Stage Manager, not an
 		// app whose windows closed. Remove it from the stage model without
 		// recording a recent stage or triggering the close/refill path.
-		for _, w := range a.windows {
-			if a.displayOf(w) == d && a.excluded(w) && d.model.Exclude(a.groupKey(w), now) {
+		for _, w := range windowsByDisplay[d] {
+			if a.excluded(w) && d.model.Exclude(a.groupKey(w), now) {
 				d.refill = false
 			}
 		}
-		groups := a.groupsOf(d)
+		groups := a.groupsOfDisplay(d, windowsByDisplay[d])
 		visible := map[string]bool{}
 		for _, g := range groups {
 			if showing(a, g) {
@@ -1232,8 +1305,10 @@ func (a *App) refresh() {
 		for _, g := range d.onStage {
 			for _, w := range g.windows { a.media.icon(w) }
 		}
-		d.covered = a.covered(d)
-		debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
+		d.covered = a.coveredForDisplay(d, windowsByDisplay[d])
+		if debugOn {
+			debugf("display %s stage=%v strip=%d covered=%v", d.mon.Device, d.model.Stage(), len(d.sets), d.covered)
+		}
 	}
 	a.syncCalm()
 	a.syncCBT()
@@ -1278,7 +1353,9 @@ func (a *App) refill() {
 		if i >= 0 && a.displayOf(a.windows[i]) == d {
 			continue
 		}
-		debugf("refill %s with %v, activate=%v", d.mon.Device, prev, i < 0)
+		if debugOn {
+			debugf("refill %s with %v, activate=%v", d.mon.Device, prev, i < 0)
+		}
 		a.switchStage(d, prev, 0, i < 0, false)
 		return
 	}
@@ -1293,11 +1370,15 @@ func (a *App) regroup() {
 	old := a.grouping.Clone()
 	a.grouping = a.settings.Clone()
 	a.windows = a.cat.Windows()
+	// Regroup does not move windows. Assign each fresh catalog entry to a
+	// display once instead of repeating the native home/monitor lookup for
+	// every display.
+	windowsByDisplay := a.windowsByDisplay()
 	now := time.Now()
 	for _, d := range a.displays {
 		if !a.managed(d) { continue }
 		var ws []catalog.Window
-		for _, w := range a.windows { if a.displayOf(w) == d && !a.excluded(w) { ws = append(ws, w) } }
+		for _, w := range windowsByDisplay[d] { if !a.excluded(w) { ws = append(ws, w) } }
 		d.model.Rekey(func(key string) []string {
 			var out []string
 			for _, w := range ws {
@@ -1392,12 +1473,24 @@ func (a *App) reparkEscaped() {
 // sidebar yield: the stage, plus excluded windows that Stage Manager leaves
 // alone but must not cover with its own UI.
 func (a *App) coverageWindows(d *display) []catalog.Window {
+	var windows []catalog.Window
+	for _, w := range a.windows {
+		if a.displayOf(w) == d {
+			windows = append(windows, w)
+		}
+	}
+	return a.coverageWindowsForDisplay(d, windows)
+}
+
+// coverageWindowsForDisplay adds excluded windows from an already
+// display-filtered snapshot to the stage's visible windows.
+func (a *App) coverageWindowsForDisplay(d *display, windows []catalog.Window) []catalog.Window {
 	var out []catalog.Window
 	for _, g := range d.onStage {
 		out = append(out, g.windows...)
 	}
-	for _, w := range a.windows {
-		if a.excluded(w) && a.displayOf(w) == d {
+	for _, w := range windows {
+		if a.excluded(w) {
 			out = append(out, w)
 		}
 	}
@@ -1407,6 +1500,15 @@ func (a *App) coverageWindows(d *display) []catalog.Window {
 // covered reports whether a stage or excluded window overlaps a floating
 // strip's cards.
 func (a *App) covered(d *display) bool {
+	return a.coveredWindows(d, a.coverageWindows(d))
+}
+
+// coveredForDisplay reuses the display-filtered snapshot built by refresh.
+func (a *App) coveredForDisplay(d *display, windows []catalog.Window) bool {
+	return a.coveredWindows(d, a.coverageWindowsForDisplay(d, windows))
+}
+
+func (a *App) coveredWindows(d *display, windows []catalog.Window) bool {
 	if d.strip == nil || a.settings.Mode != settings.Floating {
 		return false
 	}
@@ -1414,7 +1516,7 @@ func (a *App) covered(d *display) bool {
 	if band.Empty() {
 		return false
 	}
-	for _, w := range a.coverageWindows(d) {
+	for _, w := range windows {
 		if !a.hidden(w) && winapi.IsWindow(w.HWND) && !winapi.IsIconic(w.HWND) && winapi.FrameBounds(w.HWND).Intersects(band) {
 			return true
 		}
@@ -1478,7 +1580,9 @@ func (a *App) applySettings(s settings.Settings) {
 		log.Println("stagebar: saving settings:", err)
 	}
 	if old.HideInactive && !s.HideInactive {
-		debugf("parking restore-all reason=settings HideInactive true->false")
+		if debugOn {
+			debugf("parking restore-all reason=settings HideInactive true->false")
+		}
 		a.park.RestoreAll()
 	}
 	// Group identities are reconciled in place on the next refresh.
@@ -1616,7 +1720,9 @@ const quitSettle = 600 * time.Millisecond
 // as the app quits and as the session ends, and only once; MyGo closes
 // the strips' windows itself.
 func (a *App) shutdown() {
-	debugf("app shutdown requested quitting=%v", a.quitting)
+	if debugOn {
+		debugf("app shutdown requested quitting=%v", a.quitting)
+	}
 	if a.quitting {
 		return
 	}
@@ -1635,7 +1741,9 @@ func (a *App) shutdown() {
 		close(a.stopPoll)
 	}
 	a.syncWinTab()
-	debugf("parking restore-all reason=app shutdown")
+	if debugOn {
+		debugf("parking restore-all reason=app shutdown")
+	}
 	a.park.Close()
 	a.park.RestoreAll()
 	// Nothing will follow the windows home after this: wait for them.

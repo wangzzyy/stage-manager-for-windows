@@ -63,30 +63,30 @@ func TestNormalizeClamps(t *testing.T) {
 	if s := (Settings{Quality: High}).Normalize(); s.Quality != High {
 		t.Fatalf("high quality normalized to %q", s.Quality)
 	}
-	if s := (Settings{}).Normalize(); s.Width != 200 || s.IconScale != 1 || s.Quality != Low {
+	if s := (Settings{}).Normalize(); s.Width != 180 || s.IconScale != 1 || s.Quality != Low {
 		t.Fatalf("zero settings normalized to %+v", s)
 	}
 }
 
 func TestHideWhenCoveredPreference(t *testing.T) {
 	st := NewStore(t.TempDir())
-	if !st.Load().HideWhenCovered {
-		t.Fatal("covered-sidebar auto-hide should be on by default")
+	if st.Load().HideWhenCovered {
+		t.Fatal("covered-sidebar auto-hide should be off by default")
 	}
 	s := Default()
-	s.HideWhenCovered = false
+	s.HideWhenCovered = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().HideWhenCovered {
-		t.Fatal("turned-off covered-sidebar auto-hide came back on")
+	if !st.Load().HideWhenCovered {
+		t.Fatal("enabled covered-sidebar auto-hide did not survive a settings round trip")
 	}
-	// Older settings omit the field and inherit the enabled default.
+	// Older settings omit the field and inherit the disabled default.
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Load().HideWhenCovered {
-		t.Fatal("older settings unexpectedly disabled covered-sidebar auto-hide")
+	if st.Load().HideWhenCovered {
+		t.Fatal("older settings unexpectedly enabled covered-sidebar auto-hide")
 	}
 }
 
@@ -113,23 +113,48 @@ func TestEdgeParkingAndDWMContinuousCorrectionPreference(t *testing.T) {
 
 func TestShowCardTitlesPreference(t *testing.T) {
 	st := NewStore(t.TempDir())
-	if !st.Load().ShowCardTitles {
-		t.Fatal("card titles should be shown by default")
+	if st.Load().ShowCardTitles {
+		t.Fatal("card titles should be hidden by default")
 	}
 	s := Default()
-	s.ShowCardTitles = false
+	s.ShowCardTitles = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().ShowCardTitles {
-		t.Fatal("disabled card titles came back on")
+	if !st.Load().ShowCardTitles {
+		t.Fatal("enabled card titles did not survive a settings round trip")
 	}
 	// Settings saved before this preference existed retain the old behavior.
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Load().ShowCardTitles {
-		t.Fatal("older settings should inherit visible card titles")
+	if st.Load().ShowCardTitles {
+		t.Fatal("older settings should inherit hidden card titles")
+	}
+}
+
+func TestRequestedDefaults(t *testing.T) {
+	s := Default()
+	if s.Mode != Floating || s.HideWhenCovered || s.Width != 180 || s.FlightSpeed != 1.5 ||
+		!s.HideInactive || !s.SeparateWindows || !s.ClickDesktopClears ||
+		s.MinimizeToStrip || s.MinimizeToStripTipShown || s.IconScale != 1 ||
+		s.Spacing != 20 || s.Tilt != 3 || s.TiltSpeed != 1.4 ||
+		!s.DWMContinuousCorrection || s.CardsAt != 0.5 ||
+		s.PanelWidth != 1 || s.PanelHeight != 38 || s.PanelOpacity != 0.55 ||
+		s.PanelBlur != 16 || s.CornerWidth != 48 || !s.ShowOverviewButton ||
+		!s.WinTab || s.Accent != "default" || s.Quality != Low ||
+		s.LightFlights || s.CheckUpdates || s.StageList || s.MarkPrevious ||
+		s.ShowCardTitles || s.AllStages || s.StagedOpacity != 0.4 || s.StagedGray != 0.6 {
+		t.Fatalf("defaults do not match the requested preferences: %+v", s)
+	}
+	if !slices.Equal(s.Companions, []string{"tortoiseproc", "tortoisegitproc"}) {
+		t.Fatalf("companions = %q", s.Companions)
+	}
+	if s.KeepTogether != nil {
+		t.Fatalf("keepTogether = %#v, want nil", s.KeepTogether)
+	}
+	if !slices.Equal(s.Excluded, []string{"cmd", "powershell"}) {
+		t.Fatalf("excluded = %q", s.Excluded)
 	}
 }
 
@@ -153,20 +178,20 @@ func TestStoreRoundTrip(t *testing.T) {
 
 func TestSeparateWindowsPreference(t *testing.T) {
 	st := NewStore(t.TempDir())
-	// Existing settings files do not opt into independent window stages.
+	// Existing settings files inherit independent window stages by default.
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Load(); got.SeparateWindows {
-		t.Fatal("older settings unexpectedly enabled separate windows")
+	if got := st.Load(); !got.SeparateWindows {
+		t.Fatal("older settings should inherit separate windows by default")
 	}
 	s := Default()
-	s.SeparateWindows = true
+	s.SeparateWindows = false
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Load(); !got.SeparateWindows {
-		t.Fatal("separateWindows did not survive a settings round trip")
+	if got := st.Load(); got.SeparateWindows {
+		t.Fatal("disabled separateWindows did not survive a settings round trip")
 	}
 }
 
@@ -268,10 +293,10 @@ func TestTilt(t *testing.T) {
 	if s := (Settings{Tilt: -1}).Normalize(); s.Tilt != 0 {
 		t.Fatalf("tilt -1 normalized to %d", s.Tilt)
 	}
-	if got := Default().TiltSpeed; got != 1 {
-		t.Fatalf("default tilt speed = %v, want 1", got)
+	if got := Default().TiltSpeed; got != 1.4 {
+		t.Fatalf("default tilt speed = %v, want 1.4", got)
 	}
-	for in, want := range map[float64]float64{-1: MinTiltSpeed, 0.05: MinTiltSpeed, 0: 1, 0.76: 0.8, 3: 3, 5: MaxTiltSpeed, math.NaN(): 1} {
+	for in, want := range map[float64]float64{-1: MinTiltSpeed, 0.05: MinTiltSpeed, 0: 1.4, 0.76: 0.8, 3: 3, 5: MaxTiltSpeed, math.NaN(): 1.4} {
 		if got := (Settings{TiltSpeed: in}).Normalize().TiltSpeed; got != want {
 			t.Errorf("tilt speed %v normalized to %v, want %v", in, got, want)
 		}
@@ -379,10 +404,10 @@ func TestWinTab(t *testing.T) {
 func TestStageList(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	// Settings from before the stage's list was a setting show it.
+	// Settings from before the stage list was a setting inherit the new off default.
 	os.WriteFile(path, []byte(`{"width": 240}`), 0o644)
-	if !NewStore(dir).Load().StageList {
-		t.Fatal("settings without stageList loaded it off")
+	if NewStore(dir).Load().StageList {
+		t.Fatal("settings without stageList should inherit the off default")
 	}
 	os.WriteFile(path, []byte(`{"stageList": false}`), 0o644)
 	if NewStore(dir).Load().StageList {
@@ -393,10 +418,10 @@ func TestStageList(t *testing.T) {
 func TestMarkPrevious(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	// Settings from before the mark was a setting show it.
+	// Settings from before the mark was a setting inherit the new off default.
 	os.WriteFile(path, []byte(`{"width": 240}`), 0o644)
-	if !NewStore(dir).Load().MarkPrevious {
-		t.Fatal("settings without markPrevious loaded it off")
+	if NewStore(dir).Load().MarkPrevious {
+		t.Fatal("settings without markPrevious should inherit the off default")
 	}
 	os.WriteFile(path, []byte(`{"markPrevious": false}`), 0o644)
 	if NewStore(dir).Load().MarkPrevious {
@@ -429,53 +454,51 @@ func TestLanguage(t *testing.T) {
 	}
 }
 
-// Lighter flights are on by default, for settings saved before they were
-// a choice too, and stay off once turned off.
+// Lighter flights are off by default, including for older settings, and can be enabled.
 func TestLightFlights(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if err := os.WriteFile(st.Path, []byte(`{"quality": "high"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := st.Load(); !s.LightFlights || s.Quality != High {
+	if s := st.Load(); s.LightFlights || s.Quality != High {
 		t.Fatalf("older settings loaded %+v", s)
 	}
 	s := Default()
-	s.LightFlights = false
+	s.LightFlights = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().LightFlights {
-		t.Fatal("turned off, lighter flights came back on")
+	if !st.Load().LightFlights {
+		t.Fatal("enabled lighter flights did not survive a settings round trip")
 	}
 }
 
 // Settings saved before the flights' speed was a choice fly as they did;
 // a speed out of range is clamped, in tenths.
 func TestFlightSpeed(t *testing.T) {
-	for in, want := range map[float64]float64{0: 1, math.NaN(): 1, 0.1: MinFlightSpeed, 9: MaxFlightSpeed, 1.74: 1.7} {
+	for in, want := range map[float64]float64{0: 1.5, math.NaN(): 1.5, 0.1: MinFlightSpeed, 9: MaxFlightSpeed, 1.74: 1.7} {
 		if got := (Settings{FlightSpeed: in}).Normalize().FlightSpeed; got != want {
 			t.Errorf("speed %v normalized to %v, want %v", in, got, want)
 		}
 	}
 }
 
-// Checking for updates is on by default, for settings saved before it was
-// a choice too, and stays off once turned off.
+// Checking for updates is off by default, including for older settings, and can be enabled.
 func TestCheckUpdates(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if err := os.WriteFile(st.Path, []byte(`{"winTab": false}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := st.Load(); !s.CheckUpdates {
+	if s := st.Load(); s.CheckUpdates {
 		t.Fatalf("older settings loaded %+v", s)
 	}
 	s := Default()
-	s.CheckUpdates = false
+	s.CheckUpdates = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().CheckUpdates {
-		t.Fatal("turned off, checking for updates came back on")
+	if !st.Load().CheckUpdates {
+		t.Fatal("enabled update checking did not survive a settings round trip")
 	}
 }
 
@@ -506,11 +529,11 @@ func TestAllStages(t *testing.T) {
 
 func TestKeepTogetherPreference(t *testing.T) {
 	s := Default()
-	if !s.KeptTogether(`C:\Windows\explorer.exe`) { t.Fatal("Explorer should stay grouped by default") }
+	if s.KeptTogether(`C:\Windows\explorer.exe`) { t.Fatal("KeepTogether should be empty by default") }
 	s = s.WithKeepTogether(`C:\Tools\mail.exe`, true)
 	if !s.KeptTogether(`C:\Tools\mail.exe`) { t.Fatal("added app was not grouped") }
 	s = s.WithKeepTogether(`C:\Tools\mail.exe`, false)
 	if s.KeptTogether(`C:\Tools\mail.exe`) { t.Fatal("removed app remained grouped") }
 	s.SeparateWindows = true
-	if !s.Splits("other.exe") || s.Splits("explorer.exe") { t.Fatal("split policy mismatch") }
+	if !s.Splits("other.exe") || !s.Splits("explorer.exe") { t.Fatal("split policy mismatch") }
 }

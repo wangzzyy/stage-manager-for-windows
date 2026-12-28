@@ -38,8 +38,8 @@ func (a *App) trayMenu() *mygo.Menu {
 		mygo.Separator(),
 		// Relaunch quits as Quit does, putting every parked window back,
 		// and starts the app again once the single instance lock is free.
-		{Label: tr.Restart, Click: func(*mygo.MenuItem, *mygo.Window) { debugf("tray action: restart"); mygo.App.Relaunch() }},
-		{Label: tr.Quit, Click: func(*mygo.MenuItem, *mygo.Window) { debugf("tray action: quit"); mygo.App.Quit() }},
+		{Label: tr.Restart, Click: func(*mygo.MenuItem, *mygo.Window) { if debugOn { debugf("tray action: restart") }; mygo.App.Relaunch() }},
+		{Label: tr.Quit, Click: func(*mygo.MenuItem, *mygo.Window) { if debugOn { debugf("tray action: quit") }; mygo.App.Quit() }},
 	}...))
 }
 

@@ -73,13 +73,17 @@ func (a *App) checkUpdate() {
 		// Read at every check: a proxy client turns the system proxy on
 		// and off as it starts and quits.
 		server, bypass := winapi.SystemProxy()
-		debugf("update: system proxy %q, bypass %q", server, bypass)
+		if debugOn {
+			debugf("update: system proxy %q, bypass %q", server, bypass)
+		}
 		r, err := update.Latest(ctx, update.VersionURL, update.SystemProxy(server, bypass))
 		if err != nil {
 			// Offline, or GitHub out of reach: as if there had been no
 			// check, whatever the last one found stays. The about pane
 			// says it could not tell and links to the releases instead.
-			debugf("update: %v", err)
+			if debugOn {
+				debugf("update: %v", err)
+			}
 			post(func() {
 				a.checking = false
 				a.checkFailed = true
@@ -88,11 +92,15 @@ func (a *App) checkUpdate() {
 			return
 		}
 		newer := update.Newer(r.Version, current)
-		debugf("update: latest %s, running %q, newer %v", r.Version, current, newer)
+		if debugOn {
+			debugf("update: latest %s, running %q, newer %v", r.Version, current, newer)
+		}
 		var icon []byte
 		if newer && src != nil {
 			if icon, err = dotted(src, dottedSize); err != nil {
-				debugf("update: tray icon: %v", err)
+				if debugOn {
+					debugf("update: tray icon: %v", err)
+				}
 			}
 		}
 		found := r

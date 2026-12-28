@@ -145,12 +145,28 @@ func WindowRect(h HWND) Rect {
 // FrameBounds returns the visible frame DWM draws, without the invisible
 // resize borders around it, or the window rectangle where DWM has none.
 func FrameBounds(h HWND) Rect {
-	var r Rect
-	hr, _, _ := procDwmGetWindowAttribute.Call(uintptr(h), dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r))
-	if hr != 0 || r.Empty() {
+	r, ok := dwmFrameBounds(h)
+	if !ok {
 		return WindowRect(h)
 	}
 	return r
+}
+
+// FrameBoundsOr returns the visible frame DWM draws, using fallback when DWM
+// has no frame bounds. Callers that already have the window rectangle can pass
+// it here to avoid reading it a second time.
+func FrameBoundsOr(h HWND, fallback Rect) Rect {
+	r, ok := dwmFrameBounds(h)
+	if !ok {
+		return fallback
+	}
+	return r
+}
+
+func dwmFrameBounds(h HWND) (Rect, bool) {
+	var r Rect
+	hr, _, _ := procDwmGetWindowAttribute.Call(uintptr(h), dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r))
+	return r, hr == 0 && !r.Empty()
 }
 
 // CastsFrameShadow reports whether DWM draws its shadow around the window.

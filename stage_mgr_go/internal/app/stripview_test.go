@@ -433,6 +433,7 @@ func TestRoomForDraggedCard(t *testing.T) {
 // changed, and none is with the setting off.
 func TestMarksPreviousStage(t *testing.T) {
 	s, _, tt := testStrip(t)
+	s.a.settings.MarkPrevious = true
 	if s.previous != "" {
 		t.Fatalf("%q marked before any switch", s.previous)
 	}
@@ -594,6 +595,7 @@ func TestCardIconOverlayKeysAreUniquePerWindow(t *testing.T) {
 
 func TestSplitWindowCard(t *testing.T) {
 	s, got, tt := testStrip(t)
+	s.a.settings.SeparateWindows = false
 	g := s.d.sets[0].apps[0]
 	for _, ws := range [][]catalog.Window{g.windows, s.d.sets[0].windows} {
 		ws[0].Exe, ws[0].Program, ws[0].Title = `C:\Tools\mail.exe`, `C:\TOOLS\MAIL.EXE`, "Inbox"
@@ -626,3 +628,74 @@ func TestSplitWindowCard(t *testing.T) {
 	}
 }
 
+
+func TestCollectVisibleCardIconOverlaysReusesAndClearsMap(t *testing.T) {
+	visible := map[string]bool{"stale-card": true}
+	overlays := []cardIconOverlay{
+		{cardKey: "mail"},
+		{cardKey: "notes"},
+		{cardKey: "mail"},
+	}
+	got := collectVisibleCardIconOverlays(overlays, visible)
+	if len(got) != 2 || !got["mail"] || !got["notes"] {
+		t.Fatalf("visible overlay cards = %v, want mail and notes only", got)
+	}
+	if _, ok := got["stale-card"]; ok {
+		t.Fatalf("stale card survived map reuse: %v", got)
+	}
+	got = collectVisibleCardIconOverlays([]cardIconOverlay{{cardKey: "calendar"}}, got)
+	if len(got) != 1 || !got["calendar"] {
+		t.Fatalf("second frame membership = %v, want calendar only", got)
+	}
+	if _, ok := got["mail"]; ok {
+		t.Fatalf("previous frame membership survived: %v", got)
+	}
+}
+
+func TestCachedCardHoverBoundsReusesStableInputsAndInvalidatesChanges(t *testing.T) {
+	var cache cardHoverBoundsCache
+	first := cachedCardHoverBounds(&cache, 180, 100, 12, 1.04, 0, 0.5, 160, false)
+	second := cachedCardHoverBounds(&cache, 180, 100, 12, 1.04, 0, 0.5, 160, false)
+	if first != second {
+		t.Fatalf("cached bounds changed: first=%+v second=%+v", first, second)
+	}
+	if !cache.valid || cache.bounds != first {
+		t.Fatalf("cache was not populated: %+v", cache)
+	}
+	changed := cachedCardHoverBounds(&cache, 180, 100, 20, 1.04, 0, 0.5, 160, false)
+	if changed == first || cache.tilt != 20 {
+		t.Fatalf("changed pose did not invalidate cache: old=%+v new=%+v cache=%+v", first, changed, cache)
+	}
+}
+
+func TestCardAtPointerPrefersTopmostActualCard(t *testing.T) {
+	hits := []ui.Rect{
+		{X: 0, Y: 0, W: 100, H: 100},
+		{X: 40, Y: 0, W: 100, H: 100},
+	}
+	keys := []string{"mail", "notes"}
+	if got := cardAtPointer(hits, keys, 50, 50); got != "notes" {
+		t.Fatalf("overlapping hit bounds selected %q, want topmost notes", got)
+	}
+	if got := cardAtPointer(hits, keys, 20, 50); got != "mail" {
+		t.Fatalf("single hit selected %q, want mail", got)
+	}
+	if got := cardAtPointer(hits, keys, 160, 50); got != "" {
+		t.Fatalf("outside pointer selected %q, want none", got)
+	}
+	if got := cardAtPointer(hits, keys[:1], 50, 50); got != "mail" {
+		t.Fatalf("mismatched hit/key lengths selected %q, want mail", got)
+	}
+}
+
+
+func TestHoverCardLift(t *testing.T) {
+	if got := hoverCardLift(0); got != 1.06 {
+		t.Fatalf("zero tilt hover scale = %v, want 1.06", got)
+	}
+	for _, tilt := range []int{1, 5, 10} {
+		if got := hoverCardLift(tilt); got != 1 {
+			t.Fatalf("tilt %d hover scale = %v, want 1", tilt, got)
+		}
+	}
+}

@@ -2,10 +2,10 @@ package app
 
 import (
 	"bytes"
-	"fmt"
 	"image"
 	"image/png"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -152,6 +152,12 @@ func maximizedStillMatches(st *still, frame winapi.Rect) bool {
 func (m *media) preview(ws []catalog.Window) {
 	var hs []winapi.HWND
 	for _, w := range ws {
+		// A card's window list should normally be unique, but pending is
+		// not set until capture() starts. Skip an HWND already queued in
+		// this batch without allocating a second membership map.
+		if slices.Contains(hs, w.HWND) {
+			continue
+		}
 		// Hover can fire repeatedly while a capture is in flight. Keep this
 		// de-duplication local to previews: explicit captures must be allowed
 		// to supersede an older request for the same HWND.
@@ -195,7 +201,6 @@ func (m *media) captureActive(hs []winapi.HWND, full, preserveCard bool, timeout
 // captureAtHeight captures the full pre-drag frame at the snapshot's height,
 // even if Windows has already normalized the live HWND for its native drag.
 func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration) {
-	logWindowDragState(fmt.Sprintf("capture/pre-drag-request height=%d timeout=%s", height, timeout), h, time.Now(), nil)
 	m.captureInternal([]winapi.HWND{h}, true, true, timeout, nil, true, height, winapi.Rect{})
 }
 
@@ -204,7 +209,6 @@ func (m *media) captureAtHeight(h winapi.HWND, height int, timeout time.Duration
 // near-identical sampled pixels; transitional drag-restored frames and
 // actively repainting content are rejected rather than replacing a good still.
 func (m *media) captureMaximizedFrame(h winapi.HWND, frame winapi.Rect, timeout time.Duration, done func()) {
-	logWindowDragState(fmt.Sprintf("capture/maximized-request frame=%+v timeout=%s", frame, timeout), h, time.Now(), nil)
 	m.captureInternal([]winapi.HWND{h}, true, true, timeout, done, true, int(frame.H()), frame)
 }
 
@@ -222,7 +226,9 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 	full = full || m.full
 	light, shoot := m.light, m.shoot
 	if shoot == nil { shoot = winapi.Capture }
-	debugf("capture %x full=%v", hs, full)
+	if debugOn {
+		debugf("capture %x full=%v", hs, full)
+	}
 	var mu sync.Mutex
 	var got []shot
 	var wg sync.WaitGroup
@@ -232,7 +238,7 @@ func (m *media) captureInternal(hs []winapi.HWND, full, preserveCard bool, timeo
 		m.captureSeq[h] = seq
 		m.pending[h] = true
 		m.tried[h] = time.Now()
-		if heightOverride > 0 { logWindowDragState(fmt.Sprintf("capture/native-start seq=%d height=%d", seq, heightOverride), h, time.Now(), nil) }
+		// Native-start capture is part of the capture pipeline; no drag diagnostic is needed.
 		height := cardStillHeight
 		if full {
 			height = stillHeight(h, light)
@@ -341,7 +347,6 @@ func captureStableMaximizedFrame(h winapi.HWND, expected winapi.Rect, maxHeight 
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	logWindowDragState("capture/maximized-rejected-unstable", h, time.Now(), nil)
 	return nil
 }
 
@@ -365,7 +370,6 @@ func (m *media) take(shots []shot, preserveCard bool) {
 		}
 		delete(m.pending, s.h)
 		if s.img == nil {
-			logWindowDragState("capture/result=nil", s.h, time.Now(), nil)
 			m.notifyReady(s.h)
 			continue
 		}
@@ -406,13 +410,14 @@ func (m *media) take(shots []shot, preserveCard bool) {
 				st.fly = st.card
 			} else {
 				put(&st.fly, s.img)
-				w, h := st.fly.Size()
-				st.flyBytes = w * h * 4
+				// put() stores this exact image, so its dimensions are already
+				// known from incomingW/incomingH; avoid querying the bitmap again.
+				st.flyBytes = incomingW * incomingH * 4
 			}
 			m.flyBytes += st.flyBytes
 			st.at = time.Now()
 		}
-		if w, h := s.img.Bounds().Dx(), s.img.Bounds().Dy(); w > 0 && h > 0 { logWindowDragState(fmt.Sprintf("capture/result size=%dx%d seq=%d", w, h, s.seq), s.h, time.Now(), nil) }
+
 		// Right away, so that a batch of captures never holds more than
 		// the budget at once.
 		m.trim()
@@ -465,19 +470,28 @@ func shrink(img *image.RGBA, height int) *image.RGBA {
 // memory than the budget allows; those windows fly to the stage at their
 // card's size, which is less sharp.
 func (m *media) trim() {
-	for m.flyBytes > m.budget {
-		var oldest *still
-		for _, st := range m.stills {
-			if st.flyBytes > 0 && (oldest == nil || st.at.Before(oldest.at)) {
-				oldest = st
-			}
+	if m.flyBytes <= m.budget {
+		return
+	}
+	// Find eviction candidates once. Repeatedly scanning the whole map for
+	// each evicted still becomes quadratic when a large capture batch pushes
+	// the cache well over budget.
+	oldestFirst := make([]*still, 0, len(m.stills))
+	for _, st := range m.stills {
+		if st.flyBytes > 0 {
+			oldestFirst = append(oldestFirst, st)
 		}
-		if oldest == nil {
-			return
+	}
+	sort.Slice(oldestFirst, func(i, j int) bool {
+		return oldestFirst[i].at.Before(oldestFirst[j].at)
+	})
+	for _, st := range oldestFirst {
+		if m.flyBytes <= m.budget {
+			break
 		}
-		oldest.fly = oldest.card
-		m.flyBytes -= oldest.flyBytes
-		oldest.flyBytes = 0
+		st.fly = st.card
+		m.flyBytes -= st.flyBytes
+		st.flyBytes = 0
 	}
 }
 

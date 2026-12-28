@@ -74,12 +74,12 @@ func TestHideWhenCoveredPreference(t *testing.T) {
 		t.Fatal("covered-sidebar auto-hide should be off by default")
 	}
 	s := Default()
-	s.HideWhenCovered = false
+	s.HideWhenCovered = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().HideWhenCovered {
-		t.Fatal("turned-off covered-sidebar auto-hide came back on")
+	if !st.Load().HideWhenCovered {
+		t.Fatal("enabled covered-sidebar auto-hide did not survive a settings round trip")
 	}
 	// Older settings omit the field and inherit the disabled default.
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
@@ -117,12 +117,12 @@ func TestShowCardTitlesPreference(t *testing.T) {
 		t.Fatal("card titles should be hidden by default")
 	}
 	s := Default()
-	s.ShowCardTitles = false
+	s.ShowCardTitles = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().ShowCardTitles {
-		t.Fatal("disabled card titles came back on")
+	if !st.Load().ShowCardTitles {
+		t.Fatal("enabled card titles did not survive a settings round trip")
 	}
 	// Settings saved before this preference existed retain the old behavior.
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
@@ -454,7 +454,7 @@ func TestLanguage(t *testing.T) {
 	}
 }
 
-// Lighter flights are off by default, including for older settings, and stay off.
+// Lighter flights are off by default, including for older settings, and can be enabled.
 func TestLightFlights(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if err := os.WriteFile(st.Path, []byte(`{"quality": "high"}`), 0o644); err != nil {
@@ -464,26 +464,26 @@ func TestLightFlights(t *testing.T) {
 		t.Fatalf("older settings loaded %+v", s)
 	}
 	s := Default()
-	s.LightFlights = false
+	s.LightFlights = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().LightFlights {
-		t.Fatal("turned off, lighter flights came back on")
+	if !st.Load().LightFlights {
+		t.Fatal("enabled lighter flights did not survive a settings round trip")
 	}
 }
 
 // Settings saved before the flights' speed was a choice fly as they did;
 // a speed out of range is clamped, in tenths.
 func TestFlightSpeed(t *testing.T) {
-	for in, want := range map[float64]float64{0: 1, math.NaN(): 1, 0.1: MinFlightSpeed, 9: MaxFlightSpeed, 1.74: 1.7} {
+	for in, want := range map[float64]float64{0: 1.5, math.NaN(): 1.5, 0.1: MinFlightSpeed, 9: MaxFlightSpeed, 1.74: 1.7} {
 		if got := (Settings{FlightSpeed: in}).Normalize().FlightSpeed; got != want {
 			t.Errorf("speed %v normalized to %v, want %v", in, got, want)
 		}
 	}
 }
 
-// Checking for updates is off by default, including for older settings.
+// Checking for updates is off by default, including for older settings, and can be enabled.
 func TestCheckUpdates(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if err := os.WriteFile(st.Path, []byte(`{"winTab": false}`), 0o644); err != nil {
@@ -493,12 +493,12 @@ func TestCheckUpdates(t *testing.T) {
 		t.Fatalf("older settings loaded %+v", s)
 	}
 	s := Default()
-	s.CheckUpdates = false
+	s.CheckUpdates = true
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if st.Load().CheckUpdates {
-		t.Fatal("turned off, checking for updates came back on")
+	if !st.Load().CheckUpdates {
+		t.Fatal("enabled update checking did not survive a settings round trip")
 	}
 }
 

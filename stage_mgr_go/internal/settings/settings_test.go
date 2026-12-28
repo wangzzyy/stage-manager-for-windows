@@ -70,8 +70,8 @@ func TestNormalizeClamps(t *testing.T) {
 
 func TestHideWhenCoveredPreference(t *testing.T) {
 	st := NewStore(t.TempDir())
-	if !st.Load().HideWhenCovered {
-		t.Fatal("covered-sidebar auto-hide should be on by default")
+	if st.Load().HideWhenCovered {
+		t.Fatal("covered-sidebar auto-hide should be off by default")
 	}
 	s := Default()
 	s.HideWhenCovered = false
@@ -81,12 +81,12 @@ func TestHideWhenCoveredPreference(t *testing.T) {
 	if st.Load().HideWhenCovered {
 		t.Fatal("turned-off covered-sidebar auto-hide came back on")
 	}
-	// Older settings omit the field and inherit the enabled default.
+	// Older settings omit the field and inherit the disabled default.
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Load().HideWhenCovered {
-		t.Fatal("older settings unexpectedly disabled covered-sidebar auto-hide")
+	if st.Load().HideWhenCovered {
+		t.Fatal("older settings unexpectedly enabled covered-sidebar auto-hide")
 	}
 }
 
@@ -113,8 +113,8 @@ func TestEdgeParkingAndDWMContinuousCorrectionPreference(t *testing.T) {
 
 func TestShowCardTitlesPreference(t *testing.T) {
 	st := NewStore(t.TempDir())
-	if !st.Load().ShowCardTitles {
-		t.Fatal("card titles should be shown by default")
+	if st.Load().ShowCardTitles {
+		t.Fatal("card titles should be hidden by default")
 	}
 	s := Default()
 	s.ShowCardTitles = false
@@ -128,8 +128,8 @@ func TestShowCardTitlesPreference(t *testing.T) {
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Load().ShowCardTitles {
-		t.Fatal("older settings should inherit visible card titles")
+	if st.Load().ShowCardTitles {
+		t.Fatal("older settings should inherit hidden card titles")
 	}
 }
 
@@ -153,20 +153,20 @@ func TestStoreRoundTrip(t *testing.T) {
 
 func TestSeparateWindowsPreference(t *testing.T) {
 	st := NewStore(t.TempDir())
-	// Existing settings files do not opt into independent window stages.
+	// Existing settings files inherit independent window stages by default.
 	if err := os.WriteFile(st.Path, []byte(`{"width": 240}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Load(); got.SeparateWindows {
-		t.Fatal("older settings unexpectedly enabled separate windows")
+	if got := st.Load(); !got.SeparateWindows {
+		t.Fatal("older settings should inherit separate windows by default")
 	}
 	s := Default()
-	s.SeparateWindows = true
+	s.SeparateWindows = false
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Load(); !got.SeparateWindows {
-		t.Fatal("separateWindows did not survive a settings round trip")
+	if got := st.Load(); got.SeparateWindows {
+		t.Fatal("disabled separateWindows did not survive a settings round trip")
 	}
 }
 
@@ -268,10 +268,10 @@ func TestTilt(t *testing.T) {
 	if s := (Settings{Tilt: -1}).Normalize(); s.Tilt != 0 {
 		t.Fatalf("tilt -1 normalized to %d", s.Tilt)
 	}
-	if got := Default().TiltSpeed; got != 1 {
-		t.Fatalf("default tilt speed = %v, want 1", got)
+	if got := Default().TiltSpeed; got != 1.4 {
+		t.Fatalf("default tilt speed = %v, want 1.4", got)
 	}
-	for in, want := range map[float64]float64{-1: MinTiltSpeed, 0.05: MinTiltSpeed, 0: 1, 0.76: 0.8, 3: 3, 5: MaxTiltSpeed, math.NaN(): 1} {
+	for in, want := range map[float64]float64{-1: MinTiltSpeed, 0.05: MinTiltSpeed, 0: 1.4, 0.76: 0.8, 3: 3, 5: MaxTiltSpeed, math.NaN(): 1.4} {
 		if got := (Settings{TiltSpeed: in}).Normalize().TiltSpeed; got != want {
 			t.Errorf("tilt speed %v normalized to %v, want %v", in, got, want)
 		}
@@ -429,14 +429,13 @@ func TestLanguage(t *testing.T) {
 	}
 }
 
-// Lighter flights are on by default, for settings saved before they were
-// a choice too, and stay off once turned off.
+// Lighter flights are off by default, including for older settings, and stay off.
 func TestLightFlights(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if err := os.WriteFile(st.Path, []byte(`{"quality": "high"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := st.Load(); !s.LightFlights || s.Quality != High {
+	if s := st.Load(); s.LightFlights || s.Quality != High {
 		t.Fatalf("older settings loaded %+v", s)
 	}
 	s := Default()
@@ -459,14 +458,13 @@ func TestFlightSpeed(t *testing.T) {
 	}
 }
 
-// Checking for updates is on by default, for settings saved before it was
-// a choice too, and stays off once turned off.
+// Checking for updates is off by default, including for older settings.
 func TestCheckUpdates(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if err := os.WriteFile(st.Path, []byte(`{"winTab": false}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := st.Load(); !s.CheckUpdates {
+	if s := st.Load(); s.CheckUpdates {
 		t.Fatalf("older settings loaded %+v", s)
 	}
 	s := Default()
@@ -506,11 +504,11 @@ func TestAllStages(t *testing.T) {
 
 func TestKeepTogetherPreference(t *testing.T) {
 	s := Default()
-	if !s.KeptTogether(`C:\Windows\explorer.exe`) { t.Fatal("Explorer should stay grouped by default") }
+	if s.KeptTogether(`C:\Windows\explorer.exe`) { t.Fatal("KeepTogether should be empty by default") }
 	s = s.WithKeepTogether(`C:\Tools\mail.exe`, true)
 	if !s.KeptTogether(`C:\Tools\mail.exe`) { t.Fatal("added app was not grouped") }
 	s = s.WithKeepTogether(`C:\Tools\mail.exe`, false)
 	if s.KeptTogether(`C:\Tools\mail.exe`) { t.Fatal("removed app remained grouped") }
 	s.SeparateWindows = true
-	if !s.Splits("other.exe") || s.Splits("explorer.exe") { t.Fatal("split policy mismatch") }
+	if !s.Splits("other.exe") || !s.Splits("explorer.exe") { t.Fatal("split policy mismatch") }
 }

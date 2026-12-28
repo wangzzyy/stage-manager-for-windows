@@ -63,7 +63,7 @@ func TestNormalizeClamps(t *testing.T) {
 	if s := (Settings{Quality: High}).Normalize(); s.Quality != High {
 		t.Fatalf("high quality normalized to %q", s.Quality)
 	}
-	if s := (Settings{}).Normalize(); s.Width != 200 || s.IconScale != 1 || s.Quality != Low {
+	if s := (Settings{}).Normalize(); s.Width != 180 || s.IconScale != 1 || s.Quality != Low {
 		t.Fatalf("zero settings normalized to %+v", s)
 	}
 }
@@ -404,10 +404,10 @@ func TestWinTab(t *testing.T) {
 func TestStageList(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	// Settings from before the stage's list was a setting show it.
+	// Settings from before the stage list was a setting inherit the new off default.
 	os.WriteFile(path, []byte(`{"width": 240}`), 0o644)
-	if !NewStore(dir).Load().StageList {
-		t.Fatal("settings without stageList loaded it off")
+	if NewStore(dir).Load().StageList {
+		t.Fatal("settings without stageList should inherit the off default")
 	}
 	os.WriteFile(path, []byte(`{"stageList": false}`), 0o644)
 	if NewStore(dir).Load().StageList {
@@ -418,10 +418,10 @@ func TestStageList(t *testing.T) {
 func TestMarkPrevious(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	// Settings from before the mark was a setting show it.
+	// Settings from before the mark was a setting inherit the new off default.
 	os.WriteFile(path, []byte(`{"width": 240}`), 0o644)
-	if !NewStore(dir).Load().MarkPrevious {
-		t.Fatal("settings without markPrevious loaded it off")
+	if NewStore(dir).Load().MarkPrevious {
+		t.Fatal("settings without markPrevious should inherit the off default")
 	}
 	os.WriteFile(path, []byte(`{"markPrevious": false}`), 0o644)
 	if NewStore(dir).Load().MarkPrevious {

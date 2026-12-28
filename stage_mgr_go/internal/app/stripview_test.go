@@ -688,8 +688,8 @@ func TestCardAtPointerPrefersTopmostActualCard(t *testing.T) {
 
 
 func TestHoverCardLift(t *testing.T) {
-	if got := hoverCardLift(0); got != 1.1 {
-		t.Fatalf("zero tilt hover scale = %v, want 1.1", got)
+	if got := hoverCardLift(0); got != 1.06 {
+		t.Fatalf("zero tilt hover scale = %v, want 1.06", got)
 	}
 	for _, tilt := range []int{1, 5, 10} {
 		if got := hoverCardLift(tilt); got != 1 {

@@ -168,7 +168,7 @@ var catchUp = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millise
 // the established 1.1x hover enlargement.
 func hoverCardLift(tilt int) float32 {
 	if tilt == 0 {
-		return 1.1
+		return 1.06
 	}
 	return 1
 }

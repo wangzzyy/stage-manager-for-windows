@@ -133,6 +133,31 @@ func TestShowCardTitlesPreference(t *testing.T) {
 	}
 }
 
+func TestRequestedDefaults(t *testing.T) {
+	s := Default()
+	if s.Mode != Floating || s.HideWhenCovered || s.Width != 180 || s.FlightSpeed != 1.5 ||
+		!s.HideInactive || !s.SeparateWindows || !s.ClickDesktopClears ||
+		s.MinimizeToStrip || s.MinimizeToStripTipShown || s.IconScale != 1 ||
+		s.Spacing != 20 || s.Tilt != 3 || s.TiltSpeed != 1.4 ||
+		!s.DWMContinuousCorrection || s.CardsAt != 0.5 ||
+		s.PanelWidth != 1 || s.PanelHeight != 38 || s.PanelOpacity != 0.55 ||
+		s.PanelBlur != 16 || s.CornerWidth != 48 || !s.ShowOverviewButton ||
+		!s.WinTab || s.Accent != "default" || s.Quality != Low ||
+		s.LightFlights || s.CheckUpdates || s.StageList || s.MarkPrevious ||
+		s.ShowCardTitles || s.AllStages || s.StagedOpacity != 0.4 || s.StagedGray != 0.6 {
+		t.Fatalf("defaults do not match the requested preferences: %+v", s)
+	}
+	if !slices.Equal(s.Companions, []string{"tortoiseproc", "tortoisegitproc"}) {
+		t.Fatalf("companions = %q", s.Companions)
+	}
+	if s.KeepTogether != nil {
+		t.Fatalf("keepTogether = %#v, want nil", s.KeepTogether)
+	}
+	if !slices.Equal(s.Excluded, []string{"cmd", "powershell"}) {
+		t.Fatalf("excluded = %q", s.Excluded)
+	}
+}
+
 func TestStoreRoundTrip(t *testing.T) {
 	st := NewStore(t.TempDir())
 	if got := st.Load(); !got.Equal(Default()) {

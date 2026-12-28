@@ -433,6 +433,7 @@ func TestRoomForDraggedCard(t *testing.T) {
 // changed, and none is with the setting off.
 func TestMarksPreviousStage(t *testing.T) {
 	s, _, tt := testStrip(t)
+	s.a.settings.MarkPrevious = true
 	if s.previous != "" {
 		t.Fatalf("%q marked before any switch", s.previous)
 	}
@@ -594,6 +595,7 @@ func TestCardIconOverlayKeysAreUniquePerWindow(t *testing.T) {
 
 func TestSplitWindowCard(t *testing.T) {
 	s, got, tt := testStrip(t)
+	s.a.settings.SeparateWindows = false
 	g := s.d.sets[0].apps[0]
 	for _, ws := range [][]catalog.Window{g.windows, s.d.sets[0].windows} {
 		ws[0].Exe, ws[0].Program, ws[0].Title = `C:\Tools\mail.exe`, `C:\TOOLS\MAIL.EXE`, "Inbox"
